@@ -1,8 +1,8 @@
-"""The floating voice bar: `opendive live`.
+"""The floating voice bar: `pankh live`.
 
 A small pill with no window frame, always above every app, at the bottom of
 the screen. Click the mic (or press its shortcut from any app on Windows) and
-speak; it stops listening when you pause. The bar shows what Opendive is
+speak; it stops listening when you pause. The bar shows what Pankh is
 doing (listening, understanding, each step, questions with Yes/No) and
 speaks the answer. Stop any time: the square button, Esc twice, or the
 shortcut again. Drag it anywhere. Needs only tkinter (and the `voice`
@@ -23,12 +23,12 @@ from tkinter import font as tkfont
 from .live import Live
 
 KEY = "#010203"  # painted, then made see-through (Windows)
-PILL = "#1d1b3a"
-ORB = "#2c2960"
+PILL = "#14114f"  # the logo's deep indigo
+ORB = "#f48a1d"  # the icon's orange
 TEXT = "#ffffff"
 MUTED = "#b9b6d6"
 SAFFRON, WHITE, GREEN = "#ff9933", "#ffffff", "#2fb344"
-BAR_COLORS = (SAFFRON, SAFFRON, WHITE, GREEN, GREEN)
+BAR_COLORS = ("#0b5f8a", "#16b3b0", "#fff1c1", "#16b3b0", "#0b5f8a")  # the feather: blue, teal, cream
 W, H, ASK_H = 480, 64, 112
 FONT = "Nirmala UI" if sys.platform == "win32" else "Noto Sans"  # covers all Indian scripts
 # Tried in order; the first one no other app holds wins. (modifiers, key code, label)
@@ -114,7 +114,7 @@ class Overlay:  # pragma: no cover - a window
         self.events: queue.Queue = queue.Queue()
         self.live: Live = live_factory(self.events.put)
         self.root = tk.Tk()
-        self.root.title("Opendive")
+        self.root.title("Pankh")
         self.root.overrideredirect(True)  # no frame, no taskbar button
         self.root.attributes("-topmost", True)
         self.root.configure(bg=KEY)
@@ -257,7 +257,7 @@ class Overlay:  # pragma: no cover - a window
             self.entry = None
             self._draw()
             return
-        self.entry = tk.Entry(self.root, font=self.title_font, bg=ORB, fg=TEXT, insertbackground=TEXT,
+        self.entry = tk.Entry(self.root, font=self.title_font, bg="#2a2670", fg=TEXT, insertbackground=TEXT,
                               relief="flat", highlightthickness=0)
         self.entry.bind("<Return>", self._submit_text)
         self.entry.bind("<Escape>", lambda e: self._type())

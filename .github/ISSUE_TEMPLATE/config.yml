@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Contribution guide (how to claim an issue and open a PR)
-    url: https://github.com/harshbopaliya/opendive/blob/main/CONTRIBUTING.md
+    url: https://github.com/harshbopaliya/pankh/blob/main/CONTRIBUTING.md
     about: Read this before you start working on an issue.
   - name: Report a security problem privately
-    url: https://github.com/harshbopaliya/opendive/blob/main/SECURITY.md
+    url: https://github.com/harshbopaliya/pankh/blob/main/SECURITY.md
     about: Do not open a public issue for vulnerabilities.

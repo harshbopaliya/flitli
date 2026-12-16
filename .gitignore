@@ -25,5 +25,5 @@ node_modules/
 
 # Local config and secrets
 .env
-opendive.toml
+pankh.toml
 *.log

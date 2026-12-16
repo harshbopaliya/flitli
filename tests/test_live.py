@@ -1,15 +1,15 @@
-"""opendive live: the flow behind the floating bar (no window, no network)."""
+"""pankh live: the flow behind the floating bar (no window, no network)."""
 
 from __future__ import annotations
 
 import threading
 
-from opendive.config import load
-from opendive.live import Live, pretty_step
+from pankh.config import load
+from pankh.live import Live, pretty_step
 
 
 def _live(tmp_path, monkeypatch, replies, stt="fake:Desktop par notes.txt banao"):
-    monkeypatch.setenv("OPENDIVE_FAKE_REPLIES", "\n---\n".join(replies))
+    monkeypatch.setenv("PANKH_FAKE_REPLIES", "\n---\n".join(replies))
     cfg = load(None, provider="fake", stt=stt)
     events: list[tuple] = []
     return Live(cfg, events.append, speak=False, cwd=str(tmp_path)), events

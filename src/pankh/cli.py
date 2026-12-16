@@ -1,10 +1,10 @@
-"""The `opendive` command.
+"""The `pankh` command.
 
-    opendive do "मेरे Desktop पर notes नाम का फ़ोल्डर बनाओ"
-    opendive do --voice --speak
-    opendive live                 a floating voice bar above every app
-    opendive doctor
-    opendive languages
+    pankh do "मेरे Desktop पर notes नाम का फ़ोल्डर बनाओ"
+    pankh do --voice --speak
+    pankh live                 a floating voice bar above every app
+    pankh doctor
+    pankh languages
 """
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ def cmd_do(args) -> int:
 
 def interactive(args, cfg: Config) -> int:
     """Ask for one task after another until the user enters nothing."""
-    print("Opendive: tell me what to do, in any language. Press Enter on an empty line to quit.")
+    print("Pankh: tell me what to do, in any language. Press Enter on an empty line to quit.")
     while True:
         try:
             task = input("\n> ").strip()
@@ -87,7 +87,7 @@ def run_task(args, cfg: Config, task: str) -> int:
         print(f"You said: {task}")
     language = language or languages.guess(task)
     if not task:
-        print('Nothing to do. Example: opendive do "Desktop par hello.py banao"  (or --voice to speak)')
+        print('Nothing to do. Example: pankh do "Desktop par hello.py banao"  (or --voice to speak)')
         return 2
 
     model = get_model(cfg.model_spec(), cfg)
@@ -163,9 +163,9 @@ def cmd_doctor(args) -> int:
     cfg = load(args.config)
     from .config import ENV_FILES
 
-    print(f"Opendive {__version__}, Python {sys.version.split()[0]}, {sys.platform}\n")
+    print(f"Pankh {__version__}, Python {sys.version.split()[0]}, {sys.platform}\n")
     env_files = [str(p.expanduser().resolve()) for p in ENV_FILES if p.expanduser().is_file()]
-    print("Key files read: " + (", ".join(env_files) if env_files else "none (.env in this folder or ~/.config/opendive/.env)") + "\n")
+    print("Key files read: " + (", ".join(env_files) if env_files else "none (.env in this folder or ~/.config/pankh/.env)") + "\n")
     print("Keys found (names only):")
     found = False
     for name, vendor in VENDORS.items():
@@ -203,8 +203,8 @@ def cmd_languages(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="opendive", description="Speak to your computer in your language; it does the task.")
-    p.add_argument("--version", action="version", version=f"opendive {__version__}")
+    p = argparse.ArgumentParser(prog="pankh", description="Speak to your computer in your language; it does the task.")
+    p.add_argument("--version", action="version", version=f"pankh {__version__}")
     sub = p.add_subparsers(dest="command")
 
     d = sub.add_parser("do", help="do a task (type it, or speak it with --voice)")
@@ -218,7 +218,7 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--cwd", help="folder commands run in (default: the current folder)")
     d.add_argument("--max-turns", type=int, help="most steps before giving up (default 15)")
     d.add_argument("--quiet", action="store_true", help="hide each step")
-    d.add_argument("--config", help="config file (default ~/.config/opendive/config.toml)")
+    d.add_argument("--config", help="config file (default ~/.config/pankh/config.toml)")
     d.set_defaults(func=cmd_do)
 
     lv = sub.add_parser("live", help="a floating voice bar above every app: click the mic, speak, it does the task")
@@ -228,14 +228,14 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--cwd", help="folder new files go in (default: your home folder)")
     lv.add_argument("--max-turns", type=int, help="most steps per task (default 15)")
     lv.add_argument("--mute", action="store_true", help="show replies without speaking them")
-    lv.add_argument("--config", help="config file (default ~/.config/opendive/config.toml)")
+    lv.add_argument("--config", help="config file (default ~/.config/pankh/config.toml)")
     lv.set_defaults(func=cmd_live)
 
-    doc = sub.add_parser("doctor", help="show which keys, model, browser and apps Opendive can use")
+    doc = sub.add_parser("doctor", help="show which keys, model, browser and apps Pankh can use")
     doc.add_argument("--config")
     doc.set_defaults(func=cmd_doctor)
 
-    lang = sub.add_parser("languages", help="list the languages Opendive understands and speaks")
+    lang = sub.add_parser("languages", help="list the languages Pankh understands and speaks")
     lang.set_defaults(func=cmd_languages)
     return p
 
@@ -245,7 +245,7 @@ def main(argv: list[str] | None = None) -> int:
 
     argv = sys.argv[1:] if argv is None else argv
     if not argv or argv[0].startswith("--") and argv[0] not in ("--version", "-h", "--help"):
-        argv = ["do", *argv]  # plain `opendive` asks what to do
+        argv = ["do", *argv]  # plain `pankh` asks what to do
     args = build_parser().parse_args(argv)
     load_env_files()
     try:

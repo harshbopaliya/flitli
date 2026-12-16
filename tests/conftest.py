@@ -14,11 +14,11 @@ def clean_env(monkeypatch, tmp_path):
     """Tests never see the developer's real keys or config file."""
     for var in KEY_VARS:
         monkeypatch.delenv(var, raising=False)
-    for var in ("OPENDIVE_PROVIDER", "OPENDIVE_STT", "OPENDIVE_LANGUAGE", "OPENDIVE_SARVAM_MODE", "OPENDIVE_FAKE_REPLIES"):
+    for var in ("PANKH_PROVIDER", "PANKH_STT", "PANKH_LANGUAGE", "PANKH_SARVAM_MODE", "PANKH_FAKE_REPLIES"):
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("OPENDIVE_CONFIG", str(tmp_path / "no-config.toml"))
+    monkeypatch.setenv("PANKH_CONFIG", str(tmp_path / "no-config.toml"))
     # A developer's real .env must never reach a test.
-    from opendive import config
+    from pankh import config
 
     monkeypatch.setattr(config, "ENV_FILES", ())
-    monkeypatch.setenv("OPENDIVE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("PANKH_DATA_DIR", str(tmp_path / "data"))

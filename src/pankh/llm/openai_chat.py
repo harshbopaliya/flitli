@@ -32,7 +32,7 @@ class OpenAIChat(HTTPModel):
 
     async def stream(self, messages: list[Message], max_tokens: int = 1500) -> AsyncIterator[str]:
         if not self.base_url:
-            raise ModelError(f"no URL for {self.vendor}: set OPENDIVE_{self.vendor.upper()}_BASE_URL")
+            raise ModelError(f"no URL for {self.vendor}: set PANKH_{self.vendor.upper()}_BASE_URL")
         url = f"{self.base_url}/chat/completions"
         async for event in sse_events(self.http(), url, self.headers(), self.payload(messages, max_tokens)):
             if "error" in event:

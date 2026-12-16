@@ -1,4 +1,4 @@
-"""opendive do: the CLI-first agent loop, shell safety, the folder index,
+"""pankh do: the CLI-first agent loop, shell safety, the folder index,
 the app catalog and the browser wrapper. No network."""
 
 from __future__ import annotations
@@ -9,9 +9,9 @@ import sys
 
 import pytest
 
-from opendive.hands.agent import DoAgent, Hooks, parse, unquote
-from opendive.hands.filetree import FileTree, build
-from opendive.hands.shell import needs_confirmation, run
+from pankh.hands.agent import DoAgent, Hooks, parse, unquote
+from pankh.hands.filetree import FileTree, build
+from pankh.hands.shell import needs_confirmation, run
 
 
 # ------------------------------------------------------------------ parsing
@@ -158,7 +158,7 @@ def test_agent_stops_at_turn_limit(tmp_path):
 
 
 def test_browser_missing_says_how_to_install(monkeypatch):
-    from opendive.hands import browser
+    from pankh.hands import browser
 
     monkeypatch.setattr(browser, "find_binary", lambda: None)
     res = browser.run(["open", "example.com"])
@@ -166,7 +166,7 @@ def test_browser_missing_says_how_to_install(monkeypatch):
 
 
 def test_app_catalog_lookup():
-    from opendive.hands import apps
+    from pankh.hands import apps
 
     assert apps.lookup("soffice").name == "libreoffice"
     assert apps.lookup("Godot").name == "godot"
@@ -175,8 +175,8 @@ def test_app_catalog_lookup():
 
 
 def test_compact_keeps_recent_results_whole():
-    from opendive.hands.agent import compact
-    from opendive.llm.base import Message
+    from pankh.hands.agent import compact
+    from pankh.llm.base import Message
 
     msgs = [Message("system", "s"), Message("user", "task")]
     for n in range(5):
@@ -193,7 +193,7 @@ def test_repeating_steps_stop(tmp_path):
 
 
 def test_token_totals(tmp_path):
-    from opendive.llm.base import Usage
+    from pankh.llm.base import Usage
 
     agent, model, said, asked = _agent(tmp_path, ['find "x"', 'done "ok"'])
     model.usage = Usage()

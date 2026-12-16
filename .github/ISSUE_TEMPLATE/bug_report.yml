@@ -6,7 +6,7 @@ body:
     id: what
     attributes:
       label: What happened?
-      description: What you asked Opendive to do, and what it did instead.
+      description: What you asked Pankh to do, and what it did instead.
       placeholder: 'I said "Downloads ke PDF ek folder mein daal do" and it ...'
     validations:
       required: true
@@ -20,14 +20,14 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      description: The exact command (for example `opendive do --voice --provider gemini:...`) and what you said or typed.
+      description: The exact command (for example `pankh do --voice --provider gemini:...`) and what you said or typed.
     validations:
       required: true
   - type: input
     id: setup
     attributes:
       label: Your setup
-      description: Operating system, Opendive version or commit, model (--provider), speech-to-text (--stt), language.
+      description: Operating system, Pankh version or commit, model (--provider), speech-to-text (--stt), language.
       placeholder: Windows 11, commit be9abcd, gemini:gemini-3.5-flash, sarvam:saaras:v4, Hindi
     validations:
       required: true

@@ -10,12 +10,12 @@ import json
 import httpx
 import pytest
 
-from opendive import cli, languages
-from opendive.config import ConfigError, check_url, load, split_spec
-from opendive.llm import ModelError, get_model
-from opendive.llm.base import Message, scrub
-from opendive.voice import audio, tts
-from opendive.voice.stt import SarvamSTT, STTError, make_stt
+from pankh import cli, languages
+from pankh.config import ConfigError, check_url, load, split_spec
+from pankh.llm import ModelError, get_model
+from pankh.llm.base import Message, scrub
+from pankh.voice import audio, tts
+from pankh.voice.stt import SarvamSTT, STTError, make_stt
 
 
 def sse(*events) -> bytes:
@@ -49,7 +49,7 @@ def test_url_safety(monkeypatch):
     for bad in ("http://10.0.0.5/v1", "https://user:pw@api.example.com", "ftp://x", "nonsense"):
         with pytest.raises(ConfigError):
             check_url("x", bad)
-    monkeypatch.setenv("OPENDIVE_ALLOW_HTTP", "1")
+    monkeypatch.setenv("PANKH_ALLOW_HTTP", "1")
     assert check_url("x", "http://10.0.0.5/v1")
 
 
@@ -59,7 +59,7 @@ def test_config_file_env_and_flags(tmp_path, monkeypatch):
     cfg = load(f)
     assert cfg.provider == "gemini:a" and cfg.language == "ta"
     assert cfg.base_url("ollama") == "http://127.0.0.1:9999/v1"
-    monkeypatch.setenv("OPENDIVE_PROVIDER", "anthropic:b")
+    monkeypatch.setenv("PANKH_PROVIDER", "anthropic:b")
     assert load(f).provider == "anthropic:b"
     assert load(f, provider="sarvam:c").provider == "sarvam:c"
     f.write_text('providr = "x"\n', encoding="utf-8")
@@ -172,7 +172,7 @@ def test_sarvam_and_azure_headers(monkeypatch):
     assert s.headers()["api-subscription-key"] == "s-key"
     assert "stream_options" not in s.payload(MSGS, 10) and s.payload(MSGS, 10)["reasoning_effort"] is None
     monkeypatch.setenv("AZURE_OPENAI_API_KEY", "az")
-    monkeypatch.setenv("OPENDIVE_AZURE_BASE_URL", "https://me.openai.azure.com/openai/v1")
+    monkeypatch.setenv("PANKH_AZURE_BASE_URL", "https://me.openai.azure.com/openai/v1")
     a = get_model("azure:my-deployment", load())
     assert a.headers() == {"content-type": "application/json", "api-key": "az"}
 
@@ -276,7 +276,7 @@ def test_audio_helpers(tmp_path):
 
 # ---------------------------------------------------------------------- CLI
 def test_cli_do_with_fake_model(monkeypatch, tmp_path, capsys):
-    monkeypatch.setenv("OPENDIVE_FAKE_REPLIES", 'say "शुरू"\n---\ndone "हो गया"')
+    monkeypatch.setenv("PANKH_FAKE_REPLIES", 'say "शुरू"\n---\ndone "हो गया"')
     code = cli.main(["do", "--provider", "fake", "--cwd", str(tmp_path), "Desktop पर फ़ाइल बनाओ"])
     out = capsys.readouterr().out
     assert code == 0 and "हो गया" in out and "Hindi" in out
@@ -285,7 +285,7 @@ def test_cli_do_with_fake_model(monkeypatch, tmp_path, capsys):
 def test_cli_voice_file(monkeypatch, tmp_path, capsys):
     wav = tmp_path / "t.wav"
     wav.write_bytes(audio.to_wav(pcm(0.5)))
-    monkeypatch.setenv("OPENDIVE_FAKE_REPLIES", 'done "ok"')
+    monkeypatch.setenv("PANKH_FAKE_REPLIES", 'done "ok"')
     code = cli.main(["do", "--provider", "fake", "--stt", "fake:folder banao", "--voice-file", str(wav)])
     assert code == 0 and "You said: folder banao" in capsys.readouterr().out
 
@@ -300,7 +300,7 @@ def test_cli_errors_and_info(capsys):
 
 
 def test_env_file(tmp_path, monkeypatch):
-    from opendive.config import load_env_files, read_env_file
+    from pankh.config import load_env_files, read_env_file
 
     f = tmp_path / ".env"
     f.write_text('# keys\nSARVAM_API_KEY="s-from-file"\nexport CLAUDE_API_KEY=c-from-file\nGEMINI_API_KEY=\nbad line\n', encoding="utf-8")
@@ -317,7 +317,7 @@ def test_env_file(tmp_path, monkeypatch):
 
 # ------------------------------------------------------------- reliability
 def test_retries_rate_limit_then_succeeds(monkeypatch):
-    monkeypatch.setenv("OPENDIVE_RETRY_SCALE", "0")
+    monkeypatch.setenv("PANKH_RETRY_SCALE", "0")
     monkeypatch.setenv("GROQ_API_KEY", "k")
     calls = []
 
@@ -332,7 +332,7 @@ def test_retries_rate_limit_then_succeeds(monkeypatch):
 
 
 def test_gives_up_after_three_attempts_and_never_retries_401(monkeypatch):
-    monkeypatch.setenv("OPENDIVE_RETRY_SCALE", "0")
+    monkeypatch.setenv("PANKH_RETRY_SCALE", "0")
     monkeypatch.setenv("GROQ_API_KEY", "k")
     calls = []
 
@@ -355,7 +355,7 @@ def test_gives_up_after_three_attempts_and_never_retries_401(monkeypatch):
 
 
 def test_network_error_is_retried_then_explained(monkeypatch):
-    monkeypatch.setenv("OPENDIVE_RETRY_SCALE", "0")
+    monkeypatch.setenv("PANKH_RETRY_SCALE", "0")
     monkeypatch.setenv("GROQ_API_KEY", "k")
 
     def down(req):
@@ -366,14 +366,14 @@ def test_network_error_is_retried_then_explained(monkeypatch):
 
 
 def test_retry_delay():
-    from opendive.llm.base import retry_delay
+    from pankh.llm.base import retry_delay
 
     assert retry_delay(1, None) == 1 and retry_delay(3, None) == 4
     assert retry_delay(1, "7") == 7 and retry_delay(1, "999") == 30 and retry_delay(2, "soon") == 2
 
 
 def test_friendly_errors():
-    from opendive.llm.base import ModelError
+    from pankh.llm.base import ModelError
 
     assert "Check the key" in cli.friendly(ModelError("HTTP 401: invalid x-api-key"))
     assert "model name" in cli.friendly(ModelError("HTTP 404: model not found"))
@@ -387,15 +387,15 @@ def test_cli_prints_error_not_traceback(monkeypatch, capsys):
         raise ModelError("HTTP 401: invalid x-api-key")
         yield ""  # pragma: no cover
 
-    from opendive.llm.anthropic import Anthropic
+    from pankh.llm.anthropic import Anthropic
 
     monkeypatch.setattr(Anthropic, "stream", boom)
     assert cli.main(["do", "--provider", "claude:x", "hi"]) == 1
     assert "Check the key" in capsys.readouterr().err
 
 
-def test_plain_opendive_is_interactive(monkeypatch, capsys):
-    monkeypatch.setenv("OPENDIVE_FAKE_REPLIES", 'done "first"\n---\ndone "second"')
+def test_plain_pankh_is_interactive(monkeypatch, capsys):
+    monkeypatch.setenv("PANKH_FAKE_REPLIES", 'done "first"\n---\ndone "second"')
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
     answers = iter(["task one", ""])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))

@@ -1,4 +1,4 @@
-"""Opendive Live: one spoken or typed task at a time, with every step
+"""Pankh Live: one spoken or typed task at a time, with every step
 reported as an event, so a window (the floating bar in overlay.py) can show
 it. No window code here.
 

@@ -1,6 +1,6 @@
 # Third-party notices
 
-Opendive ships the following third-party code. Each part keeps its own license.
+Pankh ships the following third-party code. Each part keeps its own license.
 
 ## agent-browser
 

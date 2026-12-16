@@ -3,13 +3,13 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "opendive"
+name = "pankh"
 dynamic = ["version"]
 description = "Speak to your computer in any of 22 Indian languages or English, and it does the task: command line first, browser next, any AI model"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-authors = [{ name = "Harsh Bopaliya and Opendive contributors" }]
+authors = [{ name = "Harsh Bopaliya and Pankh contributors" }]
 keywords = ["ai-agent", "voice-assistant", "indian-languages", "sarvam", "computer-use", "llm"]
 classifiers = [
   "License :: OSI Approved :: MIT License",
@@ -24,23 +24,23 @@ classifiers = [
   "Natural Language :: Marathi",
   "Natural Language :: Urdu",
 ]
-# One runtime dependency, pinned exactly: Opendive runs commands on people's
+# One runtime dependency, pinned exactly: Pankh runs commands on people's
 # computers, so its dependency set stays small and reviewed.
 dependencies = ["httpx==0.29.0"]
 
 [project.optional-dependencies]
-voice = ["sounddevice==0.5.6"]     # the microphone, for opendive do --voice
+voice = ["sounddevice==0.5.6"]     # the microphone, for pankh do --voice
 dev = ["pytest==9.2.0"]
 
 [project.urls]
-Homepage = "https://github.com/harshbopaliya/opendive"
-Issues = "https://github.com/harshbopaliya/opendive/issues"
+Homepage = "https://github.com/harshbopaliya/pankh"
+Issues = "https://github.com/harshbopaliya/pankh/issues"
 
 [project.scripts]
-opendive = "opendive.cli:main"
+pankh = "pankh.cli:main"
 
 [tool.setuptools.dynamic]
-version = { attr = "opendive.__version__" }
+version = { attr = "pankh.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
