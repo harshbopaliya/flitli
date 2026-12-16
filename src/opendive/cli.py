@@ -48,17 +48,39 @@ def _hear(args, cfg: Config) -> tuple[str, str]:
 
 
 def cmd_do(args) -> int:
+    cfg = load(args.config, provider=args.provider, stt=args.stt, language=args.language, max_turns=args.max_turns)
+    task = " ".join(args.task).strip()
+    if not task and not (args.voice or args.voice_file) and sys.stdin.isatty():
+        return interactive(args, cfg)
+    return run_task(args, cfg, task)
+
+
+def interactive(args, cfg: Config) -> int:
+    """Ask for one task after another until the user enters nothing."""
+    print("Opendive: tell me what to do, in any language. Press Enter on an empty line to quit.")
+    while True:
+        try:
+            task = input("\n> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return 0
+        if not task:
+            return 0
+        run_task(args, cfg, task)
+
+
+def run_task(args, cfg: Config, task: str) -> int:
     from .hands.agent import DoAgent, Hooks
     from .llm import get_model
 
-    cfg = load(args.config, provider=args.provider, stt=args.stt, language=args.language, max_turns=args.max_turns)
     language = languages.normalize(cfg.language)
-    task = " ".join(args.task).strip()
     if args.voice or args.voice_file:
         try:
             task, heard = _hear(args, cfg)
+        except ConfigError:
+            raise
         except Exception as exc:
-            print(f"error: could not understand the recording: {exc}", file=sys.stderr)
+            print(f"error: could not understand the recording: {friendly(exc)}", file=sys.stderr)
             return 2
         language = heard or language
         print(f"You said: {task}")
@@ -93,17 +115,42 @@ def cmd_do(args) -> int:
     except KeyboardInterrupt:
         print("\nStopped.")
         return 130
+    except Exception as exc:  # a failed request ends the task with a plain message, not a traceback
+        print(f"error: {friendly(exc)}", file=sys.stderr)
+        return 1
+    if not args.quiet:
+        tokens = f", {outcome.input_tokens:,} tokens in / {outcome.output_tokens:,} out" if outcome.input_tokens else ""
+        print(f"({len(outcome.steps)} steps in {outcome.turns} turns{tokens})")
     if not outcome.done:
         print(outcome.summary)
         return 1
     return 0
 
 
+def friendly(exc: BaseException) -> str:
+    """One plain line for an error, with what to do about the common ones."""
+    from .llm.base import ModelError, scrub
+
+    text = scrub(str(exc)) or type(exc).__name__
+    if isinstance(exc, ModelError):
+        if "HTTP 401" in text or "HTTP 403" in text:
+            return f"the model provider refused the key ({text}). Check the key in your .env file."
+        if "HTTP 404" in text:
+            return f"model not found ({text}). Check the model name after the colon in --provider."
+        if "HTTP 429" in text:
+            return f"rate limit or credit limit reached ({text}). Wait a minute or check your plan."
+    return text
+
+
 def cmd_doctor(args) -> int:
     from .hands import apps, browser
 
     cfg = load(args.config)
+    from .config import ENV_FILES
+
     print(f"Opendive {__version__}, Python {sys.version.split()[0]}, {sys.platform}\n")
+    env_files = [str(p.expanduser().resolve()) for p in ENV_FILES if p.expanduser().is_file()]
+    print("Key files read: " + (", ".join(env_files) if env_files else "none (.env in this folder or ~/.config/opendive/.env)") + "\n")
     print("Keys found (names only):")
     found = False
     for name, vendor in VENDORS.items():
@@ -143,7 +190,7 @@ def cmd_languages(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="opendive", description="Speak to your computer in your language; it does the task.")
     p.add_argument("--version", action="version", version=f"opendive {__version__}")
-    sub = p.add_subparsers(dest="command", required=True)
+    sub = p.add_subparsers(dest="command")
 
     d = sub.add_parser("do", help="do a task (type it, or speak it with --voice)")
     d.add_argument("task", nargs="*", help='what to do, e.g. "Downloads ke PDF ek folder mein daal do"')
@@ -169,7 +216,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .config import load_env_files
+
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv or argv[0].startswith("--") and argv[0] not in ("--version", "-h", "--help"):
+        argv = ["do", *argv]  # plain `opendive` asks what to do
     args = build_parser().parse_args(argv)
+    load_env_files()
     try:
         return int(args.func(args) or 0)
     except (ConfigError, languages.LanguageError) as exc:

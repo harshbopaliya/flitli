@@ -62,12 +62,61 @@ def error_message(status: int, body: bytes) -> str:
     return f"HTTP {status}: {scrub(text)}"
 
 
+# Busy or briefly broken servers: worth another try. 529 is Anthropic's "overloaded".
+RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
+ATTEMPTS = 3
+
+
+def retry_delay(attempt: int, retry_after: str | None) -> float:
+    """Seconds to wait before retry `attempt` (1, 2, ...): the server's
+    Retry-After when it is a small number, else 1, 2, 4 ... seconds.
+    OPENDIVE_RETRY_SCALE=0 makes tests instant."""
+    scale = float(os.environ.get("OPENDIVE_RETRY_SCALE", "1"))
+    try:
+        wait = float(retry_after) if retry_after else 2 ** (attempt - 1)
+    except ValueError:
+        wait = 2 ** (attempt - 1)
+    return min(wait, 30.0) * scale
+
+
 async def sse_events(client: httpx.AsyncClient, url: str, headers: dict, payload: dict) -> AsyncIterator[dict]:
     """POST `payload` and yield each JSON `data:` event of the server-sent
-    event stream, until the stream ends or sends [DONE]."""
+    event stream, until the stream ends or sends [DONE].
+
+    Rate limits, overloads, server errors and dropped connections are retried
+    up to ATTEMPTS times, but only before the first event arrived: a reply
+    that already started is never sent twice."""
+    import asyncio
+
+    for attempt in range(1, ATTEMPTS + 1):
+        started = False
+        try:
+            async for event in _sse_once(client, url, headers, payload):
+                started = True
+                yield event
+            return
+        except _Retryable as exc:
+            if attempt == ATTEMPTS:
+                raise ModelError(exc.message) from None
+            await asyncio.sleep(retry_delay(attempt, exc.retry_after))
+        except httpx.TransportError as exc:
+            if started or attempt == ATTEMPTS:
+                raise ModelError(f"network problem: {type(exc).__name__}. Check your internet connection.") from None
+            await asyncio.sleep(retry_delay(attempt, None))
+
+
+class _Retryable(Exception):
+    def __init__(self, message: str, retry_after: str | None):
+        self.message, self.retry_after = message, retry_after
+
+
+async def _sse_once(client: httpx.AsyncClient, url: str, headers: dict, payload: dict) -> AsyncIterator[dict]:
     async with client.stream("POST", url, headers=headers, json=payload, timeout=TIMEOUT) as resp:
         if resp.status_code >= 400:
-            raise ModelError(error_message(resp.status_code, await resp.aread()))
+            message = error_message(resp.status_code, await resp.aread())
+            if resp.status_code in RETRY_STATUS:
+                raise _Retryable(message, resp.headers.get("retry-after"))
+            raise ModelError(message)
         async for line in resp.aiter_lines():
             if not line.startswith("data:"):
                 continue

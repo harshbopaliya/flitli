@@ -31,6 +31,11 @@ from .filetree import FileTree
 VERBS = ("run", "app", "browser", "find", "tree", "gui", "ask", "say", "done")
 MAX_TURNS = 15
 MAX_ACTIONS_PER_TURN = 8
+# Older turns are cut down so long tasks stay within the model's context and
+# cost less: the latest FULL_TURNS results stay whole, older ones shrink.
+FULL_TURNS = 3
+OLD_RESULT_CHARS = 400
+REPEAT_LIMIT = 3  # the same actions this many turns in a row: stop
 
 
 @dataclass
@@ -100,6 +105,22 @@ class Outcome:
     summary: str = ""
     turns: int = 0
     steps: list[str] = field(default_factory=list)
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+def compact(messages: list[Message], full_turns: int = FULL_TURNS, keep_chars: int = OLD_RESULT_CHARS) -> list[Message]:
+    """The conversation to send: the system prompt and the task as they are,
+    the last `full_turns` result messages whole, older results shortened."""
+    results = [i for i, m in enumerate(messages) if m.role == "user" and m.content.startswith("Results:")]
+    old = set(results[:-full_turns]) if full_turns else set(results)
+    out = []
+    for i, m in enumerate(messages):
+        if i in old and len(m.content) > keep_chars:
+            out.append(Message(m.role, m.content[:keep_chars] + "\n[older output shortened]"))
+        else:
+            out.append(m)
+    return out
 
 
 def system_prompt(language: str, found_apps: dict[str, str], has_browser: bool, tree_summary: str, cwd: str) -> str:
@@ -196,13 +217,25 @@ class DoAgent:
         out = Outcome()
         system = system_prompt(self.language, self.found_apps, self.has_browser, self.tree.summary(), self.cwd)
         messages = [Message("system", system), Message("user", task)]
+        recent: list[tuple[str, ...]] = []
         for turn in range(1, self.max_turns + 1):
             out.turns = turn
             reply = ""
-            async for chunk in self.provider.stream(messages, max_tokens=1500):
+            usage = getattr(self.provider, "usage", None)
+            if usage is not None:  # count this request only
+                usage.input_tokens = usage.output_tokens = 0
+            async for chunk in self.provider.stream(compact(messages), max_tokens=1500):
                 reply += chunk
+            if usage is not None:
+                out.input_tokens += usage.input_tokens
+                out.output_tokens += usage.output_tokens
             actions = parse(reply)[:MAX_ACTIONS_PER_TURN]
             messages.append(Message("assistant", reply))
+            signature = tuple(a.raw for a in actions)
+            recent = (recent + [signature])[-REPEAT_LIMIT:]
+            if actions and len(recent) == REPEAT_LIMIT and len(set(recent)) == 1:
+                out.summary = "Stopped: the same steps kept repeating without progress."
+                return out
             if not actions:
                 messages.append(Message("user", "Write actions only, one per line (run, app, browser, find, tree, gui, ask, say, done)."))
                 continue

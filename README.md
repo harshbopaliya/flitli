@@ -46,17 +46,23 @@ source .venv/bin/activate           # Windows PowerShell: .venv\Scripts\Activate
 pip install -e ".[voice]"
 ```
 
-Set a key for Indian-language speech and one for a model (any model in [Models](#models) works):
+Put a key for Indian-language speech and one for a model (any model in [Models](#models) works) in a file named `.env` in the folder you run Opendive from, or in `~/.config/opendive/.env`. Git ignores it, so it never leaves your computer:
 
 ```bash
-export SARVAM_API_KEY=...           # https://dashboard.sarvam.ai   (PowerShell: $env:SARVAM_API_KEY="...")
-export GEMINI_API_KEY=...
-opendive doctor                     # shows what Opendive found
+SARVAM_API_KEY=...                  # https://dashboard.sarvam.ai
+CLAUDE_API_KEY=...                  # or GEMINI_API_KEY, OPENAI_API_KEY, ...
 ```
 
-Then ask:
+Environment variables work too, and win over the file. Check what Opendive found:
 
 ```bash
+opendive doctor
+```
+
+Then just run `opendive` and type tasks one after another, or ask once:
+
+```bash
+opendive
 opendive do "मेरे Downloads के सारे PDF एक नए फ़ोल्डर में डाल दो"
 opendive do --voice --speak                                  # speak the task, hear the answer
 opendive do --provider sarvam:sarvam-105b "Desktop par hello.py banao jo Namaste print kare"
@@ -89,6 +95,8 @@ The model writes one action per line (`run`, `app`, `browser`, `find`, `tree`, `
 4. **The screen**, only for what none of the above can reach. Until the screen agent lands, Opendive tells you what to click.
 
 **It knows your folders.** An index of your Desktop, Documents, Downloads and other common folders is saved in `~/.opendive/filetree.json` and refreshed every hour, so "my resume" is one lookup. The index stays on your computer; only matching paths go to the model.
+
+**It keeps going when the network does not.** Rate limits, overloaded servers and dropped connections are retried up to three times. Long tasks keep the latest results whole and shorten older ones, and a model that keeps repeating the same steps is stopped. Each task ends with the number of steps and tokens used.
 
 **It asks first.** Commands that delete, overwrite, install or uninstall software, run code downloaded from the internet, change system settings, stop programs or publish wait for your yes, and the model is told to ask before anything that sends, posts, buys or pays. Answer `y`, `yes`, `haan` or `हाँ`.
 

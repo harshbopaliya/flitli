@@ -297,3 +297,108 @@ def test_cli_errors_and_info(capsys):
     out = capsys.readouterr().out
     assert "Santali" in out and "Tamil *" in out
     assert cli.main(["doctor"]) == 0
+
+
+def test_env_file(tmp_path, monkeypatch):
+    from opendive.config import load_env_files, read_env_file
+
+    f = tmp_path / ".env"
+    f.write_text('# keys\nSARVAM_API_KEY="s-from-file"\nexport CLAUDE_API_KEY=c-from-file\nGEMINI_API_KEY=\nbad line\n', encoding="utf-8")
+    assert read_env_file(f) == {"SARVAM_API_KEY": "s-from-file", "CLAUDE_API_KEY": "c-from-file", "GEMINI_API_KEY": ""}
+    monkeypatch.setenv("SARVAM_API_KEY", "s-from-env")
+    monkeypatch.delenv("CLAUDE_API_KEY", raising=False)
+    assert load_env_files([f]) == [f]
+    import os
+
+    assert os.environ["SARVAM_API_KEY"] == "s-from-env"  # the environment wins
+    assert load().api_key("anthropic") == "c-from-file"  # CLAUDE_API_KEY works for Claude
+    monkeypatch.delenv("CLAUDE_API_KEY")
+
+
+# ------------------------------------------------------------- reliability
+def test_retries_rate_limit_then_succeeds(monkeypatch):
+    monkeypatch.setenv("OPENDIVE_RETRY_SCALE", "0")
+    monkeypatch.setenv("GROQ_API_KEY", "k")
+    calls = []
+
+    def handler(req):
+        calls.append(1)
+        if len(calls) < 3:
+            return httpx.Response(429 if len(calls) == 1 else 503, json={"error": {"message": "busy"}}, headers={"retry-after": "1"})
+        return httpx.Response(200, content=sse({"choices": [{"delta": {"content": "ok"}}]}))
+
+    model = get_model("groq:x", load(), client=mock_client(handler))
+    assert collect(model, MSGS) == "ok" and len(calls) == 3
+
+
+def test_gives_up_after_three_attempts_and_never_retries_401(monkeypatch):
+    monkeypatch.setenv("OPENDIVE_RETRY_SCALE", "0")
+    monkeypatch.setenv("GROQ_API_KEY", "k")
+    calls = []
+
+    def busy(req):
+        calls.append(1)
+        return httpx.Response(529, json={"error": {"message": "overloaded"}})
+
+    with pytest.raises(ModelError, match="HTTP 529"):
+        collect(get_model("groq:x", load(), client=mock_client(busy)), MSGS)
+    assert len(calls) == 3
+    calls.clear()
+
+    def denied(req):
+        calls.append(1)
+        return httpx.Response(401, json={"error": {"message": "bad key"}})
+
+    with pytest.raises(ModelError, match="HTTP 401"):
+        collect(get_model("groq:x", load(), client=mock_client(denied)), MSGS)
+    assert len(calls) == 1
+
+
+def test_network_error_is_retried_then_explained(monkeypatch):
+    monkeypatch.setenv("OPENDIVE_RETRY_SCALE", "0")
+    monkeypatch.setenv("GROQ_API_KEY", "k")
+
+    def down(req):
+        raise httpx.ConnectError("no route")
+
+    with pytest.raises(ModelError, match="internet connection"):
+        collect(get_model("groq:x", load(), client=mock_client(down)), MSGS)
+
+
+def test_retry_delay():
+    from opendive.llm.base import retry_delay
+
+    assert retry_delay(1, None) == 1 and retry_delay(3, None) == 4
+    assert retry_delay(1, "7") == 7 and retry_delay(1, "999") == 30 and retry_delay(2, "soon") == 2
+
+
+def test_friendly_errors():
+    from opendive.llm.base import ModelError
+
+    assert "Check the key" in cli.friendly(ModelError("HTTP 401: invalid x-api-key"))
+    assert "model name" in cli.friendly(ModelError("HTTP 404: model not found"))
+    assert "rate limit" in cli.friendly(ModelError("HTTP 429: slow down"))
+
+
+def test_cli_prints_error_not_traceback(monkeypatch, capsys):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "a")
+
+    async def boom(self, messages, max_tokens=1500):
+        raise ModelError("HTTP 401: invalid x-api-key")
+        yield ""  # pragma: no cover
+
+    from opendive.llm.anthropic import Anthropic
+
+    monkeypatch.setattr(Anthropic, "stream", boom)
+    assert cli.main(["do", "--provider", "claude:x", "hi"]) == 1
+    assert "Check the key" in capsys.readouterr().err
+
+
+def test_plain_opendive_is_interactive(monkeypatch, capsys):
+    monkeypatch.setenv("OPENDIVE_FAKE_REPLIES", 'done "first"\n---\ndone "second"')
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    answers = iter(["task one", ""])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+    assert cli.main(["--provider", "fake"]) == 0
+    out = capsys.readouterr().out
+    assert "tell me what to do" in out and "first" in out and "steps in" in out

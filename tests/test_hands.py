@@ -172,3 +172,36 @@ def test_app_catalog_lookup():
     assert apps.lookup("Godot").name == "godot"
     res = apps.run("nope", [])
     assert res.code == 2
+
+
+def test_compact_keeps_recent_results_whole():
+    from opendive.hands.agent import compact
+    from opendive.llm.base import Message
+
+    msgs = [Message("system", "s"), Message("user", "task")]
+    for n in range(5):
+        msgs += [Message("assistant", f"run {n}"), Message("user", "Results:\n" + str(n) * 1000)]
+    out = compact(msgs, full_turns=2, keep_chars=50)
+    shortened = [m for m in out if "[older output shortened]" in m.content]
+    assert len(shortened) == 3 and out[-1].content == msgs[-1].content and out[1].content == "task"
+
+
+def test_repeating_steps_stop(tmp_path):
+    agent, model, said, asked = _agent(tmp_path, ['find "x"'] * 5)
+    out = asyncio.run(agent.run("loop"))
+    assert not out.done and "repeating" in out.summary and out.turns == 3
+
+
+def test_token_totals(tmp_path):
+    from opendive.llm.base import Usage
+
+    agent, model, said, asked = _agent(tmp_path, ['find "x"', 'done "ok"'])
+    model.usage = Usage()
+
+    async def stream(messages, max_tokens=1500):
+        model.usage.input_tokens, model.usage.output_tokens = 100, 10
+        yield model.replies.pop(0)
+
+    model.stream = stream
+    out = asyncio.run(agent.run("t"))
+    assert out.done and out.input_tokens == 200 and out.output_tokens == 20

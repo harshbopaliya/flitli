@@ -10,8 +10,15 @@
     [base_urls]
     ollama = "http://192.168.1.20:11434/v1"
 
-API keys are never read from or written to files: each vendor names the
-environment variables its key may be in (VENDORS below)."""
+API keys come from environment variables (each vendor names the variables
+its key may be in, VENDORS below). For convenience they can also sit in a
+`.env` file, read from the current folder and from ~/.config/opendive/.env:
+
+    SARVAM_API_KEY=...
+    CLAUDE_API_KEY=...
+
+Variables already set in the environment win over the file. Opendive never
+writes keys anywhere."""
 
 from __future__ import annotations
 
@@ -39,7 +46,7 @@ class Vendor:
 
 VENDORS: dict[str, Vendor] = {
     "sarvam": Vendor("sarvam", "https://api.sarvam.ai", ("SARVAM_API_KEY",), "sarvam-105b"),
-    "anthropic": Vendor("anthropic", "https://api.anthropic.com/v1", ("ANTHROPIC_API_KEY",), "claude-sonnet-5-5"),
+    "anthropic": Vendor("anthropic", "https://api.anthropic.com/v1", ("ANTHROPIC_API_KEY", "CLAUDE_API_KEY"), "claude-sonnet-5-5"),
     "gemini": Vendor("gemini", "https://generativelanguage.googleapis.com/v1beta", ("GEMINI_API_KEY", "GOOGLE_API_KEY"), "gemini-3.5-flash"),
     "openai": Vendor("openai", "https://api.openai.com/v1", ("OPENAI_API_KEY",)),
     "azure": Vendor("azure", "", ("AZURE_OPENAI_API_KEY", "AZURE_AI_API_KEY")),
@@ -169,6 +176,44 @@ class Config:
 
 
 FIELDS = ("provider", "stt", "language", "data_dir", "max_turns")
+
+ENV_FILES = (Path(".env"), Path.home() / ".config" / "opendive" / ".env")
+
+
+def read_env_file(path: Path) -> dict[str, str]:
+    """NAME=value lines of a .env file. Blank lines and # comments are
+    skipped; `export ` and matching quotes around the value are removed."""
+    out: dict[str, str] = {}
+    for raw in path.read_text(encoding="utf-8-sig").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, _, value = line.removeprefix("export ").partition("=")
+        name, value = name.strip(), value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        if name.isidentifier():
+            out[name] = value
+    return out
+
+
+def load_env_files(paths=None) -> list[Path]:
+    """Put .env values into the environment where not already set. Returns
+    the files read."""
+    used = []
+    for path in ENV_FILES if paths is None else paths:
+        path = Path(path).expanduser()
+        if not path.is_file():
+            continue
+        try:
+            values = read_env_file(path)
+        except (OSError, UnicodeDecodeError):
+            continue
+        for name, value in values.items():
+            if value and not os.environ.get(name):
+                os.environ[name] = value
+        used.append(path)
+    return used
 
 
 def load(path: str | Path | None = None, **overrides) -> Config:
