@@ -11,7 +11,7 @@ import pytest
 
 from opendive.hands.agent import DoAgent, Hooks, parse, unquote
 from opendive.hands.filetree import FileTree, build
-from opendive.hands.shell import needs_confirmation
+from opendive.hands.shell import needs_confirmation, run
 
 
 # ------------------------------------------------------------------ parsing
@@ -205,3 +205,11 @@ def test_token_totals(tmp_path):
     model.stream = stream
     out = asyncio.run(agent.run("t"))
     assert out.done and out.input_tokens == 200 and out.output_tokens == 20
+
+
+def test_shell_output_keeps_indian_scripts(tmp_path):
+    word = "नमस्ते வணக்கம்"
+    command = f"Write-Output '{word}'" if sys.platform == "win32" else f"printf '%s\\n' '{word}'"
+    result = run(command, cwd=tmp_path)
+    assert result.code == 0
+    assert word in result.output

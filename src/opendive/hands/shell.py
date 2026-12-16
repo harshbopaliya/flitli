@@ -65,10 +65,18 @@ def shell_name() -> str:
     return "PowerShell" if sys.platform == "win32" else "sh"
 
 
+# PowerShell writes output in the console code page unless told otherwise,
+# which turns Hindi, Tamil and other scripts into "?????".
+UTF8_PRELUDE = (
+    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+    "$OutputEncoding = [System.Text.Encoding]::UTF8; "
+)
+
+
 def argv_for(command: str) -> list[str]:
     if sys.platform == "win32":
         exe = shutil.which("pwsh") or shutil.which("powershell") or "powershell"
-        return [exe, "-NoProfile", "-NonInteractive", "-Command", command]
+        return [exe, "-NoProfile", "-NonInteractive", "-Command", UTF8_PRELUDE + command]
     return [shutil.which("bash") or "/bin/sh", "-c", command]
 
 
