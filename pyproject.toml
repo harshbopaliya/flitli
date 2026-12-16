@@ -45,5 +45,8 @@ version = { attr = "pankh.__version__" }
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+pankh = ["data/*.png"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

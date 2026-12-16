@@ -73,3 +73,31 @@ def test_pretty_steps_are_plain():
     assert pretty_step('browser open https://irctc.co.in') == "Opening https://irctc.co.in"
     assert pretty_step('app libreoffice --headless') == "Using libreoffice"
     assert pretty_step('run "New-Item x"').startswith("Running: New-Item")
+
+
+def test_questions_are_answered_by_voice(tmp_path, monkeypatch):
+    for heard, expected in (("haan ji, kar do", "new\n"), ("नहीं, मत करो", "old")):
+        (tmp_path / "a.txt").write_text("old", encoding="utf-8")
+        live, events = _live(tmp_path, monkeypatch, ['write "a.txt" <<EOF\nnew\nEOF', 'done "ok"'], stt=f"fake:{heard}")
+        live.listen = lambda: b"\x01\x00" * 1600  # someone answered aloud
+        live.work(text="a.txt badlo")
+        assert (tmp_path / "a.txt").read_text(encoding="utf-8") == expected
+        assert "asking" in kinds(events) and "listening" in kinds(events)
+
+
+def test_yes_and_no_in_many_languages():
+    from pankh.languages import is_yes
+
+    for text in ("haan", "हाँ, कर दो", "હા", "yes please", "ji", "ஆம்"):
+        assert is_yes(text), text
+    for text in ("nahi", "नहीं", "ના", "no", "haan... nahi nahi", "", "pata nahi"):
+        assert not is_yes(text), text
+
+
+def test_overlay_module_loads_without_a_window():
+    from importlib import resources
+
+    import pankh.overlay as overlay
+
+    assert overlay.SIZE > overlay.ICON
+    assert (resources.files("pankh") / "data" / "mark-56.png").is_file()

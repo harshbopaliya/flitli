@@ -1,6 +1,6 @@
 """Pankh Live: one spoken or typed task at a time, with every step
-reported as an event, so a window (the floating bar in overlay.py) can show
-it. No window code here.
+reported as an event, so a window (the floating icon in overlay.py) can show
+it. Questions are asked aloud and answered by voice. No window code here.
 
 Events posted (tuples):
     ("state", kind, title, detail)   kind: idle, listening, hearing, thinking,
@@ -20,6 +20,8 @@ from . import languages
 from .config import Config
 
 Post = Callable[[tuple], None]
+Listen = Callable[[], bytes]  # records one spoken answer; b"" when nobody spoke
+ANSWER_WAIT_S = 90  # a question nobody answers counts as no
 
 
 def pretty_step(raw: str) -> str:
@@ -56,10 +58,12 @@ def pretty_step(raw: str) -> str:
 class Live:
     """Runs one task at a time on a worker thread and posts what happens."""
 
-    def __init__(self, cfg: Config, post: Post, speak: bool = True, cwd: str | None = None):
+    def __init__(self, cfg: Config, post: Post, speak: bool = True, cwd: str | None = None,
+                 listen: Listen | None = None):
         self.cfg = cfg
         self.post = post
         self.speak_enabled = speak
+        self.listen = listen
         self.cwd = cwd or os.path.expanduser("~")
         self._thread: threading.Thread | None = None
         self._answer = threading.Event()
@@ -144,7 +148,9 @@ class Live:
             self._yes = False
             self.post(("state", "asking", question.splitlines()[0], question))
             self._speak(question.splitlines()[0], language)
-            self._answer.wait()
+            if self.listen is not None and not self._answer.is_set():
+                threading.Thread(target=self._hear_answer, daemon=True).start()
+            self._answer.wait(ANSWER_WAIT_S)
             return self._yes and not self._stopped.is_set()
 
         agent = DoAgent(model, Hooks(confirm=confirm, say=say, log=log), self.cfg.data_dir,
@@ -167,6 +173,22 @@ class Live:
             self.post(("state", "done", outcome.summary, f"{len(outcome.steps)} steps"))
         else:
             self.post(("state", "error", "Couldn't finish", outcome.summary))
+
+    def _hear_answer(self) -> None:
+        """Listen for a spoken yes or no. Clicking (answer()) still works meanwhile."""
+        try:
+            self.post(("state", "listening", "", ""))
+            pcm = self.listen() if self.listen else b""
+            if not pcm or self._answer.is_set():
+                self.post(("state", "asking", "", ""))
+                return
+            from .voice.stt import make_stt
+
+            heard = asyncio.run(make_stt(self.cfg.stt_spec(), self.cfg).transcribe(pcm, 16000))
+            if not self._answer.is_set():
+                self.answer(languages.is_yes(heard.text))
+        except Exception:  # an answer that can't be heard leaves the question open
+            self.post(("state", "asking", "", ""))
 
     def _speak(self, text: str, language: str) -> None:
         if not self.speak_enabled or not text.strip() or self._stopped.is_set():

@@ -69,6 +69,14 @@ pankh do --provider sarvam:sarvam-105b "Desktop par hello.py banao jo Namaste pr
 pankh do --provider ollama:qwen3 "convert report.docx in Documents to PDF"   # free, on your computer
 ```
 
+Or keep Pankh on screen and just talk to it:
+
+```bash
+pankh live
+```
+
+Only the Pankh icon appears, small, above every app in the bottom-right corner. Click it (or press Ctrl+Alt+O from any app) and speak; it stops listening when you pause, does the task, and answers aloud. A thin ring around the icon shows that it is listening, working or speaking. When it needs your OK it asks aloud; say "haan" or "nahi" (or click the icon for yes). Click while it works, or press Esc twice, to stop. Right-click it to type a task or quit.
+
 To let it use websites, install [agent-browser](https://github.com/vercel-labs/agent-browser) once: `npm install -g agent-browser && agent-browser install`.
 
 No key yet? `pankh do --provider fake "hi"` runs a scripted demo with no network.
@@ -169,7 +177,7 @@ This is what we are building next. Each item is a good first issue or a bigger p
 - [ ] **Offline Indian-language speech** with an on-device model, so voice never leaves the computer.
 
 ### The app for everyone
-- [ ] **Windows app first.** A small floating mic button with a hotkey that runs `pankh do`, shows each step ("Opening Chrome... searching..."), and asks yes/no in a dialog instead of the terminal.
+- [ ] **Windows app first.** `pankh live` puts the Pankh icon on screen with a shortcut and spoken yes/no. Still to do: start it with Windows, a tray menu, and a single installer.
 - [ ] **One-click installers** for Windows (signed MSI), macOS (notarized DMG) and Linux (AppImage), with keys saved in the system keychain.
 - [ ] **First-run setup in your language**: pick a language, paste one key, try a sample task.
 - [ ] **Android companion** to speak a task from the phone to the computer.

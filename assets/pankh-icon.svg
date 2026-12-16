@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Pankh app icon: a peacock feather on marigold">
+<defs>
+<linearGradient id="mbg" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="#FFD35A"/><stop offset="0.5" stop-color="#FFA41F"/><stop offset="1" stop-color="#F0641A"/></linearGradient>
+<linearGradient id="mr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#14C9A2"/><stop offset="0.5" stop-color="#06899A"/><stop offset="1" stop-color="#0A3F86"/></linearGradient>
+<linearGradient id="ml" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5FEBC0"/><stop offset="0.5" stop-color="#12B3AE"/><stop offset="1" stop-color="#0C5FA6"/></linearGradient>
+<linearGradient id="mg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF6CF"/><stop offset="1" stop-color="#FFC03A"/></linearGradient>
+<linearGradient id="mt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4FE6DC"/><stop offset="1" stop-color="#0A93B8"/></linearGradient>
+<linearGradient id="me" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2A2E9E"/><stop offset="1" stop-color="#120F4E"/></linearGradient>
+<clipPath id="mcl"><path d="M0,-384 C-122,-306 -212,-172 -212,-34 C-212,-28 -212,-22 -211,-16 C-182,0 -158,26 -140,62 C-160,46 -182,36 -207,30 C-204,50 -198,70 -190,90 C-150,98 -108,118 -72,150 C-106,140 -138,136 -170,134 C-134,190 -76,226 0,262 Z"/></clipPath><clipPath id="mcr"><path d="M0,-384 C122,-306 212,-172 212,-34 C212,0 207,32 197,62 C160,76 118,104 88,142 C122,124 154,114 181,108 C146,178 84,232 0,262 Z"/></clipPath>
+<filter id="msh" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="22"/></filter>
+<filter id="mgl" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="13"/></filter>
+</defs>
+<rect width="1024" height="1024" rx="230" fill="url(#mbg)"/>
+<rect x="5" y="5" width="1014" height="1014" rx="225" fill="none" stroke="#FFF3C4" stroke-opacity="0.55" stroke-width="8"/>
+<g transform="translate(22 46) translate(522 500) rotate(34) scale(1.14)" opacity="0.5"><path d="M0,-384 C-122,-306 -212,-172 -212,-34 C-212,-28 -212,-22 -211,-16 C-182,0 -158,26 -140,62 C-160,46 -182,36 -207,30 C-204,50 -198,70 -190,90 C-150,98 -108,118 -72,150 C-106,140 -138,136 -170,134 C-134,190 -76,226 0,262 ZM0,-384 C122,-306 212,-172 212,-34 C212,0 207,32 197,62 C160,76 118,104 88,142 C122,124 154,114 181,108 C146,178 84,232 0,262 Z" fill="#A93A05" filter="url(#msh)"/></g>
+<g transform="translate(522 500) rotate(34) scale(1.14)">
+<path d="M-20,220 C-16,300 -22,350 -50,412 C-56,428 -36,440 -26,426 C6,372 20,300 20,220 Z" fill="#0A3F86"/>
+<path d="M0,-384 C122,-306 212,-172 212,-34 C212,0 207,32 197,62 C160,76 118,104 88,142 C122,124 154,114 181,108 C146,178 84,232 0,262 Z" fill="url(#mr)"/>
+<path d="M0,-384 C-122,-306 -212,-172 -212,-34 C-212,-28 -212,-22 -211,-16 C-182,0 -158,26 -140,62 C-160,46 -182,36 -207,30 C-204,50 -198,70 -190,90 C-150,98 -108,118 -72,150 C-106,140 -138,136 -170,134 C-134,190 -76,226 0,262 Z" fill="url(#ml)"/>
+<g clip-path="url(#mcl)"><path d="M0,-384 C-122,-306 -212,-172 -212,-34 C-212,-28 -212,-22 -211,-16 C-182,0 -158,26 -140,62 C-160,46 -182,36 -207,30 C-204,50 -198,70 -190,90 C-150,98 -108,118 -72,150 C-106,140 -138,136 -170,134 C-134,190 -76,226 0,262" fill="none" stroke="#D8FFF0" stroke-width="30" stroke-opacity="0.85" filter="url(#mgl)"/></g>
+<g clip-path="url(#mcr)"><path d="M0,-384 C122,-306 212,-172 212,-34 C212,0 207,32 197,62 C160,76 118,104 88,142 C122,124 154,114 181,108 C146,178 84,232 0,262" fill="none" stroke="#7FF5E0" stroke-width="24" stroke-opacity="0.6" filter="url(#mgl)"/></g>
+<path d="M0,-262 C79,-173 128,-92 128,-20 A128,128 0 0 1 -128,-20 C-128,-92 -79,-173 0,-262 Z" fill="url(#mg)"/>
+<path d="M0,-168 C56,-108 90,-54 90,-10 A90,90 0 0 1 -90,-10 C-90,-54 -56,-108 0,-168 Z" fill="url(#mt)"/>
+<path d="M0,-84 C33,-51 54,-21 54,-2 A54,54 0 0 1 -54,-2 C-54,-21 -33,-51 0,-84 Z" fill="url(#me)"/>
+</g>
+</svg>

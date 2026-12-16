@@ -126,3 +126,21 @@ def guess(text: str) -> str:
                 votes[iso] = votes.get(iso, 0) + 1
                 break
     return max(votes, key=votes.__getitem__) if votes else ""
+
+
+# Spoken or typed answers to a yes/no question, in the languages people mix.
+YES_WORDS = {
+    "y", "yes", "yeah", "yep", "ok", "okay", "sure", "haan", "han", "ha", "haa", "ji", "theek", "thik",
+    "हाँ", "हां", "हा", "जी", "ठीक", "हो", "હા", "હાં", "ਹਾਂ", "হ্যাঁ", "হাঁ", "ହଁ", "ஆம்", "ஆமா", "ama", "aam",
+    "అవును", "avunu", "ಹೌದು", "houdu", "അതെ", "athe", "hoy", "hya", "ہاں",
+}
+NO_WORDS = {
+    "n", "no", "nope", "nahi", "nahin", "na", "mat", "नहीं", "नही", "ना", "मत", "ના", "નહીં", "ਨਹੀਂ", "না",
+    "ନା", "இல்லை", "illa", "illai", "కాదు", "వద్దు", "ಬೇಡ", "ಇಲ್ಲ", "വേണ്ട", "ഇല്ല", "nako", "नको", "نہیں",
+}
+
+
+def is_yes(text: str) -> bool:
+    """True when the answer says yes and nothing in it says no."""
+    words = {w.strip(".,!?।\"'") for w in text.lower().split()}
+    return bool(words & YES_WORDS) and not words & NO_WORDS

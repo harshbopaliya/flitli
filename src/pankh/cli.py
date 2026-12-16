@@ -2,7 +2,7 @@
 
     pankh do "मेरे Desktop पर notes नाम का फ़ोल्डर बनाओ"
     pankh do --voice --speak
-    pankh live                 a floating voice bar above every app
+    pankh live                 the Pankh icon floats above every app; click it and talk
     pankh doctor
     pankh languages
 """
@@ -17,7 +17,6 @@ import sys
 from . import __version__, languages
 from .config import VENDORS, Config, ConfigError, load
 
-YES = {"y", "yes", "haan", "han", "ha", "हाँ", "हां", "ho", "hoy", "ji", "avunu", "aam", "ama", "hya"}
 
 
 def _speak(text: str, language: str, cfg: Config, enabled: bool) -> None:
@@ -100,7 +99,7 @@ def run_task(args, cfg: Config, task: str) -> int:
         print(f"\n? {question}", flush=True)
         _speak(question.splitlines()[0], language, cfg, args.speak)
         try:
-            return input("  [y/N] ").strip().lower() in YES
+            return languages.is_yes(input("  [y/N] "))
         except EOFError:
             return False
 
@@ -154,7 +153,7 @@ def cmd_live(args) -> int:
     cfg = load(args.config, provider=args.provider, stt=args.stt, language=args.language, max_turns=args.max_turns)
     cfg.model_spec()  # a missing key is reported here, before the window opens
     cwd = args.cwd or os.path.expanduser("~")
-    return overlay.run(lambda post: Live(cfg, post, speak=not args.mute, cwd=cwd))
+    return overlay.run(lambda post, listen: Live(cfg, post, speak=not args.mute, cwd=cwd, listen=listen))
 
 
 def cmd_doctor(args) -> int:
@@ -221,7 +220,7 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--config", help="config file (default ~/.config/pankh/config.toml)")
     d.set_defaults(func=cmd_do)
 
-    lv = sub.add_parser("live", help="a floating voice bar above every app: click the mic, speak, it does the task")
+    lv = sub.add_parser("live", help="the Pankh icon floats above every app: click it, speak, it does the task")
     lv.add_argument("--provider", help="vendor:model, e.g. anthropic:claude-sonnet-5-5")
     lv.add_argument("--stt", help="speech-to-text, e.g. sarvam:saaras:v4")
     lv.add_argument("--language", help="your language code (hi, gu, ta, ...) or auto (default)")
