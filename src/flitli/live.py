@@ -1,4 +1,4 @@
-"""Titli Live: one spoken or typed task at a time, with every step
+"""Flitli Live: one spoken or typed task at a time, with every step
 reported as an event, so a window (the floating icon in overlay.py) can show
 it. Questions are asked aloud and answered by voice. No window code here.
 

@@ -1,6 +1,6 @@
 # Third-party notices
 
-Titli ships the following third-party code. Each part keeps its own license.
+Flitli ships the following third-party code. Each part keeps its own license.
 
 ## agent-browser
 

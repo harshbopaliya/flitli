@@ -1,4 +1,4 @@
-"""`titli do`: a CLI-first agent loop.
+"""`flitli do`: a CLI-first agent loop.
 
 The model writes one action per line. Each line runs, and its result goes
 back to the model next turn, until it writes `done`. Actions, cheapest first:
@@ -167,7 +167,7 @@ def compact(messages: list[Message], full_turns: int = FULL_TURNS, keep_chars: i
 def system_prompt(language: str, found_apps: dict[str, str], has_browser: bool, tree_summary: str, cwd: str) -> str:
     lang = languages.name(language) if language else "the language the user writes in"
     os_name = f"{platform.system()} {platform.release()}"
-    return f"""You are Titli, an agent that does tasks on the user's computer for people who are not technical.
+    return f"""You are Flitli, an agent that does tasks on the user's computer for people who are not technical.
 They only see the result. Do the task with as few steps as possible.
 
 Computer: {os_name}. Shell: {shell.shell_name()}. Home: {Path.home()}. Working folder: {cwd}. Date: {time.strftime('%Y-%m-%d')}.

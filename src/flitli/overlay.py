@@ -1,9 +1,9 @@
-"""The floating Titli icon: `titli live`.
+"""The floating Flitli icon: `flitli live`.
 
-Only the Titli icon floats above every app, in the bottom-right corner. No
+Only the Flitli icon floats above every app, in the bottom-right corner. No
 text. Click it, or press Ctrl+Alt+O from any app, and speak; it stops
 listening when you pause and answers aloud. A thin ring shows what it is
-doing: gold while listening, a turning raspberry arc while it thinks and works,
+doing: pink while listening, a turning raspberry arc while it thinks and works,
 a soft cream glow while it speaks. When it needs a yes or no it asks aloud and
 listens for your answer (clicking the icon also means yes). Click while it
 works, or press Esc twice, to stop. Drag it anywhere. Right-click: type a
@@ -31,12 +31,12 @@ SIZE = ICON + 2 * PAD
 C = SIZE // 2
 RING_R = ICON // 2 + 6
 COLORS = {
-    "listening": "#ffc629",
-    "hearing": "#d1125b",
-    "thinking": "#d1125b",
-    "acting": "#f0457f",
-    "speaking": "#fff7ec",
-    "asking": "#ffc629",
+    "listening": "#ef5c8f",
+    "hearing": "#b80f49",
+    "thinking": "#b80f49",
+    "acting": "#ffb62b",
+    "speaking": "#ffe09a",
+    "asking": "#f07c00",
     "done": "#2fb344",
     "error": "#e5484d",
 }
@@ -63,7 +63,7 @@ class Overlay:  # pragma: no cover - a window
         self.answer_rec = None  # a yes/no being spoken (recorded by the worker)
         self.live = live_factory(self.events.put, self._listen_for_answer)
         self.root = tk.Tk()
-        self.root.title("Titli")
+        self.root.title("Flitli")
         self.root.overrideredirect(True)  # no frame, no taskbar button
         self.root.attributes("-topmost", True)
         self.root.configure(bg=KEY)
@@ -71,7 +71,7 @@ class Overlay:  # pragma: no cover - a window
             self.root.attributes("-transparentcolor", KEY)
         self.canvas = tk.Canvas(self.root, width=SIZE, height=SIZE, bg=KEY, highlightthickness=0, bd=0)
         self.canvas.pack()
-        self.image = tk.PhotoImage(file=str(resources.files("titli") / "data" / "mark-56.png"))
+        self.image = tk.PhotoImage(file=str(resources.files("flitli") / "data" / "mark-56.png"))
         r = RING_R
         self.ring = self.canvas.create_oval(C - r, C - r, C + r, C + r, outline="", width=3)
         self.arc = self.canvas.create_arc(C - r, C - r, C + r, C + r, start=90, extent=100,
@@ -142,7 +142,7 @@ class Overlay:  # pragma: no cover - a window
         try:
             self.recorder = Recorder()
         except Exception as exc:
-            print(f"titli: the microphone didn't start: {exc}", file=sys.stderr)
+            print(f"flitli: the microphone didn't start: {exc}", file=sys.stderr)
             self._set("error")
             return
         self._set("listening")
@@ -187,9 +187,9 @@ class Overlay:  # pragma: no cover - a window
         win = tk.Toplevel(self.root)
         win.overrideredirect(True)
         win.attributes("-topmost", True)
-        win.configure(bg="#2a0a2e")
+        win.configure(bg="#3a0620")
         entry = tk.Entry(win, width=34, font=("Nirmala UI" if sys.platform == "win32" else "Noto Sans", 11),
-                         bg="#4a1a4e", fg="#ffffff", insertbackground="#ffffff", relief="flat")
+                         bg="#5a1838", fg="#ffffff", insertbackground="#ffffff", relief="flat")
         entry.pack(padx=8, pady=8)
         win.update_idletasks()
         win.geometry(f"+{self.x - win.winfo_reqwidth() - 6}+{self.y + (SIZE - win.winfo_reqheight()) // 2}")
@@ -250,7 +250,7 @@ class Overlay:  # pragma: no cover - a window
                 if event[0] == "state":
                     kind = event[1]
                     if kind == "error" and event[3:4]:
-                        print(f"titli: {event[2]}: {event[3]}", file=sys.stderr)
+                        print(f"flitli: {event[2]}: {event[3]}", file=sys.stderr)
                     self._set("idle" if kind == "idle" else kind)
         except queue.Empty:
             pass

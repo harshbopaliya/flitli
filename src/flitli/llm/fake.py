@@ -1,6 +1,6 @@
 """A scripted model for demos and tests: no key, no network.
 
-Replies come from TITLI_FAKE_REPLIES (turns separated by a line with
+Replies come from FLITLI_FAKE_REPLIES (turns separated by a line with
 three dashes), else a short demo that lists the home folder and finishes."""
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ class Fake:
 
     def __post_init__(self) -> None:
         if not self.replies:
-            script = os.environ.get("TITLI_FAKE_REPLIES", "")
+            script = os.environ.get("FLITLI_FAKE_REPLIES", "")
             self.replies = [r.strip() for r in script.split("\n---\n")] if script else list(DEMO)
 
     @property

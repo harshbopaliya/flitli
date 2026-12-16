@@ -14,11 +14,11 @@ def clean_env(monkeypatch, tmp_path):
     """Tests never see the developer's real keys or config file."""
     for var in KEY_VARS:
         monkeypatch.delenv(var, raising=False)
-    for var in ("TITLI_PROVIDER", "TITLI_STT", "TITLI_LANGUAGE", "TITLI_SARVAM_MODE", "TITLI_FAKE_REPLIES"):
+    for var in ("FLITLI_PROVIDER", "FLITLI_STT", "FLITLI_LANGUAGE", "FLITLI_SARVAM_MODE", "FLITLI_FAKE_REPLIES"):
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("TITLI_CONFIG", str(tmp_path / "no-config.toml"))
+    monkeypatch.setenv("FLITLI_CONFIG", str(tmp_path / "no-config.toml"))
     # A developer's real .env must never reach a test.
-    from titli import config
+    from flitli import config
 
     monkeypatch.setattr(config, "ENV_FILES", ())
-    monkeypatch.setenv("TITLI_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("FLITLI_DATA_DIR", str(tmp_path / "data"))

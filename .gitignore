@@ -25,5 +25,5 @@ node_modules/
 
 # Local config and secrets
 .env
-titli.toml
+flitli.toml
 *.log

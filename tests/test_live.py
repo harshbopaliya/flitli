@@ -1,15 +1,15 @@
-"""titli live: the flow behind the floating bar (no window, no network)."""
+"""flitli live: the flow behind the floating bar (no window, no network)."""
 
 from __future__ import annotations
 
 import threading
 
-from titli.config import load
-from titli.live import Live, pretty_step
+from flitli.config import load
+from flitli.live import Live, pretty_step
 
 
 def _live(tmp_path, monkeypatch, replies, stt="fake:Desktop par notes.txt banao"):
-    monkeypatch.setenv("TITLI_FAKE_REPLIES", "\n---\n".join(replies))
+    monkeypatch.setenv("FLITLI_FAKE_REPLIES", "\n---\n".join(replies))
     cfg = load(None, provider="fake", stt=stt)
     events: list[tuple] = []
     return Live(cfg, events.append, speak=False, cwd=str(tmp_path)), events
@@ -86,7 +86,7 @@ def test_questions_are_answered_by_voice(tmp_path, monkeypatch):
 
 
 def test_yes_and_no_in_many_languages():
-    from titli.languages import is_yes
+    from flitli.languages import is_yes
 
     for text in ("haan", "हाँ, कर दो", "હા", "yes please", "ji", "ஆம்"):
         assert is_yes(text), text
@@ -97,7 +97,7 @@ def test_yes_and_no_in_many_languages():
 def test_overlay_module_loads_without_a_window():
     from importlib import resources
 
-    import titli.overlay as overlay
+    import flitli.overlay as overlay
 
     assert overlay.SIZE > overlay.ICON
-    assert (resources.files("titli") / "data" / "mark-56.png").is_file()
+    assert (resources.files("flitli") / "data" / "mark-56.png").is_file()

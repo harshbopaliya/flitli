@@ -1,8 +1,8 @@
 <h1 align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/titli-logo-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/titli-logo-light.png">
-    <img src="assets/titli-logo-light.png" alt="Titli" width="440">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/flitli-logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/flitli-logo-light.png">
+    <img src="assets/flitli-logo-light.png" alt="Flitli" width="440">
   </picture>
 </h1>
 
@@ -15,71 +15,71 @@
 
 <p align="center"><b>Speak in your language. Your computer does the rest.</b></p>
 
-Titli is an open-source voice agent for your computer. Say what you want in Hindi, Tamil, Bengali, Hinglish or any of the 22 scheduled Indian languages, or in English, and it does the task: makes the file, sorts the photos, converts the document, fills the web form. Then it tells you what it did, in your language.
+Flitli is an open-source voice agent for your computer. Say what you want in Hindi, Tamil, Bengali, Hinglish or any of the 22 scheduled Indian languages, or in English, and it does the task: makes the file, sorts the photos, converts the document, fills the web form. Then it tells you what it did, in your language.
 
-It is built for people who are not technical. They never see a terminal, a command or a model name. Under the hood Titli works through the command line and the browser's text wherever it can, because that is faster and far cheaper than reading screenshots.
+It is built for people who are not technical. They never see a terminal, a command or a model name. Under the hood Flitli works through the command line and the browser's text wherever it can, because that is faster and far cheaper than reading screenshots.
 
 It works with any AI model: Sarvam, Gemini, Claude, GPT, DeepSeek, Kimi, Mistral, Grok, MiniMax, models on Azure or Amazon Bedrock, anything on OpenRouter, or a free model on your own computer with Ollama.
 
-> **Status: early preview.** Titli is young and changes quickly. Please [open an issue](https://github.com/harshbopaliya/titli/issues) when something breaks.
+> **Status: early preview.** Flitli is young and changes quickly. Please [open an issue](https://github.com/harshbopaliya/flitli/issues) when something breaks.
 
 ## What works today
 
 | Part | Status |
 |---|---|
-| `titli do`: type or speak a task; it is done with shell commands, app CLIs and the browser | preview |
+| `flitli do`: type or speak a task; it is done with shell commands, app CLIs and the browser | preview |
 | Speech in all 22 scheduled Indian languages, Hinglish and English (Sarvam) | preview |
 | Spoken replies in 11 Indian languages and English (Sarvam) | preview |
 | 20 model providers, cloud and local | works |
 | Local index of your folders for fast "find my resume" lookups | works |
-| Screen agent for steps no command line can reach | [on the roadmap](https://github.com/harshbopaliya/titli/issues) |
-| A one-click app with a mic button | [on the roadmap](https://github.com/harshbopaliya/titli/issues/23) |
+| Screen agent for steps no command line can reach | [on the roadmap](https://github.com/harshbopaliya/flitli/issues) |
+| A one-click app with a mic button | [on the roadmap](https://github.com/harshbopaliya/flitli/issues/23) |
 
 ## Quick start
 
 Python 3.11 or later, on Windows, macOS or Linux:
 
 ```bash
-git clone https://github.com/harshbopaliya/titli && cd titli
+git clone https://github.com/harshbopaliya/flitli && cd flitli
 python -m venv .venv
 source .venv/bin/activate           # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -e ".[voice]"
 ```
 
-Put a key for Indian-language speech and one for a model (any model in [Models](#models) works) in a file named `.env` in the folder you run Titli from, or in `~/.config/titli/.env`. Git ignores it, so it never leaves your computer:
+Put a key for Indian-language speech and one for a model (any model in [Models](#models) works) in a file named `.env` in the folder you run Flitli from, or in `~/.config/flitli/.env`. Git ignores it, so it never leaves your computer:
 
 ```bash
 SARVAM_API_KEY=...                  # https://dashboard.sarvam.ai
 CLAUDE_API_KEY=...                  # or GEMINI_API_KEY, OPENAI_API_KEY, ...
 ```
 
-Environment variables work too, and win over the file. Check what Titli found:
+Environment variables work too, and win over the file. Check what Flitli found:
 
 ```bash
-titli doctor
+flitli doctor
 ```
 
-Then just run `titli` and type tasks one after another, or ask once:
+Then just run `flitli` and type tasks one after another, or ask once:
 
 ```bash
-titli
-titli do "मेरे Downloads के सारे PDF एक नए फ़ोल्डर में डाल दो"
-titli do --voice --speak                                  # speak the task, hear the answer
-titli do --provider sarvam:sarvam-105b "Desktop par hello.py banao jo Namaste print kare"
-titli do --provider ollama:qwen3 "convert report.docx in Documents to PDF"   # free, on your computer
+flitli
+flitli do "मेरे Downloads के सारे PDF एक नए फ़ोल्डर में डाल दो"
+flitli do --voice --speak                                  # speak the task, hear the answer
+flitli do --provider sarvam:sarvam-105b "Desktop par hello.py banao jo Namaste print kare"
+flitli do --provider ollama:qwen3 "convert report.docx in Documents to PDF"   # free, on your computer
 ```
 
-Or keep Titli on screen and just talk to it:
+Or keep Flitli on screen and just talk to it:
 
 ```bash
-titli live
+flitli live
 ```
 
-Only the Titli icon appears, small, above every app in the bottom-right corner. Click it (or press Ctrl+Alt+O from any app) and speak; it stops listening when you pause, does the task, and answers aloud. A thin ring around the icon shows that it is listening, working or speaking. When it needs your OK it asks aloud; say "haan" or "nahi" (or click the icon for yes). Click while it works, or press Esc twice, to stop. Right-click it to type a task or quit.
+Only the Flitli icon appears, small, above every app in the bottom-right corner. Click it (or press Ctrl+Alt+O from any app) and speak; it stops listening when you pause, does the task, and answers aloud. A thin ring around the icon shows that it is listening, working or speaking. When it needs your OK it asks aloud; say "haan" or "nahi" (or click the icon for yes). Click while it works, or press Esc twice, to stop. Right-click it to type a task or quit.
 
 To let it use websites, install [agent-browser](https://github.com/vercel-labs/agent-browser) once: `npm install -g agent-browser && agent-browser install`.
 
-No key yet? `titli do --provider fake "hi"` runs a scripted demo with no network.
+No key yet? `flitli do --provider fake "hi"` runs a scripted demo with no network.
 
 ## How it works
 
@@ -98,11 +98,11 @@ flowchart LR
 The model writes one action per line (`run`, `app`, `browser`, `find`, `tree`, `ask`, `say`, `done`). Each action runs, its result goes back to the model as text, and the loop continues until the task is done:
 
 1. **Shell commands** (PowerShell on Windows, sh on macOS and Linux) for files, folders, settings and code.
-2. **An app's own command line.** `src/titli/hands/apps.py` finds LibreOffice, Godot, Blender, VS Code, Inkscape, GIMP, ffmpeg, ImageMagick, pandoc, 7-Zip, VLC, OBS, git, Python, Node, winget and Homebrew when they are installed.
+2. **An app's own command line.** `src/flitli/hands/apps.py` finds LibreOffice, Godot, Blender, VS Code, Inkscape, GIMP, ffmpeg, ImageMagick, pandoc, 7-Zip, VLC, OBS, git, Python, Node, winget and Homebrew when they are installed.
 3. **The browser** through [agent-browser](https://github.com/vercel-labs/agent-browser): the page comes back as text with a reference for each element, so the model clicks `@e3` instead of reading a screenshot.
-4. **The screen**, only for what none of the above can reach. Until the screen agent lands, Titli tells you what to click.
+4. **The screen**, only for what none of the above can reach. Until the screen agent lands, Flitli tells you what to click.
 
-**It knows your folders.** An index of your Desktop, Documents, Downloads and other common folders is saved in `~/.titli/filetree.json` and refreshed every hour, so "my resume" is one lookup. The index stays on your computer; only matching paths go to the model.
+**It knows your folders.** An index of your Desktop, Documents, Downloads and other common folders is saved in `~/.flitli/filetree.json` and refreshed every hour, so "my resume" is one lookup. The index stays on your computer; only matching paths go to the model.
 
 **It keeps going when the network does not.** Rate limits, overloaded servers and dropped connections are retried up to three times. Long tasks keep the latest results whole and shorten older ones, and a model that keeps repeating the same steps is stopped. Each task ends with the number of steps and tokens used.
 
@@ -116,11 +116,11 @@ The model writes one action per line (`run`, `app`, `browser`, `find`, `tree`, `
 | Typing | Any language the model reads; the script you type in sets the reply language | the model |
 | Speaking the reply (`--speak`) | Bengali, English, Gujarati, Hindi, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, Telugu | Sarvam Bulbul; other languages are printed |
 
-`titli languages` lists them. `--language ta` fixes the language instead of detecting it. `TITLI_SARVAM_MODE=codemix` keeps Hinglish as spoken (also `translit`, `verbatim`, `translate`). `TITLI_SARVAM_SPEAKER` picks the voice.
+`flitli languages` lists them. `--language ta` fixes the language instead of detecting it. `FLITLI_SARVAM_MODE=codemix` keeps Hinglish as spoken (also `translit`, `verbatim`, `translate`). `FLITLI_SARVAM_SPEAKER` picks the voice.
 
 ## Models
 
-One `vendor:model` string picks the model: `--provider`, `TITLI_PROVIDER` or `provider = "..."` in `~/.config/titli/config.toml`. With none set, Titli uses the first of Sarvam, Claude or Gemini whose key it finds. Keys are read from environment variables only and never written to disk.
+One `vendor:model` string picks the model: `--provider`, `FLITLI_PROVIDER` or `provider = "..."` in `~/.config/flitli/config.toml`. With none set, Flitli uses the first of Sarvam, Claude or Gemini whose key it finds. Keys are read from environment variables only and never written to disk.
 
 | Vendor | Example | Key |
 |---|---|---|
@@ -128,8 +128,8 @@ One `vendor:model` string picks the model: `--provider`, `TITLI_PROVIDER` or `pr
 | Google Gemini | `gemini:gemini-3.5-flash` | `GEMINI_API_KEY` |
 | Anthropic Claude | `anthropic:claude-sonnet-5-5` | `ANTHROPIC_API_KEY` |
 | OpenAI | `openai:<model>` | `OPENAI_API_KEY` |
-| Azure OpenAI / AI Foundry | `azure:<deployment>` | `AZURE_OPENAI_API_KEY` and `TITLI_AZURE_BASE_URL` |
-| Amazon Bedrock | `bedrock:<model id>` | `AWS_BEARER_TOKEN_BEDROCK` (region: `TITLI_BEDROCK_BASE_URL`) |
+| Azure OpenAI / AI Foundry | `azure:<deployment>` | `AZURE_OPENAI_API_KEY` and `FLITLI_AZURE_BASE_URL` |
+| Amazon Bedrock | `bedrock:<model id>` | `AWS_BEARER_TOKEN_BEDROCK` (region: `FLITLI_BEDROCK_BASE_URL`) |
 | DeepSeek | `deepseek:<model>` | `DEEPSEEK_API_KEY` |
 | Mistral | `mistral:mistral-large-latest` | `MISTRAL_API_KEY` |
 | Kimi (Moonshot) | `kimi:<model>` | `MOONSHOT_API_KEY` |
@@ -140,7 +140,7 @@ One `vendor:model` string picks the model: `--provider`, `TITLI_PROVIDER` or `pr
 | Vercel AI Gateway | `vercel:<vendor>/<model>` | `AI_GATEWAY_API_KEY` |
 | Ollama, LM Studio, vLLM (on your computer) | `ollama:qwen3` | none |
 
-Model names change often; check each provider's current list. A server on another address: `TITLI_<VENDOR>_BASE_URL`, for example `TITLI_OLLAMA_BASE_URL=http://127.0.0.1:11434/v1`. Plain `http://` is accepted only for this computer.
+Model names change often; check each provider's current list. A server on another address: `FLITLI_<VENDOR>_BASE_URL`, for example `FLITLI_OLLAMA_BASE_URL=http://127.0.0.1:11434/v1`. Plain `http://` is accepted only for this computer.
 
 ## What leaves your computer
 
@@ -154,8 +154,8 @@ Nothing else: no telemetry, no screenshots. With Ollama and typed tasks, nothing
 ## Project layout
 
 ```
-src/titli/
-  cli.py          the titli command: do, doctor, languages
+src/flitli/
+  cli.py          the flitli command: do, doctor, languages
   config.py       settings, providers and their keys
   languages.py    22 Indian languages and their codes
   llm/            one small adapter per API format (OpenAI-style, Claude, Gemini, Sarvam, Azure)
@@ -167,29 +167,29 @@ tests/            offline tests: python -m pytest
 
 ## Roadmap and open issues
 
-This is what we are building next. Each item is a good first issue or a bigger project; comment on the matching [GitHub issue](https://github.com/harshbopaliya/titli/issues) or open one before you start, so two people do not build the same thing.
+This is what we are building next. Each item is a good first issue or a bigger project; comment on the matching [GitHub issue](https://github.com/harshbopaliya/flitli/issues) or open one before you start, so two people do not build the same thing.
 
 ### Voice and languages
 - [ ] **Spoken replies in all 22 languages.** Sarvam's voices cover 11; add a fallback voice for Assamese, Bodo, Dogri, Kashmiri, Konkani, Maithili, Manipuri, Nepali, Sanskrit, Santali, Sindhi and Urdu.
 - [ ] **Translate for small models.** Before planning, translate the task to English with `sarvam-translate:v1` when the model is a small offline one, and translate the answer back.
-- [ ] **Hands-free talk.** A wake word or a global push-to-talk key for `titli do`, with voice activity detection instead of pressing Enter.
+- [ ] **Hands-free talk.** A wake word or a global push-to-talk key for `flitli do`, with voice activity detection instead of pressing Enter.
 - [ ] **Answers in Indian numbering and dates** (lakh, crore, DD/MM/YYYY) in replies.
 - [ ] **Offline Indian-language speech** with an on-device model, so voice never leaves the computer.
 
 ### The app for everyone
-- [ ] **Windows app first.** `titli live` puts the Titli icon on screen with a shortcut and spoken yes/no. Still to do: start it with Windows, a tray menu, and a single installer.
+- [ ] **Windows app first.** `flitli live` puts the Flitli icon on screen with a shortcut and spoken yes/no. Still to do: start it with Windows, a tray menu, and a single installer.
 - [ ] **One-click installers** for Windows (signed MSI), macOS (notarized DMG) and Linux (AppImage), with keys saved in the system keychain.
 - [ ] **First-run setup in your language**: pick a language, paste one key, try a sample task.
 - [ ] **Android companion** to speak a task from the phone to the computer.
 
 ### Hands: CLI first, screen last
 - [ ] **Our own screen agent** for the `gui` step: see the screen, find the target, click and type, with confirmation before anything irreversible. Today `gui` tells the user what to click instead.
-- [ ] **More app CLIs** in `src/titli/hands/apps.py`: Microsoft Office through PowerShell COM, Tally, WhatsApp Desktop deep links, Photoshop scripting, OBS WebSocket, Zoom, and Indian government and banking tools where a CLI or API exists.
+- [ ] **More app CLIs** in `src/flitli/hands/apps.py`: Microsoft Office through PowerShell COM, Tally, WhatsApp Desktop deep links, Photoshop scripting, OBS WebSocket, Zoom, and Indian government and banking tools where a CLI or API exists.
 - [ ] **Settings without the GUI**: Wi-Fi, Bluetooth, volume, brightness, dark mode, default apps, through each OS's command line.
 - [ ] **Smart pointing**: point at something and say "this one" or "open that", like Google's smart mouse, by combining the pointer position with what the screen agent sees.
 - [ ] **Browser sign-ins**: reuse the user's own browser profile with agent-browser's `--auto-connect`, so sites where they are signed in just work.
 - [ ] **Undo**: record what each command changed (files moved, created, renamed) and offer "undo the last task".
-- [ ] **Hand back to the CLI**: when the screen agent finishes a step, return control to `titli do` with a text summary instead of ending the task.
+- [ ] **Hand back to the CLI**: when the screen agent finishes a step, return control to `flitli do` with a text summary instead of ending the task.
 - [ ] **Smarter folder index**: watch for file changes instead of rebuilding every hour, and add file types and dates to searches ("PDFs from last week").
 
 ### Models
@@ -205,18 +205,18 @@ This is what we are building next. Each item is a good first issue or a bigger p
 - [ ] **Accessibility**: screen-reader friendly output and voice-only use for people who cannot use a keyboard or mouse.
 
 ### Done
-- [x] `titli do`: shell commands, app CLIs and the browser (agent-browser), with the screen as the last step
+- [x] `flitli do`: shell commands, app CLIs and the browser (agent-browser), with the screen as the last step
 - [x] Speech in all 22 scheduled Indian languages with Sarvam, and spoken replies in 11
 - [x] 20 model providers, cloud and local, in one small adapter layer
 - [x] Local JSON index of the user's folders
 - [x] Confirmation before risky shell commands
-- [x] v0.3: a fresh, lean codebase written for Titli (about 2,000 lines, one runtime dependency)
+- [x] v0.3: a fresh, lean codebase written for Flitli (about 2,000 lines, one runtime dependency)
 
 ## Contributing
 
 Contributions are welcome, from first-timers too. The short version:
 
-1. **Pick an issue** from the [open issues](https://github.com/harshbopaliya/titli/issues) (new here? try a [`good first issue`](https://github.com/harshbopaliya/titli/issues?q=is%3Aopen+label%3A%22good+first+issue%22)) and comment **"I'm picking this"** with a one-line plan, so nobody else builds the same thing. Unclaimed after 7 days without an update, it is free again.
+1. **Pick an issue** from the [open issues](https://github.com/harshbopaliya/flitli/issues) (new here? try a [`good first issue`](https://github.com/harshbopaliya/flitli/issues?q=is%3Aopen+label%3A%22good+first+issue%22)) and comment **"I'm picking this"** with a one-line plan, so nobody else builds the same thing. Unclaimed after 7 days without an update, it is free again.
 2. **Fork the repo and create a feature branch** from the latest `main`, named `<type>/<issue>-<short-description>`, for example `feat/12-indian-number-format` or `fix/31-sarvam-timeout`. Never work on `main`.
 3. **Make the change with offline tests**, run `python -m pytest tests`, and **pull the latest `main` into your branch** at least once a day and right before opening the PR (`git fetch upstream && git rebase upstream/main`).
 4. **Open a pull request** to `main` with `Closes #<issue>` in the description and fill in the template: what changed, how you tested it.

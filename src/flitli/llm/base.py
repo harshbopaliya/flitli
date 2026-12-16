@@ -11,7 +11,7 @@ from typing import AsyncIterator, Protocol
 import httpx
 
 TIMEOUT = httpx.Timeout(connect=15.0, read=120.0, write=30.0, pool=15.0)
-USER_AGENT = "titli"
+USER_AGENT = "flitli"
 
 
 @dataclass
@@ -70,8 +70,8 @@ ATTEMPTS = 3
 def retry_delay(attempt: int, retry_after: str | None) -> float:
     """Seconds to wait before retry `attempt` (1, 2, ...): the server's
     Retry-After when it is a small number, else 1, 2, 4 ... seconds.
-    TITLI_RETRY_SCALE=0 makes tests instant."""
-    scale = float(os.environ.get("TITLI_RETRY_SCALE", "1"))
+    FLITLI_RETRY_SCALE=0 makes tests instant."""
+    scale = float(os.environ.get("FLITLI_RETRY_SCALE", "1"))
     try:
         wait = float(retry_after) if retry_after else 2 ** (attempt - 1)
     except ValueError:

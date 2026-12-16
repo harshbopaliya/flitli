@@ -1,23 +1,23 @@
 """Settings: one TOML file, environment variables, then command-line flags.
 
-    ~/.config/titli/config.toml     (TITLI_CONFIG points elsewhere)
+    ~/.config/flitli/config.toml     (FLITLI_CONFIG points elsewhere)
 
     provider = "gemini:gemini-3.5-flash"
     stt = "sarvam:saaras:v4"
     language = "hi"
-    data_dir = "~/.titli"
+    data_dir = "~/.flitli"
 
     [base_urls]
     ollama = "http://192.168.1.20:11434/v1"
 
 API keys come from environment variables (each vendor names the variables
 its key may be in, VENDORS below). For convenience they can also sit in a
-`.env` file, read from the current folder and from ~/.config/titli/.env:
+`.env` file, read from the current folder and from ~/.config/flitli/.env:
 
     SARVAM_API_KEY=...
     CLAUDE_API_KEY=...
 
-Variables already set in the environment win over the file. Titli never
+Variables already set in the environment win over the file. Flitli never
 writes keys anywhere."""
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ from urllib.parse import urlsplit
 class Vendor:
     """How to reach one model provider."""
 
-    kind: str  # adapter in titli.llm: openai, anthropic, gemini, sarvam, azure, fake
+    kind: str  # adapter in flitli.llm: openai, anthropic, gemini, sarvam, azure, fake
     base_url: str
     key_envs: tuple[str, ...] = ()
     default_model: str = ""
@@ -72,7 +72,7 @@ ALIASES = {"claude": "anthropic", "google": "gemini", "kimi": "moonshot", "grok"
 # Picked when no provider is configured: the first vendor whose key is set.
 AUTO_ORDER = ("sarvam", "anthropic", "gemini")
 
-DEFAULT_PATH = Path.home() / ".config" / "titli" / "config.toml"
+DEFAULT_PATH = Path.home() / ".config" / "flitli" / "config.toml"
 
 
 class ConfigError(ValueError):
@@ -110,10 +110,10 @@ def check_url(vendor: str, url: str) -> str:
         raise ConfigError(f"the URL for {vendor} must start with https://")
     if parts.username or parts.password:
         raise ConfigError(f"the URL for {vendor} must not contain a user name or password")
-    if parts.scheme == "http" and not is_loopback(parts.hostname) and os.environ.get("TITLI_ALLOW_HTTP") != "1":
+    if parts.scheme == "http" and not is_loopback(parts.hostname) and os.environ.get("FLITLI_ALLOW_HTTP") != "1":
         raise ConfigError(
             f"the URL for {vendor} uses http:// to another computer, which would send your key unencrypted; "
-            "use https:// (or set TITLI_ALLOW_HTTP=1 on a network you trust)"
+            "use https:// (or set FLITLI_ALLOW_HTTP=1 on a network you trust)"
         )
     return url.rstrip("/")
 
@@ -123,7 +123,7 @@ class Config:
     provider: str = ""
     stt: str = ""
     language: str = ""
-    data_dir: str = str(Path.home() / ".titli")
+    data_dir: str = str(Path.home() / ".flitli")
     max_turns: int = 15
     base_urls: dict[str, str] = field(default_factory=dict)
 
@@ -148,7 +148,7 @@ class Config:
 
     def base_url(self, vendor: str) -> str:
         vendor = ALIASES.get(vendor, vendor)
-        env = os.environ.get(f"TITLI_{vendor.upper()}_BASE_URL")
+        env = os.environ.get(f"FLITLI_{vendor.upper()}_BASE_URL")
         url = env or self.base_urls.get(vendor) or self.vendor(vendor).base_url
         return check_url(vendor, url) if url else ""
 
@@ -177,7 +177,7 @@ class Config:
 
 FIELDS = ("provider", "stt", "language", "data_dir", "max_turns")
 
-ENV_FILES = (Path(".env"), Path.home() / ".config" / "titli" / ".env")
+ENV_FILES = (Path(".env"), Path.home() / ".config" / "flitli" / ".env")
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -217,10 +217,10 @@ def load_env_files(paths=None) -> list[Path]:
 
 
 def load(path: str | Path | None = None, **overrides) -> Config:
-    """Defaults, then the config file, then TITLI_<FIELD> variables, then
+    """Defaults, then the config file, then FLITLI_<FIELD> variables, then
     `overrides` (command-line flags; None means not given)."""
     cfg = Config()
-    file = Path(path or os.environ.get("TITLI_CONFIG") or DEFAULT_PATH).expanduser()
+    file = Path(path or os.environ.get("FLITLI_CONFIG") or DEFAULT_PATH).expanduser()
     if file.is_file():
         try:
             data = tomllib.loads(file.read_text(encoding="utf-8"))
@@ -237,7 +237,7 @@ def load(path: str | Path | None = None, **overrides) -> Config:
         if unknown:
             raise ConfigError(f"{file}: unknown setting(s) {', '.join(sorted(unknown))}")
     for key in FIELDS:
-        env = os.environ.get(f"TITLI_{key.upper()}")
+        env = os.environ.get(f"FLITLI_{key.upper()}")
         if env:
             setattr(cfg, key, env)
     for key, value in overrides.items():

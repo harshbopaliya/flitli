@@ -1,6 +1,6 @@
-"""Languages Titli understands, and the codes each service uses for them.
+"""Languages Flitli understands, and the codes each service uses for them.
 
-Codes inside Titli are ISO 639 codes ("hi", "ta", "kok"). Sarvam uses
+Codes inside Flitli are ISO 639 codes ("hi", "ta", "kok"). Sarvam uses
 BCP-47 codes with the region ("hi-IN"), and writes Odia as "od-IN"."""
 
 from __future__ import annotations

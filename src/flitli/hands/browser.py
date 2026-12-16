@@ -18,13 +18,13 @@ from .shell import ShellResult, clip
 INSTALL_HINT = "npm install -g agent-browser && agent-browser install"
 # Subcommands that only read. Everything else may change a page.
 READ_ONLY = {"snapshot", "get", "screenshot", "title", "url", "find", "is", "wait", "tab", "tabs"}
-SESSION = "titli"
+SESSION = "flitli"
 
 
 def find_binary() -> str | None:
-    """agent-browser on PATH, TITLI_AGENT_BROWSER, or a build of the
+    """agent-browser on PATH, FLITLI_AGENT_BROWSER, or a build of the
     vendored source (cargo build --release in vendor/agent-browser/cli)."""
-    env = os.environ.get("TITLI_AGENT_BROWSER")
+    env = os.environ.get("FLITLI_AGENT_BROWSER")
     if env and Path(env).is_file():
         return env
     found = shutil.which("agent-browser")

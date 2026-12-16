@@ -1,6 +1,6 @@
 """Azure OpenAI and Azure AI Foundry deployments, through Azure's OpenAI v1
 endpoint. The model in the spec is the deployment name: azure:my-deployment.
-Set TITLI_AZURE_BASE_URL=https://NAME.openai.azure.com/openai/v1"""
+Set FLITLI_AZURE_BASE_URL=https://NAME.openai.azure.com/openai/v1"""
 
 from __future__ import annotations
 
