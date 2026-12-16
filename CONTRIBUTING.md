@@ -125,7 +125,7 @@ python -m pytest
 flitli do --provider fake "hi"    # scripted demo, no key needed
 ```
 
-Before you open a PR, run `python -m pytest` and make sure every test passes. Automatic checks on pull requests are coming with [issue #6](https://github.com/harshbopaliya/flitli/issues/6); until then, say in your PR what you ran.
+Before you open a PR, run `python -m pytest` and make sure every test passes. GitHub Actions runs the test suite on Linux, macOS, and Windows for every pull request.
 
 ## Rules
 
