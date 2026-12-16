@@ -1,6 +1,6 @@
 # Third-party notices
 
-Pankh ships the following third-party code. Each part keeps its own license.
+Titli ships the following third-party code. Each part keeps its own license.
 
 ## agent-browser
 

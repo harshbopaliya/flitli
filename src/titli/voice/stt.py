@@ -139,7 +139,7 @@ def make_stt(spec: str, config: Config, client: httpx.AsyncClient | None = None)
     if vendor == "sarvam":
         return SarvamSTT(
             config.api_key("sarvam"), config.base_url("sarvam"), model or SARVAM_MODEL,
-            config.language, os.environ.get("PANKH_SARVAM_MODE", ""), client,
+            config.language, os.environ.get("TITLI_SARVAM_MODE", ""), client,
         )
     if vendor in ("openai", "groq"):
         if not model:

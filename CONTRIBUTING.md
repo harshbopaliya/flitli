@@ -1,12 +1,12 @@
 # Contributing
 
-Thanks for helping build Pankh. This page says how to pick work, how to send it, and the rules that keep Pankh safe to run on people's computers.
+Thanks for helping build Titli. This page says how to pick work, how to send it, and the rules that keep Titli safe to run on people's computers.
 
 ## How to contribute, step by step
 
 ### 1. Pick an issue
 
-Browse the [open issues](https://github.com/harshbopaliya/pankh/issues). New here? Start with one labeled [`good first issue`](https://github.com/harshbopaliya/pankh/issues?q=is%3Aopen+label%3A%22good+first+issue%22).
+Browse the [open issues](https://github.com/harshbopaliya/titli/issues). New here? Start with one labeled [`good first issue`](https://github.com/harshbopaliya/titli/issues?q=is%3Aopen+label%3A%22good+first+issue%22).
 
 - **Check that nobody has it.** If someone already commented "I'm picking this" in the last 7 days, or the issue has an assignee, pick another one.
 - **Claim it** with a comment on the issue, so two people do not build the same thing:
@@ -22,9 +22,9 @@ Browse the [open issues](https://github.com/harshbopaliya/pankh/issues). New her
 Never work on `main`. Fork the repo on GitHub, then:
 
 ```bash
-git clone https://github.com/<your-username>/pankh.git
-cd pankh
-git remote add upstream https://github.com/harshbopaliya/pankh.git
+git clone https://github.com/<your-username>/titli.git
+cd titli
+git remote add upstream https://github.com/harshbopaliya/titli.git
 git fetch upstream
 git switch -c feat/12-indian-number-format upstream/main
 ```
@@ -88,7 +88,7 @@ A branch that is many days behind `main` is hard to review and often cannot be m
 git push -u origin feat/12-indian-number-format
 ```
 
-Sync with `main` one last time (see [Keep pulling from `main`](#keep-pulling-from-main)), then open a pull request from your branch to `harshbopaliya/pankh:main`. The PR template asks for:
+Sync with `main` one last time (see [Keep pulling from `main`](#keep-pulling-from-main)), then open a pull request from your branch to `harshbopaliya/titli:main`. The PR template asks for:
 
 - **Title** in the same style as commits: `feat(stt): add Indian number formats to replies`.
 - **`Closes #12`** in the description, so the issue closes when the PR is merged.
@@ -122,34 +122,34 @@ python -m venv .venv
 source .venv/bin/activate           # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -e ".[dev,voice]"
 python -m pytest
-pankh do --provider fake "hi"    # scripted demo, no key needed
+titli do --provider fake "hi"    # scripted demo, no key needed
 ```
 
-Before you open a PR, run `python -m pytest` and make sure every test passes. Automatic checks on pull requests are coming with [issue #6](https://github.com/harshbopaliya/pankh/issues/6); until then, say in your PR what you ran.
+Before you open a PR, run `python -m pytest` and make sure every test passes. Automatic checks on pull requests are coming with [issue #6](https://github.com/harshbopaliya/titli/issues/6); until then, say in your PR what you ran.
 
 ## Rules
 
-1. **Tests stay offline.** No network and no real commands against the user's files. Use `httpx.MockTransport` for HTTP, the `fake` model (`PANKH_FAKE_REPLIES`) for the agent loop, and `tmp_path` for files.
+1. **Tests stay offline.** No network and no real commands against the user's files. Use `httpx.MockTransport` for HTTP, the `fake` model (`TITLI_FAKE_REPLIES`) for the agent loop, and `tmp_path` for files.
 2. **Ask before anything risky.** New ways to act (commands, app CLIs, browser actions) must go through the confirmation hook when they can delete, overwrite, install, send, post, buy or pay.
 3. **No vendor SDKs.** Model and speech adapters call the HTTP APIs directly with `httpx`, following the provider's public documentation.
-4. **Keys never touch disk or logs.** Read them from environment variables; pass provider errors through `scrub()` in `src/pankh/llm/base.py`.
+4. **Keys never touch disk or logs.** Read them from environment variables; pass provider errors through `scrub()` in `src/titli/llm/base.py`.
 5. **No telemetry,** ever.
 6. **New dependencies need a reason** in the PR and an exact version pin. Fewer is better.
 7. **Write your own code.** Do not copy code from other projects unless its license allows it; if it does, add it to `THIRD_PARTY_NOTICES.md` in the same PR.
 
 ## Adding a model provider
 
-- **An OpenAI-compatible API** (most are): add one line to `VENDORS` in `src/pankh/config.py` with `kind="openai"`, its base URL and the environment variable for its key. Add the vendor to `test_vendor_urls` in `tests/test_core.py`.
-- **A different API format:** add `src/pankh/llm/<name>.py` with a class based on `HTTPModel` that implements `stream(messages, max_tokens)`, register it in `ADAPTERS` in `src/pankh/llm/__init__.py`, and add a streaming test with a mock transport.
+- **An OpenAI-compatible API** (most are): add one line to `VENDORS` in `src/titli/config.py` with `kind="openai"`, its base URL and the environment variable for its key. Add the vendor to `test_vendor_urls` in `tests/test_core.py`.
+- **A different API format:** add `src/titli/llm/<name>.py` with a class based on `HTTPModel` that implements `stream(messages, max_tokens)`, register it in `ADAPTERS` in `src/titli/llm/__init__.py`, and add a streaming test with a mock transport.
 
 ## Adding an app CLI
 
-Add an `AppCLI` entry to `CATALOG` in `src/pankh/hands/apps.py`: the name, one line on what its command line is good for, one example, the command names on PATH and the usual install paths per OS. Add its name to `test_app_catalog_lookup` in `tests/test_hands.py`.
+Add an `AppCLI` entry to `CATALOG` in `src/titli/hands/apps.py`: the name, one line on what its command line is good for, one example, the command names on PATH and the usual install paths per OS. Add its name to `test_app_catalog_lookup` in `tests/test_hands.py`.
 
 ## Adding a language feature
 
-Language codes live in `src/pankh/languages.py`. Inside Pankh use ISO codes (`hi`, `ta`, `kok`); convert at the edge (`to_sarvam`, `from_sarvam`). Test with real text in the script of each language you touch.
+Language codes live in `src/titli/languages.py`. Inside Titli use ISO codes (`hi`, `ta`, `kok`); convert at the edge (`to_sarvam`, `from_sarvam`). Test with real text in the script of each language you touch.
 
 ## Style
 
-Python 3.11+, type hints, small modules, docstrings that say why. Keep user-facing text short and plain: Pankh's users are not technical.
+Python 3.11+, type hints, small modules, docstrings that say why. Keep user-facing text short and plain: Titli's users are not technical.

@@ -1,10 +1,10 @@
 name: Suggest a feature
-description: An idea for something Pankh should do.
+description: An idea for something Titli should do.
 labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
-      value: Check the [roadmap](https://github.com/harshbopaliya/pankh#roadmap-and-open-issues) and open issues first; your idea may already be there.
+      value: Check the [roadmap](https://github.com/harshbopaliya/titli#roadmap-and-open-issues) and open issues first; your idea may already be there.
   - type: textarea
     id: why
     attributes:

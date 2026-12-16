@@ -2,7 +2,7 @@
 
 Sarvam's voices cover 11 languages: Bengali, English, Gujarati, Hindi,
 Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil and Telugu. For other
-languages `can_speak` is False and Pankh only prints the reply."""
+languages `can_speak` is False and Titli only prints the reply."""
 
 from __future__ import annotations
 
@@ -34,11 +34,11 @@ def request(text: str, language: str) -> dict:
     body = {
         "text": text[:MAX_CHARS],
         "language_code": languages.to_sarvam(language or "en"),
-        "model": os.environ.get("PANKH_SARVAM_TTS_MODEL", MODEL),
+        "model": os.environ.get("TITLI_SARVAM_TTS_MODEL", MODEL),
         "output_audio_codec": "wav",
     }
-    if os.environ.get("PANKH_SARVAM_SPEAKER"):
-        body["speaker"] = os.environ["PANKH_SARVAM_SPEAKER"]
+    if os.environ.get("TITLI_SARVAM_SPEAKER"):
+        body["speaker"] = os.environ["TITLI_SARVAM_SPEAKER"]
     return body
 
 

@@ -14,11 +14,11 @@ def clean_env(monkeypatch, tmp_path):
     """Tests never see the developer's real keys or config file."""
     for var in KEY_VARS:
         monkeypatch.delenv(var, raising=False)
-    for var in ("PANKH_PROVIDER", "PANKH_STT", "PANKH_LANGUAGE", "PANKH_SARVAM_MODE", "PANKH_FAKE_REPLIES"):
+    for var in ("TITLI_PROVIDER", "TITLI_STT", "TITLI_LANGUAGE", "TITLI_SARVAM_MODE", "TITLI_FAKE_REPLIES"):
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("PANKH_CONFIG", str(tmp_path / "no-config.toml"))
+    monkeypatch.setenv("TITLI_CONFIG", str(tmp_path / "no-config.toml"))
     # A developer's real .env must never reach a test.
-    from pankh import config
+    from titli import config
 
     monkeypatch.setattr(config, "ENV_FILES", ())
-    monkeypatch.setenv("PANKH_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("TITLI_DATA_DIR", str(tmp_path / "data"))
