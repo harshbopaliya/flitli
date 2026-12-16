@@ -75,6 +75,20 @@ class Windows:  # pragma: no cover - drives the real mouse and keyboard
     def _send(self, *inputs) -> None:
         arr = (self.INPUT * len(inputs))(*inputs)
         self.user32.SendInput(len(inputs), arr, self.ctypes.sizeof(self.INPUT))
+        self.last_sent = self.ctypes.windll.kernel32.GetTickCount()
+
+    def human_input(self) -> bool:
+        """True when the person pressed a key or moved the mouse after the
+        agent's own last input (Windows' last-input clock, in ms)."""
+        from ctypes import wintypes
+
+        class LASTINPUTINFO(self.ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+        info = LASTINPUTINFO(self.ctypes.sizeof(LASTINPUTINFO), 0)
+        if not self.user32.GetLastInputInfo(self.ctypes.byref(info)):
+            return True
+        return (info.dwTime - getattr(self, "last_sent", 0)) & 0xFFFFFFFF > 150
 
     def _key(self, vk: int = 0, scan: int = 0, flags: int = 0):
         inp = self.INPUT(type=1)
@@ -88,6 +102,22 @@ class Windows:  # pragma: no cover - drives the real mouse and keyboard
 
     def move(self, x: int, y: int) -> None:
         self.user32.SetCursorPos(int(x), int(y))
+        self.last_sent = self.ctypes.windll.kernel32.GetTickCount()
+
+    def open_app(self, name: str) -> None:
+        """Start a program by name (as the Run box would) and give it a moment."""
+        import os
+
+        os.startfile(name)
+        time.sleep(1.2)
+
+    def focus(self, name: str) -> str | None:
+        """Bring the window whose title contains `name` to the front."""
+        from .elements import bring_to_front
+
+        title = bring_to_front(name)
+        time.sleep(0.2)
+        return title
 
     def cursor(self) -> tuple[int, int]:
         from ctypes import wintypes
@@ -108,16 +138,54 @@ class Windows:  # pragma: no cover - drives the real mouse and keyboard
         self.move(x, y)
         self._send(self._mouse(0x0800, (amount * 120) & 0xFFFFFFFF))
 
-    def type_text(self, text: str) -> None:
-        for ch in text:
-            if ch == "\n":
-                self.press("enter")
-                continue
-            units = ch.encode("utf-16-le")
-            for i in range(0, len(units), 2):  # letters outside the basic plane come as two units
-                code = int.from_bytes(units[i:i + 2], "little")
-                self._send(self._key(scan=code, flags=0x0004), self._key(scan=code, flags=0x0004 | 0x0002))
-            time.sleep(0.01)
+    def type_text(self, text: str, on_progress=None, cps: float = 45.0, stopped=None) -> None:
+        """Type visibly: one character at a time (1/cps apart); long text goes
+        in chunks so it still takes under about 2.5 s. on_progress(n) gets the
+        count of characters typed after each chunk; `stopped()` ends it early."""
+        chars = list(text)
+        total = len(chars)
+        chunk = 1 if total <= 80 else -(-total // max(1, int(2.5 * cps)))
+        delay = 1.0 / cps if total <= 80 else 2.5 / (-(-total // chunk))
+        done = 0
+        while done < total:
+            if stopped is not None and stopped():
+                return
+            for ch in chars[done:done + chunk]:
+                self._type_char(ch)
+            done = min(total, done + chunk)
+            if on_progress:
+                on_progress(done)
+            time.sleep(delay)
+
+    def _type_char(self, ch: str) -> None:
+        if ch == "\n":
+            self.press("enter")
+            return
+        units = ch.encode("utf-16-le")
+        for i in range(0, len(units), 2):  # letters outside the basic plane come as two units
+            code = int.from_bytes(units[i:i + 2], "little")
+            self._send(self._key(scan=code, flags=0x0004), self._key(scan=code, flags=0x0004 | 0x0002))
+
+    def caret(self) -> tuple[int, int] | None:
+        """Screen position of the text caret in the focused window, or None."""
+        try:
+            ct, wt = self.ctypes, __import__("ctypes.wintypes", fromlist=["x"])
+
+            class GUITHREADINFO(ct.Structure):
+                _fields_ = [("cbSize", wt.DWORD), ("flags", wt.DWORD), ("hwndActive", wt.HWND),
+                            ("hwndFocus", wt.HWND), ("hwndCapture", wt.HWND), ("hwndMenuOwner", wt.HWND),
+                            ("hwndMoveSize", wt.HWND), ("hwndCaret", wt.HWND), ("rcCaret", wt.RECT)]
+
+            info = GUITHREADINFO()
+            info.cbSize = ct.sizeof(GUITHREADINFO)
+            if not self.user32.GetGUIThreadInfo(0, ct.byref(info)) or not info.hwndCaret:
+                return None
+            pt = wt.POINT(info.rcCaret.left, (info.rcCaret.top + info.rcCaret.bottom) // 2)
+            if not self.user32.ClientToScreen(info.hwndCaret, ct.byref(pt)):
+                return None
+            return pt.x, pt.y
+        except Exception:
+            return None
 
     def press(self, combo: str) -> None:
         codes = key_codes(combo)

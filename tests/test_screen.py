@@ -34,8 +34,13 @@ class FakeControl:
         self.calls.append(("scroll", x, y, amount))
         self.pos = (x, y)
 
-    def type_text(self, text):
+    def type_text(self, text, on_progress=None, cps=45.0, stopped=None):
         self.calls.append(("type", text))
+        for n in range(1, len(text) + 1):
+            if stopped is not None and stopped():
+                return
+            if on_progress:
+                on_progress(n)
 
     def press(self, keys):
         self.calls.append(("key", keys))
@@ -263,3 +268,199 @@ def test_a_step_that_changed_nothing_is_noted():
     a.watcher.settle = lambda: True  # the screen is already still
     assert a.run("x") == "ok"
     assert "(the screen did not change)" in model.seen[1][1].content
+
+
+# ------------------------------------------------------------ show events
+def test_show_events_in_order():
+    events = []
+    a, _, _, _ = agent([
+        {"action": "click", "x": 100, "y": 50, "why": "open"},
+        {"action": "type", "text": "hi", "why": "write"},
+        {"action": "key", "keys": "ctrl+s", "why": "save"},
+        {"action": "done", "summary": "ok"},
+    ], show=events.append)
+    a.run("x")
+    assert [e["kind"] for e in events] == ["step", "click", "step", "type", "type", "step", "key"]
+    assert events[0] == {"kind": "step", "n": 1, "action": "click", "why": "open"}
+    assert (events[1]["x"], events[1]["y"], events[1]["button"], events[1]["times"]) == (210, 100, "left", 1)
+    assert events[2]["n"] == 2
+    assert events[4] == {"kind": "type", "text": "hi", "shown": 2}
+    assert events[6] == {"kind": "key", "keys": "ctrl+s"}
+
+
+def test_typing_stops_when_stopped_flips():
+    events, flag = [], {"stop": False}
+
+    def show(e):
+        events.append(e)
+        if e["kind"] == "type" and e["shown"] == 2:
+            flag["stop"] = True
+
+    a, _, _, _ = agent([{"action": "type", "text": "hello", "why": "w"}],
+                       show=show, stopped=lambda: flag["stop"])
+    a.run("x")
+    assert [e["shown"] for e in events if e["kind"] == "type"] == [1, 2]
+
+
+def test_caret_is_pointed_at_before_typing():
+    class Caret(FakeControl):
+        def caret(self):
+            return (300, 400)
+
+    a, _, pointed, _ = agent([{"action": "type", "text": "x", "why": "write"},
+                              {"action": "done", "summary": "ok"}], Caret())
+    a.run("x")
+    assert pointed == [(300, 400, "write")]
+
+
+# ------------------------------------------------------------ reflexes and the control list
+from flitli.screen.reflex import match  # noqa: E402
+from flitli.screen.elements import Snapshot, pick  # noqa: E402
+
+
+@pytest.mark.parametrize("said,kind,value", [
+    ("scroll down", "scroll", -5), ("neeche scroll karo", "scroll", -5), ("Scroll up please", "scroll", 5),
+    ("upar", "scroll", 5), ("press ctrl+s", "key", "ctrl+s"), ("ctrl s dabao", "key", "ctrl+s"),
+    ("enter dabao", "key", "enter"),
+])
+def test_reflexes(said, kind, value):
+    r = match(said)
+    assert r.kind == kind and (r.amount if kind == "scroll" else r.keys) == value
+
+
+@pytest.mark.parametrize("said", ["open notepad", "press alt+f4", "delete dabao", "scroll the page to the comments section please",
+                                  "notepad kholo aur likho namaste", ""])
+def test_no_reflex_for_real_tasks_or_risky_keys(said):
+    assert match(said) is None
+
+
+def raw(kind, name, box, **kw):
+    return {"kind": kind, "name": name, "box": box, **kw}
+
+
+def test_pick_keeps_visible_controls_in_reading_order():
+    items = pick([
+        raw("Button", "Save", (800, 50, 60, 24)),
+        raw("Edit", "Search", (100, 50, 300, 28), focused=True, value="hi"),
+        raw("Pane", "", (0, 0, 1000, 800)),  # not actionable
+        raw("Button", "Hidden", (10, 10, 50, 20), offscreen=True),
+        raw("Edit", "Password", (100, 120, 200, 28), password=True, value="secret"),
+    ])
+    assert [(e.id, e.name) for e in items] == [(1, "Search"), (2, "Save"), (3, "Password")]
+    assert items[0].focused and items[0].value == "hi" and items[2].value == ""  # passwords are never read
+    text = Snapshot("Notepad", items).to_text()
+    assert '#2 Button "Save" @(830,62)' in text and "secret" not in text
+
+
+class FakeReader:
+    def __init__(self, snap):
+        self.snap = snap
+
+    def snapshot(self):
+        return self.snap
+
+
+def test_click_by_number_without_a_screenshot():
+    items = pick([raw(k, f"{k} {i}", (100 * i, 40, 80, 30)) for i, k in enumerate(["Button"] * 6, 1)])
+    c = FakeControl()
+    model = Fake(replies=[json.dumps({"action": "click", "target": 3, "why": "press it"}),
+                          json.dumps({"action": "done", "summary": "ok"})])
+    a = ScreenAgent(model, shot, c, ScreenHooks(), settle_s=0, reader_factory=lambda: FakeReader(Snapshot("App", items)))
+    assert a.run("press button 3") == "ok"
+    assert c.calls == [("click", 340, 55, "left", 1)]  # the centre of #3, in screen pixels
+    first = model.seen[0][1]
+    assert first.images == [] and '#3 Button "Button 3"' in first.content
+
+
+def test_look_gets_a_screenshot_next_turn():
+    items = pick([raw("Button", f"B{i}", (100 * i, 40, 80, 30)) for i in range(1, 7)])
+    model = Fake(replies=[json.dumps({"action": "look"}), json.dumps({"action": "done", "summary": "ok"})])
+    a = ScreenAgent(model, shot, FakeControl(), ScreenHooks(), settle_s=0,
+                    reader_factory=lambda: FakeReader(Snapshot("App", items)))
+    assert a.run("x") == "ok"
+    assert model.seen[0][1].images == [] and model.seen[1][1].images == [shot().png]
+
+
+def test_unknown_target_is_reported_not_clicked():
+    items = pick([raw("Button", f"B{i}", (100 * i, 40, 80, 30)) for i in range(1, 7)])
+    c = FakeControl()
+    model = Fake(replies=[json.dumps({"action": "click", "target": 99}), json.dumps({"action": "done", "summary": "ok"})])
+    a = ScreenAgent(model, shot, c, ScreenHooks(), settle_s=0, reader_factory=lambda: FakeReader(Snapshot("App", items)))
+    assert a.run("x") == "ok" and c.calls == []
+    assert "no control #99" in model.seen[1][1].content and model.seen[1][1].images
+
+
+def test_openai_reasoning_models_get_light_requests():
+    m = OpenAIChat(model="gpt-6.1-terra", api_key="k", base_url="https://api.openai.com/v1", vendor="openai")
+    m.reasoning = "none"
+    body = m.payload([Message("user", "hi")], 400)
+    assert body["reasoning_effort"] == "none" and body["max_completion_tokens"] == 400
+    assert "temperature" not in body and "max_tokens" not in body
+    other = OpenAIChat(model="qwen3", api_key="", base_url="http://127.0.0.1:11434/v1", vendor="ollama")
+    assert other.payload([Message("user", "hi")], 400)["max_tokens"] == 400
+
+
+def test_openai_is_the_first_choice_for_brain_and_screen(monkeypatch):
+    for env in ("SARVAM_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(env, raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "x")
+    monkeypatch.setenv("CLAUDE_API_KEY", "x")
+    cfg = load()
+    assert cfg.model_spec() == "openai:gpt-6.1-terra" and cfg.screen_spec() == "openai:gpt-6.1-terra"
+
+
+# ------------------------------------------------------------ careful with the person's things
+class AppControl(FakeControl):
+    def open_app(self, name):
+        self.calls.append(("open", name))
+
+    def focus(self, name):
+        self.calls.append(("focus", name))
+        return name
+
+
+def careful(replies, windows, confirm=lambda q: True):
+    items = pick([raw("Button", f"B{i}", (100 * i, 40, 80, 30)) for i in range(1, 7)])
+    snap = Snapshot("Terminal", items, windows)
+    c, asked = AppControl(), []
+
+    def ask(q):
+        asked.append(q)
+        return confirm(q)
+
+    model = Fake(replies=[json.dumps(r) for r in replies])
+    a = ScreenAgent(model, shot, c, ScreenHooks(confirm=ask), settle_s=0, reader_factory=lambda: FakeReader(snap))
+    return a, c, asked, model
+
+
+def test_open_asks_once_then_opens_once():
+    a, c, asked, _ = careful([{"action": "open", "app": "notepad"}, {"action": "open", "app": "notepad"},
+                              {"action": "done", "summary": "ok"}], windows=["Downloads"])
+    assert a.run("open notepad") == "ok"
+    assert len(asked) == 1 and c.calls == [("open", "notepad"), ("open", "notepad")]
+
+
+def test_open_reuses_an_app_that_is_already_open():
+    a, c, asked, _ = careful([{"action": "open", "app": "notepad"}, {"action": "done", "summary": "ok"}],
+                             windows=["notes.txt - Notepad", "Downloads"])
+    assert a.run("open notepad") == "ok"
+    assert asked == [] and c.calls == [("focus", "notes.txt - Notepad")]
+
+
+def test_saying_no_to_opening_stops():
+    a, c, asked, _ = careful([{"action": "open", "app": "notepad"}], windows=[], confirm=lambda q: False)
+    assert "said no" in a.run("open notepad") and c.calls == []
+
+
+@pytest.mark.parametrize("bad", ["notepad & del *", "", "c:\\x\\y.exe; rm"])
+def test_open_takes_only_plain_names(bad):
+    with pytest.raises(ValueError):
+        parse_action(json.dumps({"action": "open", "app": bad}))
+
+
+def test_prompt_and_controls_tell_the_model_to_be_careful():
+    a, _, _, model = careful([{"action": "done", "summary": "ok"}], windows=["notes.txt - Notepad"])
+    a.run("type hello")
+    system, user = model.seen[0][0].content, model.seen[0][1].content
+    assert "never open a second copy" in system and "Never close windows" in system and "Ctrl+N" in system
+    assert 'Open windows: "notes.txt - Notepad"' in user

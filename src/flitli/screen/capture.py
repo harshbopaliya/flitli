@@ -6,7 +6,7 @@ from __future__ import annotations
 import io
 from dataclasses import dataclass
 
-MAX_WIDTH = 1366  # models read a smaller picture faster and cheaper; clicks are scaled back
+MAX_WIDTH = 1280  # fewer image tokens: models read a smaller picture faster and cheaper; clicks are scaled back
 
 
 @dataclass

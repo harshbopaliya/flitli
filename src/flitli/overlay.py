@@ -4,14 +4,16 @@ Only the Flitli butterfly floats above every app, in the bottom-right corner.
 Click it, or press Ctrl+Alt+O from any app, and speak; it stops listening
 when you pause and answers aloud. Its wings beat while it listens, works and
 speaks, and a thin ring shows the state. When Flitli works on the screen, a
-second butterfly flies to each spot just before the click, with a small ring
-on the exact point, so you can follow along; clicks pass through it and it
-never shows up in Flitli's own screenshots. When it needs a yes or no it asks
+full-screen click-through stage (ui/stage.py) shows an agent pointer that
+glides to each spot, clicks with a ripple and types visibly, a caption saying
+what it does, and a glowing screen edge; none of it shows up in Flitli's own
+screenshots. `flitli live --demo` replays a scripted tour. When it needs a yes or no it asks
 aloud and listens (clicking the butterfly also means yes). To stop: move the
 mouse while it works on screen, press Esc twice in any app, or click the
 butterfly. Drag it anywhere. Right-click: type a task, or quit.
 
-Everything here runs on Tk's own thread; the task runs on a worker thread
+Everything here runs on Tk's own thread (a 40 ms tick, plus a 16 ms loop for
+the animation while the stage is visible); the task runs on a worker thread
 (live.py) and only reaches the window through a queue.
 """
 
@@ -24,6 +26,10 @@ import time
 import tkinter as tk
 from importlib import resources
 
+from .ui.caption import Caption
+from .ui.glow import EdgeGlow
+from .ui.pointer import AgentPointer
+from .ui.stage import Stage
 from .voice.audio import RATE
 
 KEY = "#010203"  # painted, then made see-through (Windows)
@@ -31,8 +37,6 @@ ICON = 64
 PAD = 10
 FRAMES = 8  # wing-beat frames in data/beat-<size>-<n>.png
 FLY_ICON = 48
-FLY_SIZE = 96  # the flying pointer's window; the target ring sits at its centre
-FLY_MS = 420  # how long the flight to a new spot takes
 SIZE = ICON + 2 * PAD
 C = SIZE // 2
 RING_R = ICON // 2 + 6
@@ -49,6 +53,10 @@ COLORS = {
 SPINNING = ("hearing", "thinking", "acting")
 FLASH_S = 2.5  # how long the done / error ring stays
 TICK_MS = 40
+FAST_MS = 16  # the animation loop, while the stage is visible
+HEARD_S = 3.0  # how long "You said ..." stays
+PINK = "#ef5c8f"
+ORANGE = "#f07c00"
 
 
 def ghost(win: tk.Misc, click_through: bool) -> None:  # pragma: no cover - Windows only
@@ -129,57 +137,150 @@ class Overlay:  # pragma: no cover - a window
         self.canvas.bind("<ButtonRelease-1>", self._on_release)
         self.canvas.bind("<Button-3>", lambda e: self.menu.tk_popup(e.x_root, e.y_root))
         self.esc_was_down = False  # Esc is read from the keyboard state in _tick, in any app
-        self._make_flyer()
+        self.stage = self.pointer = self.caption = self.glow = None
+        try:
+            self.stage = Stage(self.root)  # hidden until needed
+            self.pointer = AgentPointer(self.stage, self.fly_frames)
+            self.caption = Caption(self.stage)
+            self.glow = EdgeGlow(self.stage)
+        except Exception as exc:
+            print(f"flitli: the on-screen pointer is unavailable: {exc}", file=sys.stderr)
+            self.stage = None
+        if hasattr(self.live, "size"):  # the demo tours the real screen
+            self.live.size = (sw, sh)
+        self.fast_on = False
+        self.caption_until = 0.0  # when to hide the caption (0: leave it)
+        self.docked = False  # caption pinned at the top instead of following the pointer
+        self.last_show = 0.0
         ghost(self.root, click_through=False)
         self.root.after(TICK_MS, self._tick)
 
-    # ------------------------------------------------------------ the flying pointer
-    def _make_flyer(self) -> None:
-        fly = tk.Toplevel(self.root)
-        fly.overrideredirect(True)
-        fly.attributes("-topmost", True)
-        fly.configure(bg=KEY)
-        if sys.platform == "win32":
-            fly.attributes("-transparentcolor", KEY)
-        c = tk.Canvas(fly, width=FLY_SIZE, height=FLY_SIZE, bg=KEY, highlightthickness=0, bd=0)
-        c.pack()
-        m = FLY_SIZE // 2
-        self.fly_ring = c.create_oval(m - 12, m - 12, m + 12, m + 12, outline=COLORS["listening"], width=3)
-        self.fly_body = c.create_image(m - 22, m - 22, image=self.fly_frames[0])  # just up-left of the point
-        self.fly_canvas, self.fly = c, fly
-        self.fly_pos: tuple[float, float] | None = None  # centre, in screen pixels
-        self.flight: tuple | None = None  # (start, end, started_at, done_event)
-        fly.geometry(f"{FLY_SIZE}x{FLY_SIZE}+{self.x}+{self.y}")
-        ghost(fly, click_through=True)
-        fly.withdraw()
-
-    def _fly_to(self, x: int, y: int, done) -> None:
-        start = self.fly_pos or (self.x + SIZE / 2, self.y + SIZE / 2)
-        self.flight = (start, (x, y), time.monotonic(), done)
-        self.fly.deiconify()
-        self.fly.attributes("-topmost", True)
-
-    def _fly_step(self) -> None:
-        if self.flight is None:
+    # ------------------------------------------------------------ the on-screen stage
+    def _ui(self, fn, *args) -> None:
+        """A drawing error must never kill the task."""
+        if self.stage is None or fn is None:
             return
-        (x0, y0), (x1, y1), t0, done = self.flight
-        t = min(1.0, (time.monotonic() - t0) * 1000 / FLY_MS)
-        ease = t * t * (3 - 2 * t)
-        lift = math.sin(math.pi * t) * min(120, 0.25 * math.hypot(x1 - x0, y1 - y0))  # a little arc, like a flight
-        x, y = x0 + (x1 - x0) * ease, y0 + (y1 - y0) * ease - lift
-        self.fly_pos = (x, y)
-        self.fly.geometry(f"+{round(x - FLY_SIZE / 2)}+{round(y - FLY_SIZE / 2)}")
-        self.fly_canvas.itemconfigure(self.fly_ring, state="normal" if t >= 1 else "hidden")
-        if t >= 1:
-            self.flight = None
-            if done is not None:
-                done.set()
+        try:
+            fn(*args)
+        except Exception as exc:
+            print(f"flitli: drawing error: {exc}", file=sys.stderr)
+
+    def _stage_on(self) -> None:
+        if self.stage is None:
+            return
+        if not self.stage.visible:
+            self._ui(self.stage.show)
+        if not self.fast_on:
+            self.fast_on = True
+            self.root.after(FAST_MS, self._fast)
+
+    def _fast(self) -> None:
+        if self.stage is None or not self.stage.visible:
+            self.fast_on = False
+            return
+        now = time.monotonic()
+        self._ui(self.pointer.tick, now)
+        if not self.docked:
+            pos = self.pointer.position
+            if pos:
+                self._ui(self.caption.follow, pos[0], pos[1])
+        self._ui(self.caption.tick, now)
+        self._ui(self.glow.tick, now)
+        self.root.after(FAST_MS, self._fast)
+
+    def _say(self, title: str, detail: str = "", accent: str = "#ffb62b", for_s: float = 0.0, dock: bool = False) -> None:
+        if self.stage is None:
+            return
+        self._stage_on()
+        self.docked = dock
+        if dock:
+            self._ui(self.caption.dock_top)
+        self._ui(self.caption.say, title, detail, accent)
+        self.caption_until = time.monotonic() + for_s if for_s else 0.0
 
     def _land(self) -> None:
         """The task is over: the pointer goes away."""
-        self.flight = None
-        self.fly_pos = None
-        self.fly.withdraw()
+        if self.stage is None:
+            return
+        self._ui(self.pointer.land)
+
+    def _quiet(self) -> None:
+        """Hide the stage once nothing is moving, showing or glowing."""
+        if self.stage is None or not self.stage.visible:
+            return
+        if self.kind in ("idle", "done", "error") and not self.caption_until and not self.pointer.busy:
+            self._ui(self.caption.hide)
+            self._ui(self.glow.set_mode, "off")
+            self._ui(self.stage.hide)
+
+    def _glow_for(self, kind: str) -> None:
+        mode = {"listening": "listening", "asking": "asking", "hearing": "working", "thinking": "working",
+                "acting": "working"}.get(kind)
+        if self.stage is None:
+            return
+        if mode:
+            self._stage_on()
+            self._ui(self.glow.set_mode, mode)
+        elif kind in ("idle", "done", "error"):
+            self._ui(self.glow.set_mode, "off")
+
+    def _on_point(self, event) -> None:  # ("point", x, y, why, done_event)
+        _, x, y, why, done = event
+        if self.stage is None:
+            if done is not None:
+                done.set()
+            return
+        self._stage_on()
+        self.docked = False
+        self._ui(self.pointer.fly_to, x, y, why, done)
+        if why:
+            self._say(why)
+
+    def _on_show(self, d: dict) -> None:
+        if self.stage is None:
+            return
+        self._stage_on()
+        self.last_show = time.monotonic()
+        kind = d.get("kind")
+        if kind == "step":
+            self._say(f"Step {d.get('n', '')} · {d.get('why') or d.get('action', '')}".strip())
+        elif kind == "click":
+            self._ui(self.pointer.click, d["x"], d["y"], d.get("button", "left"), d.get("times", 1))
+            times, button = d.get("times", 1), d.get("button", "left")
+            self._say("Double-clicking" if times == 2 else "Right-clicking" if button == "right" else "Clicking")
+        elif kind == "type":
+            text = d.get("text", "")
+            self._ui(self.pointer.typing, text)
+            self._say(f"Typing “{text[:24]}{'…' if len(text) > 24 else ''}”")
+        elif kind == "key":
+            keys = str(d.get("keys", ""))
+            self._ui(self.pointer.key, keys)
+            pretty = " + ".join(k.strip().capitalize() if len(k.strip()) > 1 else k.strip().upper() for k in keys.split("+"))
+            self._say(f"Pressing {pretty}")
+        elif kind == "scroll":
+            self._ui(self.pointer.scroll, d["x"], d["y"], d.get("amount", 0))
+            self._say("Scrolling")
+        elif kind == "wait":
+            self._say("Waiting")
+
+    def _on_state(self, event) -> None:
+        kind, title = event[1], event[2] if len(event) > 2 else ""
+        detail = event[3] if len(event) > 3 else ""
+        if kind == "error" and detail:
+            print(f"flitli: {title}: {detail}", file=sys.stderr)
+        self._set("idle" if kind == "idle" else kind)
+        if kind in ("idle", "done", "error"):
+            self._land()
+            if kind != "idle" and (title or detail):
+                self._say(title or detail, detail if title else "", "#2fb344" if kind == "done" else "#e5484d", FLASH_S)
+        elif kind == "asking":
+            if title:
+                self._say(title, detail, ORANGE)
+        elif kind == "thinking":
+            self._say(title or "Thinking…")
+        elif kind == "acting":
+            if time.monotonic() - self.last_show > 1.5:
+                self._say(title or "Working")
 
     # ------------------------------------------------------------ input
     def _on_press(self, event) -> None:
@@ -299,6 +400,7 @@ class Overlay:  # pragma: no cover - a window
     def _set(self, kind: str) -> None:
         self.kind = kind
         self.flash_until = time.monotonic() + FLASH_S if kind in ("done", "error") else 0.0
+        self._glow_for(kind)
 
     def _wings(self, kind: str) -> None:
         """Beat the wings: faster while working, with the voice while listening."""
@@ -311,8 +413,6 @@ class Overlay:  # pragma: no cover - a window
         elif int(self.frame) != 0:  # finish the beat, then rest with open wings
             self.frame = (self.frame + 0.5) % FRAMES
         self.canvas.itemconfigure(self.body, image=self.frames[int(self.frame)])
-        if self.fly_pos is not None:
-            self.fly_canvas.itemconfigure(self.fly_body, image=self.fly_frames[int(self.phase * 2.4) % FRAMES])
 
     def _draw(self) -> None:
         c, kind = self.canvas, self.kind
@@ -346,15 +446,17 @@ class Overlay:  # pragma: no cover - a window
         try:
             while True:
                 event = self.events.get_nowait()
-                if event[0] == "state":
-                    kind = event[1]
-                    if kind == "error" and event[3:4]:
-                        print(f"flitli: {event[2]}: {event[3]}", file=sys.stderr)
-                    self._set("idle" if kind == "idle" else kind)
-                    if kind in ("idle", "done", "error"):
-                        self._land()
-                elif event[0] == "point":  # ("point", x, y, why, done_event)
-                    self._fly_to(event[1], event[2], event[4])
+                try:
+                    if event[0] == "state":
+                        self._on_state(event)
+                    elif event[0] == "point":
+                        self._on_point(event)
+                    elif event[0] == "show":
+                        self._on_show(event[1])
+                    elif event[0] == "heard":
+                        self._say("You said", event[1], PINK, HEARD_S, dock=True)
+                except Exception as exc:
+                    print(f"flitli: event error: {exc}", file=sys.stderr)
         except queue.Empty:
             pass
         if self.recorder is not None:
@@ -373,7 +475,11 @@ class Overlay:  # pragma: no cover - a window
         if esc and not self.esc_was_down and (self.live.busy or self.recorder is not None):
             self._on_escape()
         self.esc_was_down = esc
-        self._fly_step()
+        if self.caption_until and time.monotonic() > self.caption_until:
+            self.caption_until = 0.0
+            self.docked = False
+            self._ui(self.caption.hide)
+        self._quiet()
         if self.flash_until and time.monotonic() > self.flash_until:
             self._set("idle")
         self._draw()

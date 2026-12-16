@@ -19,7 +19,7 @@ Flitli is an open-source voice agent for your computer. Say what you want in Hin
 
 It is built for people who are not technical. They never see a terminal, a command or a model name. Under the hood Flitli works through the command line and the browser's text wherever it can, because that is faster and far cheaper than reading screenshots.
 
-It works with any AI model: Sarvam, Gemini, Claude, GPT, DeepSeek, Kimi, Mistral, Grok, MiniMax, models on Azure or Amazon Bedrock, anything on OpenRouter, or a free model on your own computer with Ollama.
+It works with any AI model: OpenAI (including `gpt-6.1-terra`, the model behind OpenAI Skydive), Claude, Gemini, Sarvam, DeepSeek, Kimi, Mistral, Grok, MiniMax, models on Azure or Amazon Bedrock, anything on OpenRouter, or a free model on your own computer with Ollama.
 
 > **Status: early preview.** Flitli is young and changes quickly. Please [open an issue](https://github.com/harshbopaliya/flitli/issues) when something breaks.
 
@@ -32,7 +32,10 @@ It works with any AI model: Sarvam, Gemini, Claude, GPT, DeepSeek, Kimi, Mistral
 | Spoken replies in 11 Indian languages and English (Sarvam) | preview |
 | 20 model providers, cloud and local | works |
 | Local index of your folders for fast "find my resume" lookups | works |
-| Screen agent for steps no command line can reach (Windows) | preview |
+| Screen agent in any Windows app: reads the app's buttons and fields, clicks by number, screenshots only when needed | preview |
+| See what it does: orange pointer with a flying butterfly, click ripples, letter-by-letter typing, step captions, glowing screen edge | preview |
+| Instant commands with no model call ("scroll down", "ctrl s dabao") | preview |
+| Choice of voice layer: Sarvam or Gemini Live | preview |
 | A one-click app with a mic button | [on the roadmap](https://github.com/harshbopaliya/flitli/issues/23) |
 
 ## Quick start
@@ -50,7 +53,7 @@ Put a key for Indian-language speech and one for a model (any model in [Models](
 
 ```bash
 SARVAM_API_KEY=...                  # https://dashboard.sarvam.ai
-CLAUDE_API_KEY=...                  # or GEMINI_API_KEY (also Gemini Live voice), OPENAI_API_KEY, ...
+OPENAI_API_KEY=...                  # or CLAUDE_API_KEY, GEMINI_API_KEY (also Gemini Live voice), ...
 ```
 
 Environment variables work too, and win over the file. Check what Flitli found:
@@ -75,7 +78,9 @@ Or keep Flitli on screen and just talk to it:
 flitli live
 ```
 
-Only the Flitli icon appears, small, above every app in the bottom-right corner. Click it (or press Ctrl+Alt+O from any app) and speak; it stops listening when you pause, does the task, and answers aloud. A thin ring around the icon shows that it is listening, working or speaking. When it needs your OK it asks aloud; say "haan" or "nahi" (or click the icon for yes). Click while it works, or press Esc twice, to stop. Right-click it to type a task or quit.
+Want to see it first, with no keys? `flitli live --demo` plays a scripted tour of the pointer: nothing is clicked or typed.
+
+Only the Flitli icon appears, small, above every app in the bottom-right corner. Click it (or press Ctrl+Alt+O from any app) and speak; it stops listening when you pause, does the task, and answers aloud. A thin ring around the icon shows that it is listening, working or speaking. When it needs your OK it asks aloud; say "haan" or "nahi" (or click the icon for yes). While it works on screen you see everything: an orange arrow with the butterfly flies to each spot, a ripple shows each click, a bubble shows the text as it is typed, a caption says the current step, and the screen edge glows. It reuses an app that is already open, asks once before opening one, types into a new tab instead of your open work, and never closes what you had open without asking. Move the mouse, click the icon, or press Esc twice to stop. Right-click it to type a task or quit.
 
 To let it use websites, install [agent-browser](https://github.com/vercel-labs/agent-browser) once: `npm install -g agent-browser && agent-browser install`.
 
@@ -90,7 +95,7 @@ flowchart LR
     M -->|1. cheapest| SH[Shell<br/>files, folders, code]
     M -->|2.| APP[App CLIs<br/>LibreOffice, Godot, Blender...]
     M -->|3.| BR[Browser<br/>agent-browser, page as text]
-    M -->|4. last resort| GUI[Screen<br/>roadmap]
+    M -->|4. last resort| GUI[Screen<br/>controls list, click #N]
     SH & APP & BR -->|results as text| M
     M --> R[Reply in your language<br/>text and voice]
 ```
@@ -100,7 +105,7 @@ The model writes one action per line (`run`, `app`, `browser`, `find`, `tree`, `
 1. **Shell commands** (PowerShell on Windows, sh on macOS and Linux) for files, folders, settings and code.
 2. **An app's own command line.** `src/flitli/hands/apps.py` finds LibreOffice, Godot, Blender, VS Code, Inkscape, GIMP, ffmpeg, ImageMagick, pandoc, 7-Zip, VLC, OBS, git, Python, Node, winget and Homebrew when they are installed.
 3. **The browser** through [agent-browser](https://github.com/vercel-labs/agent-browser): the page comes back as text with a reference for each element, so the model clicks `@e3` instead of reading a screenshot.
-4. **The screen**, only for what none of the above can reach. Flitli watches the screen live (several frames a second, compared in a few milliseconds), shows the model the newest frame once the screen settles, and runs each step the moment the model has written it, even mid-answer. The butterfly flies to each spot first; risky steps ask you; moving the mouse or pressing Esc twice stops it.
+4. **The screen**, only for what none of the above can reach. Flitli reads the front window's buttons and fields from Windows UI Automation (about 50 ms) and the model answers "click #12", so most steps need no screenshot; a picture is sent only when the list is not enough. Plain commands such as "scroll down" or "ctrl s dabao" run at once with no model call. Flitli also watches the screen live (several frames a second, compared in a few milliseconds), shows the model the newest frame once the screen settles, and runs each step the moment the model has written it, even mid-answer. The butterfly flies to each spot first; risky steps ask you; moving the mouse or pressing Esc twice stops it.
 
 **It knows your folders.** An index of your Desktop, Documents, Downloads and other common folders is saved in `~/.flitli/filetree.json` and refreshed every hour, so "my resume" is one lookup. The index stays on your computer; only matching paths go to the model.
 
@@ -120,16 +125,16 @@ The model writes one action per line (`run`, `app`, `browser`, `find`, `tree`, `
 
 ## Models
 
-Flitli splits the work. **The voice layer only listens and speaks**; it never does the task. Pick it with `--voice-layer` or `voice_layer = "..."`: `sarvam` (the default when `SARVAM_API_KEY` is set) or `gemini-live` (Gemini Live, used when only `GEMINI_API_KEY` is set). **The brain is any model you like**: one `vendor:model` string picks it, with `--provider`, `FLITLI_PROVIDER` or `provider = "..."` in `~/.config/flitli/config.toml`. With none set, Flitli thinks with the first of Claude, Gemini or Sarvam whose key it finds, so with Sarvam and Claude keys, Claude thinks and does the work, and Sarvam talks.
+Flitli splits the work. **The voice layer only listens and speaks**; it never does the task. Pick it with `--voice-layer` or `voice_layer = "..."`: `sarvam` (the default when `SARVAM_API_KEY` is set) or `gemini-live` (Gemini Live, used when only `GEMINI_API_KEY` is set). **The brain is any model you like**: one `vendor:model` string picks it, with `--provider`, `FLITLI_PROVIDER` or `provider = "..."` in `~/.config/flitli/config.toml`. With none set, Flitli thinks with the first of OpenAI (`gpt-6.1-terra`, the model behind OpenAI Skydive), Claude, Gemini or Sarvam whose key it finds, and Sarvam talks.
 
-The screen agent (for apps with no command line) needs a model that can see screenshots: `--screen` or `FLITLI_SCREEN`, else Claude or Gemini when their key is set. `flitli doctor` shows which model does what. Keys are read from environment variables (or a `.env` file) and never written anywhere.
+The screen agent (for apps with no command line) uses `--screen` or `FLITLI_SCREEN`, else OpenAI, Claude or Gemini when their key is set. It mostly reads a text list of the app's controls, so a fast model works well: `--screen openai:gpt-6-luna` is quick and cheap. OpenAI reasoning models think a little for the main task (`FLITLI_OPENAI_REASONING`, default `low`) and not at all for screen steps (`FLITLI_SCREEN_REASONING`, default `none`). If your OpenAI project has no access to `gpt-6.1-terra`, pick another model, for example `--provider openai:gpt-6.1-sol`. `flitli doctor` shows which model does what. Keys are read from environment variables (or a `.env` file) and never written anywhere.
 
 | Vendor | Example | Key |
 |---|---|---|
 | Sarvam | `sarvam:sarvam-105b` | `SARVAM_API_KEY` |
 | Google Gemini | `gemini:gemini-3.5-flash` | `GEMINI_API_KEY` |
 | Anthropic Claude | `anthropic:claude-sonnet-5-5` | `ANTHROPIC_API_KEY` |
-| OpenAI | `openai:<model>` | `OPENAI_API_KEY` |
+| OpenAI | `openai:gpt-6.1-terra` | `OPENAI_API_KEY` |
 | Azure OpenAI / AI Foundry | `azure:<deployment>` | `AZURE_OPENAI_API_KEY` and `FLITLI_AZURE_BASE_URL` |
 | Amazon Bedrock | `bedrock:<model id>` | `AWS_BEARER_TOKEN_BEDROCK` (region: `FLITLI_BEDROCK_BASE_URL`) |
 | DeepSeek | `deepseek:<model>` | `DEEPSEEK_API_KEY` |
@@ -172,21 +177,60 @@ tests/            offline tests: python -m pytest
 
 This is what we are building next. Each item is a good first issue or a bigger project; comment on the matching [GitHub issue](https://github.com/harshbopaliya/flitli/issues) or open one before you start, so two people do not build the same thing.
 
-### Voice and languages
+### Up next: a faster, safer screen agent
+These 25 issues come from studying how OpenAI Skydive and the open-source agents OpenSky, Open Skydive and Freefall work. Model thinking takes most of each step's time, so most of this work is about making fewer, smaller and earlier model calls.
+
+**Speed and perception**
+- [ ] [#37](https://github.com/harshbopaliya/flitli/issues/37) Start speech-to-text and planning before the user stops speaking
+- [ ] [#38](https://github.com/harshbopaliya/flitli/issues/38) Update the screen element list live from UI Automation events
+- [ ] [#39](https://github.com/harshbopaliya/flitli/issues/39) Prompt caching for Claude and OpenAI requests
+- [ ] [#40](https://github.com/harshbopaliya/flitli/issues/40) Send routine screen steps to a small fast model first
+- [ ] [#41](https://github.com/harshbopaliya/flitli/issues/41) A timing benchmark that reports seconds per step
+
+**On-screen experience**
+- [ ] [#42](https://github.com/harshbopaliya/flitli/issues/42) Status pill with Stop, Pause and step count
+- [ ] [#43](https://github.com/harshbopaliya/flitli/issues/43) Action trace panel of finished steps
+- [ ] [#44](https://github.com/harshbopaliya/flitli/issues/44) Guide mode that points and explains without clicking
+- [ ] [#45](https://github.com/harshbopaliya/flitli/issues/45) Multiple monitors for the pointer and screenshots
+- [ ] [#46](https://github.com/harshbopaliya/flitli/issues/46) Highlight the target box before each click
+
+**Voice and languages**
+- [ ] [#47](https://github.com/harshbopaliya/flitli/issues/47) Stop the agent when the user starts speaking (barge-in)
+- [ ] [#48](https://github.com/harshbopaliya/flitli/issues/48) Keep the live voice session open during a task
+- [ ] [#49](https://github.com/harshbopaliya/flitli/issues/49) Instant reflex commands for all 22 Indian languages
+- [ ] [#50](https://github.com/harshbopaliya/flitli/issues/50) Tamil and Urdu speech fallback when Gemini Live fails
+- [ ] [#51](https://github.com/harshbopaliya/flitli/issues/51) Narrate each step aloud in the user's language, with mute
+
+**Safety and privacy**
+- [ ] [#52](https://github.com/harshbopaliya/flitli/issues/52) Black out passwords and private apps in screenshots before upload
+- [ ] [#53](https://github.com/harshbopaliya/flitli/issues/53) Stop at sensitive apps and hand control back
+- [ ] [#54](https://github.com/harshbopaliya/flitli/issues/54) Dry-run mode that shows screen steps without clicking
+- [ ] [#55](https://github.com/harshbopaliya/flitli/issues/55) A fast second risk check that can only make steps stricter
+- [ ] [#56](https://github.com/harshbopaliya/flitli/issues/56) Local audit log of screen steps with an undo view
+
+**Platforms and models**
+- [ ] [#57](https://github.com/harshbopaliya/flitli/issues/57) macOS screen agent with the Accessibility (AX) element list
+- [ ] [#58](https://github.com/harshbopaliya/flitli/issues/58) Linux screen agent with the AT-SPI element list
+- [ ] [#59](https://github.com/harshbopaliya/flitli/issues/59) Expose the screen agent as an MCP server
+- [ ] [#60](https://github.com/harshbopaliya/flitli/issues/60) `flitli doctor --speed` to time the model, the element read and the screenshot
+- [ ] [#61](https://github.com/harshbopaliya/flitli/issues/61) `flitli models` to list the models your key can use
+
+### Later
+
+#### Voice and languages
 - [ ] **Spoken replies in all 22 languages.** Sarvam's voices cover 11; add a fallback voice for Assamese, Bodo, Dogri, Kashmiri, Konkani, Maithili, Manipuri, Nepali, Sanskrit, Santali, Sindhi and Urdu.
 - [ ] **Translate for small models.** Before planning, translate the task to English with `sarvam-translate:v1` when the model is a small offline one, and translate the answer back.
 - [ ] **Hands-free talk.** A wake word or a global push-to-talk key for `flitli do`, with voice activity detection instead of pressing Enter.
 - [ ] **Answers in Indian numbering and dates** (lakh, crore, DD/MM/YYYY) in replies.
 - [ ] **Offline Indian-language speech** with an on-device model, so voice never leaves the computer.
 
-### The app for everyone
+#### The app for everyone
 - [ ] **Windows app first.** `flitli live` puts the Flitli icon on screen with a shortcut and spoken yes/no. Still to do: start it with Windows, a tray menu, and a single installer.
 - [ ] **One-click installers** for Windows (signed MSI), macOS (notarized DMG) and Linux (AppImage), with keys saved in the system keychain.
 - [ ] **First-run setup in your language**: pick a language, paste one key, try a sample task.
 - [ ] **Android companion** to speak a task from the phone to the computer.
 
-### Hands: CLI first, screen last
-- [ ] **Read app controls** (Windows UI Automation) next to the live view, so clicks land on named buttons and fields.
+#### Hands: CLI first, screen last
 - [ ] **More app CLIs** in `src/flitli/hands/apps.py`: Microsoft Office through PowerShell COM, Tally, WhatsApp Desktop deep links, Photoshop scripting, OBS WebSocket, Zoom, and Indian government and banking tools where a CLI or API exists.
 - [ ] **Settings without the GUI**: Wi-Fi, Bluetooth, volume, brightness, dark mode, default apps, through each OS's command line.
 - [ ] **Smart pointing**: point at something and say "this one" or "open that", like Google's smart mouse, by combining the pointer position with what the screen agent sees.
@@ -195,13 +239,13 @@ This is what we are building next. Each item is a good first issue or a bigger p
 - [ ] **Hand back to the CLI**: when the screen agent finishes a step, return control to `flitli do` with a text summary instead of ending the task.
 - [ ] **Smarter folder index**: watch for file changes instead of rebuilding every hour, and add file types and dates to searches ("PDFs from last week").
 
-### Models
+#### Models
 - [ ] **Google Vertex AI** with a service account or `gcloud` sign-in.
 - [ ] **Native Amazon Bedrock** (Converse API with AWS credentials), for models that are not on Bedrock's OpenAI-compatible endpoint.
 - [ ] **Pick the model for the user**: route short tasks to a small fast model and long ones to a large model, and fall back to another provider when one fails.
 - [ ] **Usage and cost per task**, shown in rupees.
 
-### Quality and safety
+#### Quality and safety
 - [ ] **Real-world test suite**: 100 everyday tasks in 10 languages, run against several models, with success rate and cost published in `BENCHMARKS.md`.
 - [ ] **CI on GitHub Actions** for Windows, macOS and Linux.
 - [ ] **A safer shell**: run risky commands in a sandbox or a dry run first, and show the user a plain-language preview ("this will delete 3 files").
@@ -213,6 +257,10 @@ This is what we are building next. Each item is a good first issue or a bigger p
 - [x] 20 model providers, cloud and local, in one small adapter layer
 - [x] Local JSON index of the user's folders
 - [x] Confirmation before risky shell commands
+- [x] Screen agent for any Windows app: UI Automation controls list, click by number, live screen watcher, steps run while the model writes
+- [x] See what it does: pointer, butterfly, click ripples, typing bubble, captions, edge glow, and `flitli live --demo`
+- [x] Instant commands without a model call, and a careful-helper rule set (reuse open apps, ask before opening, never close your work)
+- [x] OpenAI first as the brain (`gpt-6.1-terra`), and a choice of voice layer (Sarvam or Gemini Live)
 - [x] v0.3: a fresh, lean codebase written for Flitli (about 2,000 lines, one runtime dependency)
 
 ## Contributing

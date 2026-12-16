@@ -154,6 +154,12 @@ def cmd_live(args) -> int:
     except ImportError as exc:  # Python built without tkinter
         print(f"error: the floating bar needs tkinter ({exc})", file=sys.stderr)
         return 2
+    if args.demo:  # a safe tour of the pointer: no model, no keys, nothing clicked or typed
+        from .screen.control import dpi_aware
+        from .ui.demo import DemoLive
+
+        dpi_aware()
+        return overlay.run(lambda post, listen: DemoLive(post, listen))
     from .live import Live
 
     cfg = load(args.config, provider=args.provider, stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
@@ -252,6 +258,7 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--mute", action="store_true", help="show replies without speaking them")
     lv.add_argument("--screen", help="model that looks at the screen, e.g. anthropic:claude-sonnet-5-5 (default: Claude or Gemini)")
     lv.add_argument("--no-screen", action="store_true", help="never use the mouse and keyboard; commands and browser only")
+    lv.add_argument("--demo", action="store_true", help="show the pointer on a scripted tour: no model, no keys, nothing is clicked or typed")
     lv.add_argument("--config", help="config file (default ~/.config/flitli/config.toml)")
     lv.set_defaults(func=cmd_live)
 

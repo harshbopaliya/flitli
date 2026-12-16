@@ -167,7 +167,9 @@ def compact(messages: list[Message], full_turns: int = FULL_TURNS, keep_chars: i
 GUI_ON = """a screen agent looks at the screen and uses mouse and keyboard in ANY app, like a person.
                            Use it for apps with no command line, and for what only shows on screen (typing into an
                            open window, clicking a button). One clear goal per gui, e.g.
-                           gui "In the Notepad window, type: I am Titli"  (open the app first with run if needed).
+                           gui "Open Notepad, make a new tab and type: I am Flitli"
+                           Do not start the app with run first: the screen agent reuses an app that is already
+                           open, asks the person once before opening one, and never touches their open work.
                            The result says what happened."""
 GUI_OFF = """only when nothing above can do it. No screen agent is running now: tell the user what to click."""
 

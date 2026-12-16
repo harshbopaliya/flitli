@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import sys
 import threading
 from typing import Callable
 
@@ -127,7 +128,32 @@ class Live:
         except Exception as exc:  # the bar shows a plain line, never a traceback
             self.post(("state", "error", "Something went wrong", friendly(exc)))
 
+    def _reflex(self, task: str) -> bool:
+        """Do a plain command ("scroll down", "ctrl s dabao") at once, with no
+        model call. False when the task needs the agent."""
+        if not self.screen or sys.platform != "win32":
+            return False
+        from .screen.reflex import match
+
+        r = match(task)
+        if r is None:
+            return False
+        from .screen.control import Windows
+
+        c = Windows()
+        if r.kind == "scroll":
+            x, y = c.cursor()
+            c.scroll(x, y, r.amount)
+            self.post(("show", {"kind": "scroll", "x": x, "y": y, "amount": r.amount}))
+        else:
+            self.post(("show", {"kind": "key", "keys": r.keys}))
+            c.press(r.keys)
+        self.post(("state", "done", r.why, "instant"))
+        return True
+
     def _do(self, task: str, language: str) -> None:
+        if self._reflex(task):
+            return
         from .hands.agent import DoAgent, Hooks
         from .llm import get_model
 
@@ -162,7 +188,7 @@ class Live:
                 self.post(("state", "acting", step.split(": ", 1)[-1], task))
 
             gui = make_gui(self.cfg, language, confirm, log=screen_log, point=self._point,
-                           stopped=self._stopped.is_set)
+                           stopped=self._stopped.is_set, show=lambda e: self.post(("show", e)))
         agent = DoAgent(model, Hooks(confirm=confirm, say=say, log=log, gui=gui), self.cfg.data_dir,
                         language=language, cwd=self.cwd, max_turns=self.cfg.max_turns)
         self.post(("state", "thinking", "Thinking…", task))
