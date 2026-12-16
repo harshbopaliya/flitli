@@ -130,18 +130,24 @@ class Watcher:
                 with self._new:
                     self._new.wait(min(self.period * 2, end - now))
 
-    def look(self) -> Shot:
-        """The newest frame, shrunk and encoded for the model."""
+    def look(self, encode: bool = True) -> Shot:
+        """The newest frame, shrunk and encoded for the model. With
+        `encode=False` only its size and place (png is empty): enough to map
+        positions, without the ~150-250 ms PNG encode a text-only turn does not need."""
         with self._lock:
             frame = self._frame
         if frame is None:
             frame = self.capture()
         img, scale = frame.image, 1.0
         if img.width > self.max_width:
+            scale = img.width / self.max_width
+        size = (self.max_width, round(img.height / scale)) if scale != 1.0 else (img.width, img.height)
+        if not encode:
+            return Shot(b"", size[0], size[1], scale, frame.left, frame.top)
+        if scale != 1.0:
             from PIL import Image
 
-            scale = img.width / self.max_width
-            img = img.resize((self.max_width, round(img.height / scale)), Image.LANCZOS)
+            img = img.resize(size, Image.LANCZOS)
         buf = io.BytesIO()
         img.save(buf, "PNG", optimize=True)
         return Shot(buf.getvalue(), img.width, img.height, scale, frame.left, frame.top)

@@ -136,6 +136,7 @@ class Config:
     data_dir: str = str(Path.home() / ".flitli")
     max_turns: int = 15
     base_urls: dict[str, str] = field(default_factory=dict)
+    screen_fast: str = ""  # optional small fast vendor:model for routine screen steps; "" = off
 
     def vendor(self, name: str) -> Vendor:
         name = ALIASES.get(name, name)
@@ -219,7 +220,7 @@ class Config:
         raise ConfigError("no speech-to-text: set SARVAM_API_KEY (22 Indian languages) or GEMINI_API_KEY (Gemini Live), or pass --stt")
 
 
-FIELDS = ("provider", "stt", "screen", "voice_layer", "language", "data_dir", "max_turns")
+FIELDS = ("provider", "stt", "screen", "screen_fast", "voice_layer", "language", "data_dir", "max_turns")
 
 ENV_FILES = (Path(".env"), Path.home() / ".config" / "flitli" / ".env")
 

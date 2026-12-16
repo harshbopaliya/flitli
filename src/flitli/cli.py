@@ -5,6 +5,7 @@
     flitli live                 the Flitli icon floats above every app; click it and talk
     flitli search "*.pdf"
     flitli doctor
+    flitli doctor --speed       time the model, the control read and a screenshot
     flitli languages
 """
 
@@ -204,6 +205,10 @@ def cmd_search(args) -> int:
 def cmd_doctor(args) -> int:
     from .hands import apps, browser
 
+    if args.speed or args.json:
+        from . import bench
+
+        return bench.main(load(args.config, provider=args.provider), use_json=args.json)
     cfg = load(args.config)
     from .config import ENV_FILES
 
@@ -299,6 +304,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     doc = sub.add_parser("doctor", help="show which keys, model, browser and apps Flitli can use")
     doc.add_argument("--config")
+    doc.add_argument("--speed", action="store_true", help="time one short model call, a control read and a screenshot")
+    doc.add_argument("--json", action="store_true", help="with --speed: print the timings as JSON")
+    doc.add_argument("--provider", help="with --speed: the model to time, e.g. gemini:gemini-3.5-flash")
     doc.set_defaults(func=cmd_doctor)
 
     lang = sub.add_parser("languages", help="list the languages Flitli understands and speaks")

@@ -16,10 +16,15 @@ then the model gets a screenshot instead.
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass, field
+import threading
+import time
+from dataclasses import dataclass, field, replace
+from typing import Callable
 
 MAX_ITEMS = 150
 NAME_CHARS = 60
+READ_WAIT_S = 3.0  # longest wait for a control list; a hung app then gets a screenshot instead
+CACHE_S = 10.0  # reuse a snapshot at most this long while nothing changed
 
 # UI Automation ids
 TYPES = {
@@ -57,6 +62,7 @@ class Snapshot:
     title: str
     items: list[Element]
     windows: list[str] = field(default_factory=list)  # other open windows, front first
+    hwnd: int = 0  # the front window's handle, 0 when unknown
 
     def find(self, id_: int) -> Element | None:
         return next((e for e in self.items if e.id == id_), None)
@@ -73,19 +79,94 @@ class Snapshot:
         if self.windows:
             lines.append("Open windows: " + "; ".join(f'"{w}"' for w in self.windows))
         lines.append(f'Front window: "{self.title}"')
-        for e in self.items:
-            x, y = e.centre
-            if to_picture:
-                x, y = to_picture(x, y)
-            line = f'#{e.id} {e.kind} "{e.name}" @({x:.0f},{y:.0f})'
-            if e.focused:
-                line += " focused"
-            if not e.enabled:
-                line += " disabled"
-            if e.value:
-                line += f' value="{e.value}"'
-            lines.append(line)
+        lines.extend(line(e, to_picture) for e in self.items)
         return "\n".join(lines)
+
+    def copy(self) -> "Snapshot":
+        return Snapshot(self.title, [replace(e) for e in self.items], list(self.windows), self.hwnd)
+
+
+def line(e: Element, to_picture=None) -> str:
+    x, y = e.centre
+    if to_picture:
+        x, y = to_picture(x, y)
+    text = f'#{e.id} {e.kind} "{e.name}" @({x:.0f},{y:.0f})'
+    if e.focused:
+        text += " focused"
+    if not e.enabled:
+        text += " disabled"
+    if e.value:
+        text += f' value="{e.value}"'
+    return text
+
+
+class Numbering:
+    """Keeps each control's #number from turn to turn while the front window
+    stays the same, so the model can be sent only what changed. A control
+    keeps its number when it is found again with the same kind, name and box;
+    the same kind and box (renamed); or the same kind and name (moved).
+    New controls get new numbers; numbers of gone controls are not reused."""
+
+    def __init__(self) -> None:
+        self.window: object = None
+        self.last: Snapshot | None = None
+        self.next = 1
+
+    def apply(self, snap: Snapshot) -> Snapshot | None:
+        """Renumber `snap` in place; returns the previous turn's snapshot when
+        the window is the same (its numbers still hold), else None."""
+        window = snap.hwnd or snap.title
+        before = self.last if window == self.window else None
+        if before is None:
+            self.window = window
+            for i, e in enumerate(snap.items, 1):
+                e.id = i
+            self.next = len(snap.items) + 1
+        else:
+            ids: list[int | None] = [None] * len(snap.items)
+            used: set[int] = set()
+            for key in (lambda e: (e.kind, e.name, e.box), lambda e: (e.kind, e.box),
+                        lambda e: (e.kind, e.name) if e.name else None):
+                old: dict = {}
+                for o in before.items:
+                    if o.id not in used and key(o) is not None:
+                        old.setdefault(key(o), []).append(o)
+                for i, e in enumerate(snap.items):
+                    found = old.get(key(e)) if ids[i] is None and key(e) is not None else None
+                    if found:
+                        o = found.pop(0)
+                        ids[i] = o.id
+                        used.add(o.id)
+            for i, e in enumerate(snap.items):
+                if ids[i] is None:
+                    ids[i] = self.next
+                    self.next += 1
+                e.id = ids[i]
+        self.last = snap.copy()
+        return before
+
+
+def changes(before: Snapshot, after: Snapshot, to_picture=None) -> str:
+    """What changed between two numbered snapshots of one window, one line each:
+    + a new control, ~ a changed one (shown in full), - the numbers now gone."""
+    old = {e.id: line(e, to_picture) for e in before.items}
+    lines = []
+    if after.title != before.title:
+        lines.append(f'Front window now: "{after.title}"')
+    if after.windows != before.windows:
+        lines.append("Open windows now: " + ("; ".join(f'"{w}"' for w in after.windows) or "none"))
+    now = set()
+    for e in after.items:
+        now.add(e.id)
+        text = line(e, to_picture)
+        if e.id not in old:
+            lines.append("+ " + text)
+        elif old[e.id] != text:
+            lines.append("~ " + text)
+    gone = [f"#{e.id}" for e in before.items if e.id not in now]
+    if gone:
+        lines.append("- gone: " + " ".join(gone))
+    return "\n".join(lines) or "(no change)"
 
 
 def clip(text: str, n: int = NAME_CHARS) -> str:
@@ -171,7 +252,139 @@ class Reader:  # pragma: no cover - needs Windows
                 })
             except Exception:
                 continue
-        return Snapshot(clip(title.value, 80), pick(raw, most), others)
+        return Snapshot(clip(title.value, 80), pick(raw, most), others, int(hwnd))
+
+
+def foreground() -> int:
+    """The front window's handle (0 when unknown or not on Windows). Cheap,
+    and safe from any thread: no COM."""
+    if sys.platform != "win32":
+        return 0
+    import ctypes
+
+    try:
+        return int(ctypes.windll.user32.GetForegroundWindow() or 0)
+    except Exception:  # pragma: no cover
+        return 0
+
+
+def _same(a: tuple, b: tuple) -> bool:
+    """Two (step count, screen fingerprint) keys describe the same screen."""
+    from .watch import changed
+
+    if a[0] != b[0]:
+        return False
+    if a[1] == b[1]:
+        return True
+    return bool(a[1]) and bool(b[1]) and changed(a[1], b[1]) == 0
+
+
+class Perception:
+    """Reads the front window's controls on a thread of its own, so the next
+    snapshot is usually ready before the agent asks for it, and keeps the last
+    one while nothing has changed.
+
+    Snapshots are keyed by (steps done, screen fingerprint) and the front
+    window's handle: any step, any visible change or another front window
+    means a fresh read. The reader is made on the worker thread (COM objects
+    belong to the thread that made them) and only ever used there."""
+
+    def __init__(self, factory: Callable, window: Callable[[], int] = foreground,
+                 wait_s: float = READ_WAIT_S, max_age: float = CACHE_S) -> None:
+        self.factory, self.window, self.wait_s, self.max_age = factory, window, wait_s, max_age
+        self._cond = threading.Condition()
+        self._ok: bool | None = None  # None until the reader is made (or failed)
+        self._want: tuple | None = None  # the key to read next
+        self._busy: tuple | None = None  # the key being read now
+        self._have: tuple | None = None  # (key, snapshot, read at)
+        self._dirty = False
+        self._stop = False
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._loop, name="flitli-controls", daemon=True)
+            self._thread.start()
+
+    def close(self) -> None:
+        """Stop the worker; never waits for a read that is stuck in a hung app."""
+        with self._cond:
+            self._stop = True
+            self._cond.notify_all()
+
+    def mark_dirty(self) -> None:
+        """The screen changed in a way the fingerprint may miss: read afresh next time.
+        Safe to call from any thread (for example a UI Automation event)."""
+        with self._cond:
+            self._dirty = True
+
+    def _loop(self) -> None:
+        try:
+            reader = self.factory()
+        except Exception:  # no control list: the agent works from screenshots
+            reader = None
+        with self._cond:
+            self._ok = reader is not None
+            self._cond.notify_all()
+        if reader is None:
+            return
+        while True:
+            with self._cond:
+                while self._want is None and not self._stop:
+                    self._cond.wait()
+                if self._stop:
+                    return
+                key, self._want, self._busy = self._want, None, self._want
+                self._dirty = False
+            try:
+                snap = reader.snapshot()
+            except Exception:
+                snap = None
+            with self._cond:
+                self._have, self._busy = (key, snap, time.monotonic()), None
+                self._cond.notify_all()
+
+    def _fresh(self, key: tuple) -> bool:
+        if self._have is None or self._dirty:
+            return False
+        have, snap, at = self._have
+        if snap is None or not _same(have, key) or time.monotonic() - at > self.max_age:
+            return False
+        return not snap.hwnd or snap.hwnd == self.window()
+
+    def prefetch(self, key: tuple) -> None:
+        """Start reading for `key` now, unless that read is done or under way."""
+        with self._cond:
+            if self._stop or self._ok is False or self._fresh(key):
+                return
+            if self._busy is not None and _same(self._busy, key):
+                return
+            self._want = key
+            self._cond.notify_all()
+
+    def get(self, key: tuple) -> tuple[Snapshot | None, str]:
+        """The controls for `key` and how they were got: "hit" (ready before
+        asked), "early" (the read had started before asked), "miss" (read now),
+        "slow" (no answer in time) or "none" (no control list here)."""
+        end = time.monotonic() + self.wait_s
+        with self._cond:
+            while self._ok is None and time.monotonic() < end:
+                self._cond.wait(end - time.monotonic())
+            if not self._ok:
+                return None, "none"
+            if self._fresh(key):
+                return self._have[1], "hit"
+            busy = self._busy is not None and _same(self._busy, key)
+            started = busy or (self._want is not None and _same(self._want, key))
+            if not busy:
+                self._want = key
+                self._cond.notify_all()
+            while self._want is not None or self._busy is not None:  # until our read is done
+                left = end - time.monotonic()
+                if left <= 0:
+                    return None, "slow"
+                self._cond.wait(left)
+            return self._have[1] if self._have else None, "early" if started else "miss"
 
 
 def open_windows() -> list[tuple[int, str]]:  # pragma: no cover - needs Windows

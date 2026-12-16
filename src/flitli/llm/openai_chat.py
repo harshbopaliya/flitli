@@ -6,6 +6,7 @@ Bedrock's OpenAI endpoint, and local servers such as Ollama and LM Studio."""
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from typing import AsyncIterator
@@ -54,6 +55,12 @@ class OpenAIChat(HTTPModel):
         else:
             body["max_tokens"] = max_tokens
             body["temperature"] = 0.2
+        if self.vendor == "openai" and self.base_url.startswith("https://api.openai.com/"):
+            # OpenAI caches a repeated prompt start by itself (system prompt first,
+            # byte-identical); the key sends calls with the same start to the same cache.
+            system = "".join(m.content for m in messages if m.role == "system")
+            if system:
+                body["prompt_cache_key"] = "flitli-" + hashlib.sha256(system.encode("utf-8")).hexdigest()[:16]
         return body
 
     async def stream(self, messages: list[Message], max_tokens: int = 1500) -> AsyncIterator[str]:
@@ -72,3 +79,4 @@ class OpenAIChat(HTTPModel):
             if usage:
                 self.usage.input_tokens = usage.get("prompt_tokens") or 0
                 self.usage.output_tokens = usage.get("completion_tokens") or 0
+                self.usage.cached_tokens = (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0

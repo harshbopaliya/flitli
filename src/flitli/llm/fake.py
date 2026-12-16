@@ -30,6 +30,9 @@ class Fake:
     def name(self) -> str:
         return f"fake:{self.model}"
 
+    async def warm(self) -> None:
+        """Nothing to connect to."""
+
     async def stream(self, messages: list[Message], max_tokens: int = 1500) -> AsyncIterator[str]:
         self.seen.append(list(messages))
         yield self.replies.pop(0) if self.replies else 'done "The script ran out of replies."'

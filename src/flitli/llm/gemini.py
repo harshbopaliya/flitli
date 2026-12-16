@@ -38,3 +38,4 @@ class Gemini(HTTPModel):
             if meta:
                 self.usage.input_tokens = meta.get("promptTokenCount") or 0
                 self.usage.output_tokens = meta.get("candidatesTokenCount") or 0
+                self.usage.cached_tokens = meta.get("cachedContentTokenCount") or 0  # implicit caching

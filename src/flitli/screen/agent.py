@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from ..llm.base import Message
+from .elements import Numbering, Perception, changes
 from .watch import changed
 
 MAX_STEPS = 25
@@ -41,6 +42,8 @@ SETTLE_S = 0.7  # let the app redraw before the next look
 TAKEOVER_PX = 40  # the pointer moved this far from where the agent left it: the person took over
 ACTIONS = ("click", "double_click", "right_click", "type", "key", "scroll", "wait", "look", "focus", "open", "done", "fail")
 POINTED = ("click", "double_click", "right_click", "scroll")
+DELTA = os.environ.get("FLITLI_SCREEN_DELTA", "1") != "0"  # after the first turn, send only what changed
+DELTA_GROWTH = 2.0  # start a fresh prompt once the running one is this many times a fresh one's size
 TAKEN_OVER = "the user moved the mouse and took over, so nothing more was done on screen"
 
 PROMPT = """You operate a Windows computer for a person who is not technical, using the mouse and
@@ -50,6 +53,7 @@ Each turn you get the controls of the front window as a numbered list, for examp
   #12 Button "Save" @(840,64)
 and, when needed, a screenshot of the screen; @ positions are in the screenshot's pixels.
 Prefer the list: name a control by its number with "target". Use x, y only for things the list lacks.
+Later turns may list only what changed (+ new, ~ changed, - gone); every other #number stays as it was.
 If the list does not show what you need, answer {{"action": "look"}} and you get a screenshot next turn.
 Answer with JSON and nothing else: one step,
   {{"action": "click", "target": 12, "why": "save the file"}}
@@ -203,19 +207,37 @@ class ScreenAgent:
     max_steps: int = MAX_STEPS
     settle_s: float = SETTLE_S
     watcher: object = None  # a watch.Watcher: live view, settle and change checks
-    reader_factory: Callable | None = None  # () -> elements.Reader, made on the worker thread
+    reader_factory: Callable | None = None  # () -> elements.Reader, made on the controls thread
+    delta: bool = DELTA  # same window as last turn: send only the changed controls
 
     def _read(self):
-        """The front window's controls, or None when they can't be read."""
-        if getattr(self, "_reader", None) is None:
-            return None
+        """(the front window's controls or None, how they were got)."""
+        perception = getattr(self, "_perception", None)
+        if perception is None:
+            return None, "none"
         try:
-            return self._reader.snapshot()
+            return perception.get(self._key())
         except Exception:
-            return None
+            return None, "error"
 
-    def _look(self):
-        return self.watcher.look() if self.watcher else self.take_shot()
+    def _key(self) -> tuple:
+        """What the screen is now: steps done so far and its fingerprint."""
+        return getattr(self, "_gen", 0), self._signature()
+
+    def _prefetch(self) -> None:
+        """The screen has settled after a step: start reading its controls now,
+        while the model is still writing, so the next turn need not wait."""
+        perception = getattr(self, "_perception", None)
+        if perception is not None:
+            try:
+                perception.prefetch(self._key())
+            except Exception:
+                pass
+
+    def _look(self, picture: bool = True):
+        if self.watcher:
+            return self.watcher.look(encode=picture)  # no PNG encode when no picture is sent
+        return self.take_shot()
 
     def _settle(self) -> None:
         if self.watcher:
@@ -238,19 +260,19 @@ class ScreenAgent:
         def work() -> None:
             if hasattr(self.model, "client"):
                 self.model.client = None  # a connection belongs to one event loop
-            self._reader = None
+            self._perception = None
             try:
-                if self.reader_factory:
-                    try:
-                        self._reader = self.reader_factory()
-                    except Exception:  # no control list: screenshots only
-                        self._reader = None
+                if self.reader_factory:  # no control list when it fails: screenshots only
+                    self._perception = Perception(self.reader_factory)
+                    self._perception.start()
                 if self.watcher:
                     self.watcher.start()
                 result.append(asyncio.run(self._run(goal)))
             except Exception as exc:  # reported to the main agent, which tells the user
                 result.append(f"the screen agent stopped: {exc}")
             finally:
+                if self._perception:
+                    self._perception.close()
                 if self.watcher:
                     self.watcher.close()
 
@@ -266,30 +288,26 @@ class ScreenAgent:
         self._left_at = None  # where the agent last put the pointer
         self._want_look = False  # True: send a screenshot next turn (asked for, or a step missed)
         self._asked_open: set[str] = set()  # apps the person was already asked about
+        self._gen = 0  # steps done; any step means the controls must be read again
+        self._numbers = Numbering()  # #numbers that stay the same while the window does
+        self._convo: list[Message] | None = None  # the running prompt delta turns add to
+        self._told = 0  # how many of done_steps the model has been told about
         while self.steps < self.max_steps:
             if self.hooks.stopped():
                 return "stopped by the user"
             if self._taken_over():
                 return TAKEN_OVER
             t0 = time.monotonic()
-            snap = self._read()
+            snap, how = self._read()
             t_read = time.monotonic()
-            shot = self._look()
-            t_look = time.monotonic()
             # A picture only when the list is not enough: it is the slow, costly part of a turn.
             picture = snap is None or not snap.useful or self._want_look
             self._want_look = False
-            history = "\n".join(f"{i}. {s}" for i, s in enumerate(self.done_steps, 1)) or "none yet"
-            controls = snap.to_text(lambda x, y: ((x - shot.left) / shot.scale, (y - shot.top) / shot.scale)) \
-                if snap else "(no control list for this window)"
-            seen = f"Screenshot attached ({shot.width}x{shot.height} pixels)." if picture \
-                else 'No screenshot this turn; answer {"action": "look"} if you need one.'
-            messages = [
-                Message("system", PROMPT.format(goal=goal, language=self.language, batch=MAX_BATCH)),
-                Message("user", f"Controls:\n{controls}\n\n{seen}\n\nSteps so far:\n{history}\n\nWhat next?",
-                        images=[shot.png] if picture else []),
-            ]
-            ran, error, looked = 0, "", False
+            shot = self._look(picture)
+            t_look = time.monotonic()
+            before = self._numbers.apply(snap) if snap else None
+            messages, kind = self._prompt(goal, snap, before, shot, picture)
+            ran, error, looked, taken = 0, "", False, []
             parser = ActionStream()
             t_first = None
             async with contextlib.aclosing(self.model.stream(messages, max_tokens=700)) as chunks:
@@ -309,6 +327,7 @@ class ScreenAgent:
                             return f"could not do it on screen: {act.summary or act.why}"
                         if act.action == "look":
                             self._want_look = looked = True
+                            taken.append(data)
                             break
                         problem = self._resolve(act, shot, snap)
                         if problem:
@@ -317,6 +336,7 @@ class ScreenAgent:
                         end = await self._step(act, shot)
                         if end:
                             return end
+                        taken.append(data)
                         ran += 1
                         if ran >= MAX_BATCH or self.steps >= self.max_steps:
                             break
@@ -325,10 +345,17 @@ class ScreenAgent:
                     break
             if TIMING:
                 end = time.monotonic()
-                print(f"  [timing] controls {1000 * (t_read - t0):.0f} ms, screen {1000 * (t_look - t_read):.0f} ms, "
-                      f"picture {'yes' if picture else 'no'}, model first word "
-                      f"{1000 * ((t_first or end) - t_look):.0f} ms, turn {1000 * (end - t0):.0f} ms, steps {ran}",
+                size = sum(len(m.content) for m in messages)
+                print(f"  [timing] controls {1000 * (t_read - t0):.0f} ms ({how}), screen {1000 * (t_look - t_read):.0f} ms, "
+                      f"picture {'yes' if picture else 'no'}, prompt {kind} {size} chars (new {len(messages[-1].content)}), "
+                      f"model first word {1000 * ((t_first or end) - t_look):.0f} ms, turn {1000 * (end - t0):.0f} ms, steps {ran}",
                       file=sys.stderr)
+            if self._convo is not None:  # what was done, so the next turn can send only the changes
+                if ran or looked:
+                    reply = taken[0] if len(taken) == 1 else {"actions": taken}
+                    self._convo.append(Message("assistant", json.dumps(reply, ensure_ascii=False)))
+                else:
+                    self._convo = None
             if ran or looked:
                 problems = 0
                 continue
@@ -338,6 +365,36 @@ class ScreenAgent:
                 return f"the screen agent could not continue: {error}"
             self.done_steps.append(f"(my last answer was not valid: {error}; answer with JSON only)")
         return f"stopped after {self.max_steps} screen steps without finishing"
+
+    def _prompt(self, goal: str, snap, before, shot, picture: bool) -> tuple[list[Message], str]:
+        """This turn's messages and "full" or "delta". After a text-only turn in
+        the same window, only the changed controls and new steps are added to
+        the running prompt (its start stays the same, so providers can cache
+        it); a new window, a picture, a bad answer or a too-long prompt starts afresh."""
+        def to_picture(x, y):
+            return (x - shot.left) / shot.scale, (y - shot.top) / shot.scale
+
+        seen = f"Screenshot attached ({shot.width}x{shot.height} pixels)." if picture \
+            else 'No screenshot this turn; answer {"action": "look"} if you need one.'
+        controls = snap.to_text(to_picture) if snap else "(no control list for this window)"
+        system = Message("system", PROMPT.format(goal=goal, language=self.language, batch=MAX_BATCH))
+        convo, told = self._convo, self._told
+        self._told = len(self.done_steps)
+        if self.delta and convo and before is not None and not picture:
+            diff = changes(before, snap, to_picture)
+            ran = "\n".join(f"{i}. {s}" for i, s in enumerate(self.done_steps[told:], told + 1)) or "none"
+            text = (f"Controls changed since your last answer (all others and their #numbers are as before):\n{diff}\n\n"
+                    f"{seen}\n\nSteps since then:\n{ran}\n\nWhat next?")
+            history = "\n".join(f"{i}. {s}" for i, s in enumerate(self.done_steps, 1)) or "none yet"
+            fresh = len(system.content) + len(controls) + len(seen) + len(history) + 40
+            if len(diff) < len(controls) and sum(len(m.content) for m in convo) + len(text) <= DELTA_GROWTH * fresh:
+                convo.append(Message("user", text))
+                return list(convo), "delta"
+        history = "\n".join(f"{i}. {s}" for i, s in enumerate(self.done_steps, 1)) or "none yet"
+        convo = [system, Message("user", f"Controls:\n{controls}\n\n{seen}\n\nSteps so far:\n{history}\n\nWhat next?",
+                                 images=[shot.png] if picture else [])]
+        self._convo = None if picture else convo  # a picture is never carried into later turns
+        return list(convo), "full"
 
     def _resolve(self, act: Action, shot, snap) -> str:
         """Work out where a step happens, in screen pixels; returns a problem or ""."""
@@ -383,11 +440,13 @@ class ScreenAgent:
             return "stopped by the user"
         before = self._signature()
         t_do = time.monotonic()
+        self._gen += 1  # whatever the step does, the controls read before it are old now
         self._do(act, shot)
         if act.sx is not None:
             self._left_at = (act.sx, act.sy)
         t_settle = time.monotonic()
         await asyncio.to_thread(self._settle)
+        self._prefetch()
         if TIMING:
             print(f"  [timing] {act.action}: do {1000 * (t_settle - t_do):.0f} ms, settle {1000 * (time.monotonic() - t_settle):.0f} ms",
                   file=sys.stderr)

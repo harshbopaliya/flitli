@@ -2,11 +2,21 @@
 
 from __future__ import annotations
 
+import json
 from typing import AsyncIterator
 
 from .base import HTTPModel, Message, ModelError, b64, sse_events
 
 API_VERSION = "2023-06-01"
+# Prompt caching (issue #39): mark the stable start of the prompt so the next
+# call reads it from cache. Anthropic only caches prompts past ~1024 tokens,
+# so short prompts are sent plain.
+CACHE = {"type": "ephemeral"}
+CACHE_MIN_CHARS = 1000
+
+
+def _blocks(content: str | list) -> list:
+    return [{"type": "text", "text": content}] if isinstance(content, str) else content
 
 
 class Anthropic(HTTPModel):
@@ -33,13 +43,20 @@ class Anthropic(HTTPModel):
                 if isinstance(last["content"], str) and isinstance(content, str):
                     last["content"] += "\n\n" + content
                 else:
-                    as_list = lambda c: [{"type": "text", "text": c}] if isinstance(c, str) else c  # noqa: E731
-                    last["content"] = as_list(last["content"]) + as_list(content)
+                    last["content"] = _blocks(last["content"]) + _blocks(content)
             else:
                 turns.append({"role": m.role, "content": content})
-        body = {"model": self.model, "messages": turns, "max_tokens": max_tokens, "stream": True}
+        body: dict = {"model": self.model, "messages": turns, "max_tokens": max_tokens, "stream": True}
         if system:
             body["system"] = system
+        size = len(system) + sum(len(json.dumps(t["content"])) for t in turns[:-1])
+        if size >= CACHE_MIN_CHARS:
+            if system:
+                body["system"] = [{"type": "text", "text": system, "cache_control": CACHE}]
+            if len(turns) >= 3:  # the history before the newest turn stays the same next call
+                stable = turns[-2]
+                stable["content"] = [dict(b) for b in _blocks(stable["content"])]
+                stable["content"][-1]["cache_control"] = CACHE
         return body
 
     async def stream(self, messages: list[Message], max_tokens: int = 1500) -> AsyncIterator[str]:
@@ -52,7 +69,10 @@ class Anthropic(HTTPModel):
                     yield delta["text"]
             elif kind == "message_start":
                 usage = (event.get("message") or {}).get("usage") or {}
-                self.usage.input_tokens = usage.get("input_tokens") or 0
+                read = usage.get("cache_read_input_tokens") or 0
+                # input_tokens leaves out cached tokens; count them all as input
+                self.usage.input_tokens = (usage.get("input_tokens") or 0) + read + (usage.get("cache_creation_input_tokens") or 0)
+                self.usage.cached_tokens = read
             elif kind == "message_delta":
                 self.usage.output_tokens = (event.get("usage") or {}).get("output_tokens") or 0
             elif kind == "error":

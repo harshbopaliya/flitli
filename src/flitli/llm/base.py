@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import importlib.util
 import json
 import os
 import re
+import weakref
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Protocol
 
@@ -12,6 +15,10 @@ import httpx
 
 TIMEOUT = httpx.Timeout(connect=15.0, read=120.0, write=30.0, pool=15.0)
 USER_AGENT = "flitli"
+# Keep idle connections open between turns: a voice pause should not cost a new TLS handshake.
+LIMITS = httpx.Limits(max_connections=20, max_keepalive_connections=10, keepalive_expiry=120.0)
+WARM_TIMEOUT = httpx.Timeout(5.0)
+HTTP2 = importlib.util.find_spec("h2") is not None  # only when the optional h2 package is there
 
 
 @dataclass
@@ -31,6 +38,7 @@ def b64(data: bytes) -> str:
 class Usage:
     input_tokens: int = 0
     output_tokens: int = 0
+    cached_tokens: int = 0  # input tokens served from the provider's prompt cache
 
 
 class ModelError(RuntimeError):
@@ -93,8 +101,6 @@ async def sse_events(client: httpx.AsyncClient, url: str, headers: dict, payload
     Rate limits, overloads, server errors and dropped connections are retried
     up to ATTEMPTS times, but only before the first event arrived: a reply
     that already started is never sent twice."""
-    import asyncio
-
     for attempt in range(1, ATTEMPTS + 1):
         started = False
         try:
@@ -140,6 +146,27 @@ async def _sse_once(client: httpx.AsyncClient, url: str, headers: dict, payload:
                 yield event
 
 
+# One client per event loop, shared by every adapter: a connection belongs to
+# the loop that opened it, and each loop (main agent, screen agent) reuses its own.
+_clients: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient]" = weakref.WeakKeyDictionary()
+
+
+def shared_client() -> httpx.AsyncClient:
+    """The keep-alive HTTP client of the running event loop (made on first use)."""
+    loop = asyncio.get_running_loop()
+    client = _clients.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(headers={"user-agent": USER_AGENT}, limits=LIMITS, http2=HTTP2)
+        _clients[loop] = client
+    return client
+
+
+def origin(url: str) -> str:
+    """"https://api.x.ai/v1" -> "https://api.x.ai/"."""
+    parts = httpx.URL(url)
+    return f"{parts.scheme}://{parts.netloc.decode('ascii')}/"
+
+
 @dataclass
 class HTTPModel:
     """Base for adapters: holds the model name, key, URL and an HTTP client
@@ -160,9 +187,18 @@ class HTTPModel:
         return f"{self.vendor}:{self.model}"
 
     def http(self) -> httpx.AsyncClient:
-        if self.client is None:
-            self.client = httpx.AsyncClient(headers={"user-agent": USER_AGENT})
-        return self.client
+        """The client given at creation (tests), else the running loop's shared one."""
+        return self.client if self.client is not None else shared_client()
+
+    async def warm(self) -> None:
+        """Open the connection to the provider ahead of the first real call, so
+        that call skips DNS and the TLS handshake. Sends no key; never fails."""
+        if not self.base_url:
+            return
+        try:
+            await self.http().head(origin(self.base_url), timeout=WARM_TIMEOUT)
+        except Exception:
+            pass
 
     def require_key(self, env_hint: str) -> str:
         if not self.api_key:

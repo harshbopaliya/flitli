@@ -11,9 +11,10 @@ from .base import ChatModel, Message, ModelError, Usage
 from .fake import Fake
 from .gemini import Gemini
 from .openai_chat import OpenAIChat
+from .router import Router
 from .sarvam import Sarvam
 
-__all__ = ["ChatModel", "Message", "ModelError", "Usage", "get_model"]
+__all__ = ["ChatModel", "Message", "ModelError", "Router", "Usage", "get_model"]
 
 ADAPTERS = {"openai": OpenAIChat, "anthropic": Anthropic, "gemini": Gemini, "sarvam": Sarvam, "azure": Azure}
 
