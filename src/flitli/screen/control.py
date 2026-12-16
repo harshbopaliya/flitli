@@ -30,6 +30,19 @@ def key_codes(combo: str) -> list[int]:
     return codes
 
 
+def dpi_aware() -> None:  # pragma: no cover - Windows only
+    """Use real screen pixels everywhere (screenshots, clicks and Flitli's own
+    windows), not Windows' scaled ones. Call before any window opens."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        pass
+
+
 class Windows:  # pragma: no cover - drives the real mouse and keyboard
     def __init__(self) -> None:
         if sys.platform != "win32":
@@ -75,6 +88,13 @@ class Windows:  # pragma: no cover - drives the real mouse and keyboard
 
     def move(self, x: int, y: int) -> None:
         self.user32.SetCursorPos(int(x), int(y))
+
+    def cursor(self) -> tuple[int, int]:
+        from ctypes import wintypes
+
+        pt = wintypes.POINT()
+        self.user32.GetCursorPos(self.ctypes.byref(pt))
+        return pt.x, pt.y
 
     def click(self, x: int, y: int, button: str = "left", times: int = 1) -> None:
         self.move(x, y)

@@ -59,11 +59,12 @@ class Live:
     """Runs one task at a time on a worker thread and posts what happens."""
 
     def __init__(self, cfg: Config, post: Post, speak: bool = True, cwd: str | None = None,
-                 listen: Listen | None = None):
+                 listen: Listen | None = None, screen: bool = True):
         self.cfg = cfg
         self.post = post
         self.speak_enabled = speak
         self.listen = listen
+        self.screen = screen  # let the agent use the screen agent for gui steps
         self.cwd = cwd or os.path.expanduser("~")
         self._thread: threading.Thread | None = None
         self._answer = threading.Event()
@@ -153,7 +154,16 @@ class Live:
             self._answer.wait(ANSWER_WAIT_S)
             return self._yes and not self._stopped.is_set()
 
-        agent = DoAgent(model, Hooks(confirm=confirm, say=say, log=log), self.cfg.data_dir,
+        gui = None
+        if self.screen:
+            from .screen.setup import make_gui
+
+            def screen_log(step: str) -> None:
+                self.post(("state", "acting", step.split(": ", 1)[-1], task))
+
+            gui = make_gui(self.cfg, language, confirm, log=screen_log, point=self._point,
+                           stopped=self._stopped.is_set)
+        agent = DoAgent(model, Hooks(confirm=confirm, say=say, log=log, gui=gui), self.cfg.data_dir,
                         language=language, cwd=self.cwd, max_turns=self.cfg.max_turns)
         self.post(("state", "thinking", "Thinking…", task))
         loop = asyncio.new_event_loop()
@@ -173,6 +183,13 @@ class Live:
             self.post(("state", "done", outcome.summary, f"{len(outcome.steps)} steps"))
         else:
             self.post(("state", "error", "Couldn't finish", outcome.summary))
+
+    def _point(self, x: int, y: int, why: str) -> None:
+        """Show the next spot on screen (the window flies the butterfly there)
+        and wait until it has landed, so the person sees it before the click."""
+        landed = threading.Event()
+        self.post(("point", x, y, why, landed))
+        landed.wait(1.5)
 
     def _hear_answer(self) -> None:
         """Listen for a spoken yes or no. Clicking (answer()) still works meanwhile."""
@@ -195,9 +212,9 @@ class Live:
             return
         from .voice import tts
 
-        if not tts.can_speak(language):
-            return
         try:
-            tts.play(tts.synthesize(text, language, self.cfg.api_key("sarvam"), self.cfg.base_url("sarvam")))
+            if not tts.can_say(language, self.cfg):
+                return
+            tts.say(text, language, self.cfg)
         except Exception:  # the words are on screen even if they can't be spoken
             pass

@@ -70,11 +70,13 @@ def test_config_file_env_and_flags(tmp_path, monkeypatch):
 def test_model_auto_pick(monkeypatch):
     with pytest.raises(ConfigError, match="no model chosen"):
         load().model_spec()
+    monkeypatch.setenv("SARVAM_API_KEY", "s")
+    assert load().model_spec() == "sarvam:sarvam-105b"  # the only key: Sarvam thinks too
     monkeypatch.setenv("GEMINI_API_KEY", "g")
     assert load().model_spec().startswith("gemini:")
-    monkeypatch.setenv("SARVAM_API_KEY", "s")
-    assert load().model_spec() == "sarvam:sarvam-105b"
-    assert load().stt_spec() == "sarvam:saaras:v4"
+    monkeypatch.setenv("CLAUDE_API_KEY", "c")
+    assert load().model_spec() == "anthropic:claude-sonnet-5-5"  # Claude thinks...
+    assert load().stt_spec() == "sarvam:saaras:v4"  # ...and Sarvam listens
 
 
 # ---------------------------------------------------------------- languages

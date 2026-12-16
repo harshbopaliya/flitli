@@ -67,6 +67,25 @@ def synthesize(text: str, language: str, api_key: str | None, base_url: str, cli
     return base64.b64decode(audios[0])
 
 
+def can_say(language: str, config) -> bool:
+    """Whether the chosen voice layer can speak `language`."""
+    if config.voice() == "gemini-live":
+        from . import gemini_live
+
+        return gemini_live.can_speak(language)
+    return can_speak(language)
+
+
+def say(text: str, language: str, config) -> None:
+    """Speak `text` with the chosen voice layer (Sarvam or Gemini Live)."""
+    if config.voice() == "gemini-live":
+        from . import gemini_live
+
+        play(gemini_live.speak(text, language, config.api_key("gemini")))
+    else:
+        play(synthesize(text, language, config.api_key("sarvam"), config.base_url("sarvam")))
+
+
 def play(wav: bytes) -> None:
     """Play WAV bytes with the computer's own player and wait for the end."""
     if sys.platform == "win32":

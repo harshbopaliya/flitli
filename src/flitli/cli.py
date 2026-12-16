@@ -24,10 +24,10 @@ def _speak(text: str, language: str, cfg: Config, enabled: bool) -> None:
         return
     from .voice import tts
 
-    if not tts.can_speak(language):
-        return
     try:
-        tts.play(tts.synthesize(text, language, cfg.api_key("sarvam"), cfg.base_url("sarvam")))
+        if not tts.can_say(language, cfg):
+            return
+        tts.say(text, language, cfg)
     except Exception as exc:  # a reply that cannot be spoken is still printed
         print(f"(could not speak the reply: {exc})", file=sys.stderr)
 
@@ -48,7 +48,8 @@ def _hear(args, cfg: Config) -> tuple[str, str]:
 
 
 def cmd_do(args) -> int:
-    cfg = load(args.config, provider=args.provider, stt=args.stt, language=args.language, max_turns=args.max_turns)
+    cfg = load(args.config, provider=args.provider, stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
+               screen=args.screen)
     task = " ".join(args.task).strip()
     if not task and not (args.voice or args.voice_file) and sys.stdin.isatty():
         return interactive(args, cfg)
@@ -107,7 +108,12 @@ def run_task(args, cfg: Config, task: str) -> int:
         if not args.quiet:
             print(f"  > {step}", flush=True)
 
-    agent = DoAgent(model, Hooks(confirm=confirm, say=say, log=log), cfg.data_dir, language=language,
+    gui = None
+    if not args.no_screen:
+        from .screen.setup import make_gui
+
+        gui = make_gui(cfg, language, confirm, log=log)
+    agent = DoAgent(model, Hooks(confirm=confirm, say=say, log=log, gui=gui), cfg.data_dir, language=language,
                     cwd=args.cwd or os.getcwd(), max_turns=cfg.max_turns)
     print(f"Model: {model.name}" + (f"  |  Language: {languages.name(language)}" if language else ""), flush=True)
     try:
@@ -150,10 +156,15 @@ def cmd_live(args) -> int:
         return 2
     from .live import Live
 
-    cfg = load(args.config, provider=args.provider, stt=args.stt, language=args.language, max_turns=args.max_turns)
+    cfg = load(args.config, provider=args.provider, stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
+               screen=args.screen)
     cfg.model_spec()  # a missing key is reported here, before the window opens
+    from .screen.control import dpi_aware
+
+    dpi_aware()  # before any window: Flitli's windows, screenshots and clicks then share one pixel grid
     cwd = args.cwd or os.path.expanduser("~")
-    return overlay.run(lambda post, listen: Live(cfg, post, speak=not args.mute, cwd=cwd, listen=listen))
+    return overlay.run(lambda post, listen: Live(cfg, post, speak=not args.mute, cwd=cwd, listen=listen,
+                                                 screen=not args.no_screen))
 
 
 def cmd_doctor(args) -> int:
@@ -174,7 +185,8 @@ def cmd_doctor(args) -> int:
             print(f"  {name:<10} {env}")
     if not found:
         print("  none. Set at least one, e.g. GEMINI_API_KEY, or use a local model: --provider ollama:qwen3")
-    for label, pick in (("Model", cfg.model_spec), ("Speech-to-text", cfg.stt_spec)):
+    for label, pick in (("Model (the brain)", cfg.model_spec), ("Voice layer", cfg.voice), ("Speech-to-text", cfg.stt_spec),
+                        ("Screen (gui steps)", cfg.screen_spec)):
         try:
             print(f"\n{label}: {pick()}")
         except ConfigError as exc:
@@ -182,6 +194,13 @@ def cmd_doctor(args) -> int:
     print("\nBrowser (agent-browser): " + ("found" if browser.available() else f"not installed. {browser.INSTALL_HINT}"))
     have = apps.installed()
     print("App CLIs found: " + (", ".join(sorted(have)) if have else "none"))
+    try:
+        import mss  # noqa: F401
+        import PIL  # noqa: F401
+
+        print("Screen agent support: yes")
+    except ImportError:
+        print('Screen agent support: no (pip install -e ".[screen]")')
     try:
         import sounddevice  # noqa: F401
 
@@ -212,8 +231,11 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--voice", action="store_true", help="speak the task into the microphone")
     d.add_argument("--voice-file", help="read the spoken task from a 16-bit WAV file")
     d.add_argument("--stt", help="speech-to-text, e.g. sarvam:saaras:v4 (default when SARVAM_API_KEY is set)")
+    d.add_argument("--voice-layer", choices=("sarvam", "gemini-live"), help="who hears you and speaks replies (default: sarvam if its key is set, else gemini-live)")
     d.add_argument("--language", help="your language code (hi, ta, bn, ...) or auto (default)")
-    d.add_argument("--speak", action="store_true", help="say replies aloud (Sarvam: 11 Indian languages and English)")
+    d.add_argument("--speak", action="store_true", help="say replies aloud with the voice layer")
+    d.add_argument("--screen", help="model that looks at the screen for gui steps, e.g. anthropic:claude-sonnet-5-5")
+    d.add_argument("--no-screen", action="store_true", help="never use the mouse and keyboard; commands and browser only")
     d.add_argument("--cwd", help="folder commands run in (default: the current folder)")
     d.add_argument("--max-turns", type=int, help="most steps before giving up (default 15)")
     d.add_argument("--quiet", action="store_true", help="hide each step")
@@ -223,10 +245,13 @@ def build_parser() -> argparse.ArgumentParser:
     lv = sub.add_parser("live", help="the Flitli icon floats above every app: click it, speak, it does the task")
     lv.add_argument("--provider", help="vendor:model, e.g. anthropic:claude-sonnet-5-5")
     lv.add_argument("--stt", help="speech-to-text, e.g. sarvam:saaras:v4")
+    lv.add_argument("--voice-layer", choices=("sarvam", "gemini-live"), help="who hears you and speaks replies (default: sarvam if its key is set, else gemini-live)")
     lv.add_argument("--language", help="your language code (hi, gu, ta, ...) or auto (default)")
     lv.add_argument("--cwd", help="folder new files go in (default: your home folder)")
     lv.add_argument("--max-turns", type=int, help="most steps per task (default 15)")
     lv.add_argument("--mute", action="store_true", help="show replies without speaking them")
+    lv.add_argument("--screen", help="model that looks at the screen, e.g. anthropic:claude-sonnet-5-5 (default: Claude or Gemini)")
+    lv.add_argument("--no-screen", action="store_true", help="never use the mouse and keyboard; commands and browser only")
     lv.add_argument("--config", help="config file (default ~/.config/flitli/config.toml)")
     lv.set_defaults(func=cmd_live)
 

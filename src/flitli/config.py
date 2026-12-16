@@ -69,8 +69,16 @@ VENDORS: dict[str, Vendor] = {
 }
 ALIASES = {"claude": "anthropic", "google": "gemini", "kimi": "moonshot", "grok": "xai", "aws": "bedrock"}
 
-# Picked when no provider is configured: the first vendor whose key is set.
-AUTO_ORDER = ("sarvam", "anthropic", "gemini")
+# The brain, picked when no provider is configured: the first vendor whose key
+# is set. Sarvam is last on purpose: with a Sarvam key Flitli always uses it for
+# the voice (listening and speaking, all Indian languages), and leaves the
+# thinking to Claude or Gemini when one of those keys is there too.
+AUTO_ORDER = ("anthropic", "gemini", "sarvam")
+VOICE_LAYERS = ("sarvam", "gemini-live")
+# The screen agent needs a model that can see screenshots. Picked in this
+# order when not configured; any other vision model works with --screen.
+SCREEN_ORDER = ("anthropic", "gemini")
+SEEING_KINDS = ("anthropic", "gemini", "openai", "azure", "fake")  # adapters that send images
 
 DEFAULT_PATH = Path.home() / ".config" / "flitli" / "config.toml"
 
@@ -122,6 +130,8 @@ def check_url(vendor: str, url: str) -> str:
 class Config:
     provider: str = ""
     stt: str = ""
+    screen: str = ""  # vendor:model that looks at the screen (gui steps)
+    voice_layer: str = ""  # sarvam or gemini-live: hears you and speaks replies
     language: str = ""
     data_dir: str = str(Path.home() / ".flitli")
     max_turns: int = 15
@@ -164,18 +174,52 @@ class Config:
             "or set a key such as SARVAM_API_KEY, ANTHROPIC_API_KEY or GEMINI_API_KEY"
         )
 
+    def screen_spec(self) -> str:
+        """The model that looks at the screen: configured, else Claude or
+        Gemini when its key is set, else the main model if its API can take
+        images. Sarvam's chat models read text only."""
+        if self.screen:
+            return self.screen
+        for name in SCREEN_ORDER:
+            if self.api_key(name):
+                return f"{name}:{VENDORS[name].default_model}"
+        main = self.model_spec()
+        vendor, _ = split_spec(main)
+        if self.vendor(vendor).kind in SEEING_KINDS:
+            return main
+        raise ConfigError(
+            "the screen agent needs a model that can see: set ANTHROPIC_API_KEY or GEMINI_API_KEY, "
+            "or pass --screen vendor:model (for example openai:gpt-5.1 or ollama:qwen3-vl)"
+        )
+
+    def voice(self) -> str:
+        """The layer that turns your speech into text and replies into speech.
+        It only translates between you and the brain; it never does the task.
+        Configured, else Sarvam when its key is set, else Gemini Live."""
+        if self.voice_layer:
+            if self.voice_layer not in VOICE_LAYERS:
+                raise ConfigError(f"unknown voice layer {self.voice_layer!r}; use {' or '.join(VOICE_LAYERS)}")
+            return self.voice_layer
+        if self.api_key("sarvam"):
+            return "sarvam"
+        if self.api_key("gemini"):
+            return "gemini-live"
+        return "sarvam"
+
     def stt_spec(self) -> str:
-        """The configured speech-to-text, else Sarvam when its key is set."""
+        """The configured speech-to-text, else the voice layer's."""
         if self.stt:
             return self.stt
+        if self.voice() == "gemini-live" and self.api_key("gemini"):
+            return "gemini-live:gemini-transcribe-live-1"
         if self.api_key("sarvam"):
             return "sarvam:saaras:v4"
         if self.api_key("openai"):
             return "openai:gpt-4o-mini-transcribe"
-        raise ConfigError("no speech-to-text: set SARVAM_API_KEY (22 Indian languages) or pass --stt")
+        raise ConfigError("no speech-to-text: set SARVAM_API_KEY (22 Indian languages) or GEMINI_API_KEY (Gemini Live), or pass --stt")
 
 
-FIELDS = ("provider", "stt", "language", "data_dir", "max_turns")
+FIELDS = ("provider", "stt", "screen", "voice_layer", "language", "data_dir", "max_turns")
 
 ENV_FILES = (Path(".env"), Path.home() / ".config" / "flitli" / ".env")
 

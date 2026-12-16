@@ -1,0 +1,147 @@
+"""Live view of the screen, for any model.
+
+Chat models (Claude, GPT, Gemini, ...) take pictures, not video, so the
+screen is streamed the way open desktop agents do it: a background thread
+grabs the screen several times a second and keeps a tiny grey fingerprint of
+each frame. Comparing fingerprints (a few milliseconds) tells when the screen
+is changing and when it has settled, without asking the model. The model gets
+the newest frame only when it needs to decide, and only once the screen has
+settled; between steps the agent waits for the screen to settle instead of
+sleeping a fixed time, and knows whether a step changed anything at all.
+"""
+
+from __future__ import annotations
+
+import io
+import threading
+import time
+from dataclasses import dataclass
+from typing import Callable
+
+from .capture import MAX_WIDTH, Shot
+
+FPS = 8
+SIG_SIZE = (64, 40)  # fingerprint: 64x40 grey pixels
+PIXEL_DELTA = 12  # a fingerprint pixel this much brighter or darker counts as changed
+QUIET_S = 0.35  # no change for this long: the screen has settled
+
+
+def fingerprint(img) -> bytes:
+    """Tiny grey copy of a frame, for change checks."""
+    return img.convert("L").resize(SIG_SIZE).tobytes()
+
+
+def changed(a: bytes | None, b: bytes | None) -> float:
+    """Share of fingerprint pixels that differ, 0.0 to 1.0."""
+    if not a or not b or len(a) != len(b):
+        return 1.0
+    return sum(1 for p, q in zip(a, b) if abs(p - q) > PIXEL_DELTA) / len(a)
+
+
+@dataclass
+class Frame:
+    image: object  # PIL image, full size
+    left: int
+    top: int
+    sig: bytes
+    at: float
+
+
+def grab_screen():  # pragma: no cover - needs a screen
+    """(PIL image of the main screen, left, top)."""
+    import mss
+    from PIL import Image
+
+    grabber = getattr(mss, "MSS", None) or mss.mss
+    with grabber() as m:
+        mon = m.monitors[1]
+        raw = m.grab(mon)
+        return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX"), mon["left"], mon["top"]
+
+
+class Watcher:
+    """Grabs the screen `fps` times a second while open."""
+
+    def __init__(self, grab: Callable = grab_screen, fps: float = FPS, max_width: int = MAX_WIDTH):
+        self.grab, self.period, self.max_width = grab, 1.0 / fps, max_width
+        self._frame: Frame | None = None
+        self._changed_at = 0.0
+        self._lock = threading.Lock()
+        self._new = threading.Condition(self._lock)
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def __enter__(self) -> "Watcher":
+        self.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    def start(self) -> None:
+        if self._thread is None:
+            self.capture()  # a frame is ready before the first look
+            self._thread = threading.Thread(target=self._loop, name="flitli-watch", daemon=True)
+            self._thread.start()
+
+    def close(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=1)
+            self._thread = None
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self.period):
+            try:
+                self.capture()
+            except Exception:  # a missed frame is fine; the next one comes soon
+                pass
+
+    def capture(self) -> Frame:
+        img, left, top = self.grab()
+        frame = Frame(img, left, top, fingerprint(img), time.monotonic())
+        with self._new:
+            if self._frame is None or changed(self._frame.sig, frame.sig) > 0:
+                self._changed_at = frame.at
+            self._frame = frame
+            self._new.notify_all()
+        return frame
+
+    def signature(self) -> bytes:
+        with self._lock:
+            return self._frame.sig if self._frame else b""
+
+    def settle(self, timeout: float = 3.0, quiet: float = QUIET_S) -> bool:
+        """Wait until the screen has not changed for `quiet` seconds (or
+        `timeout` passes). True when it settled."""
+        end = time.monotonic() + timeout
+        while True:
+            with self._lock:
+                ready, changed_at = self._frame is not None, self._changed_at
+            now = time.monotonic()
+            if ready and now - changed_at >= quiet:
+                return True
+            if now >= end:
+                return False
+            if self._thread is None:  # not running: grab ourselves
+                time.sleep(min(self.period, end - now))
+                self.capture()
+            else:
+                with self._new:
+                    self._new.wait(min(self.period * 2, end - now))
+
+    def look(self) -> Shot:
+        """The newest frame, shrunk and encoded for the model."""
+        with self._lock:
+            frame = self._frame
+        if frame is None:
+            frame = self.capture()
+        img, scale = frame.image, 1.0
+        if img.width > self.max_width:
+            from PIL import Image
+
+            scale = img.width / self.max_width
+            img = img.resize((self.max_width, round(img.height / scale)), Image.LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, "PNG", optimize=True)
+        return Shot(buf.getvalue(), img.width, img.height, scale, frame.left, frame.top)

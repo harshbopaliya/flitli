@@ -260,7 +260,9 @@ class DoAgent:
         if verb == "gui":
             if self.hooks.gui is None:
                 return "the screen agent is not available yet; find a CLI or browser way, or tell the user what to click."
-            return self.hooks.gui(arg)
+            result = self.hooks.gui(arg)
+            self.hooks.log(f"screen: {result}")
+            return result
         if verb == "ask":
             return "the user said yes" if self.hooks.confirm(arg) else "the user said no"
         if verb == "say":

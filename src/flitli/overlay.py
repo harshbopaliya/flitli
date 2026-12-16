@@ -1,13 +1,15 @@
-"""The floating Flitli icon: `flitli live`.
+"""The floating Flitli butterfly: `flitli live`.
 
-Only the Flitli icon floats above every app, in the bottom-right corner. No
-text. Click it, or press Ctrl+Alt+O from any app, and speak; it stops
-listening when you pause and answers aloud. A thin ring shows what it is
-doing: pink while listening, a turning raspberry arc while it thinks and works,
-a soft cream glow while it speaks. When it needs a yes or no it asks aloud and
-listens for your answer (clicking the icon also means yes). Click while it
-works, or press Esc twice, to stop. Drag it anywhere. Right-click: type a
-task, or quit.
+Only the Flitli butterfly floats above every app, in the bottom-right corner.
+Click it, or press Ctrl+Alt+O from any app, and speak; it stops listening
+when you pause and answers aloud. Its wings beat while it listens, works and
+speaks, and a thin ring shows the state. When Flitli works on the screen, a
+second butterfly flies to each spot just before the click, with a small ring
+on the exact point, so you can follow along; clicks pass through it and it
+never shows up in Flitli's own screenshots. When it needs a yes or no it asks
+aloud and listens (clicking the butterfly also means yes). To stop: move the
+mouse while it works on screen, press Esc twice in any app, or click the
+butterfly. Drag it anywhere. Right-click: type a task, or quit.
 
 Everything here runs on Tk's own thread; the task runs on a worker thread
 (live.py) and only reaches the window through a queue.
@@ -25,8 +27,12 @@ from importlib import resources
 from .voice.audio import RATE
 
 KEY = "#010203"  # painted, then made see-through (Windows)
-ICON = 56
-PAD = 12
+ICON = 64
+PAD = 10
+FRAMES = 8  # wing-beat frames in data/beat-<size>-<n>.png
+FLY_ICON = 48
+FLY_SIZE = 96  # the flying pointer's window; the target ring sits at its centre
+FLY_MS = 420  # how long the flight to a new spot takes
 SIZE = ICON + 2 * PAD
 C = SIZE // 2
 RING_R = ICON // 2 + 6
@@ -43,6 +49,30 @@ COLORS = {
 SPINNING = ("hearing", "thinking", "acting")
 FLASH_S = 2.5  # how long the done / error ring stays
 TICK_MS = 40
+
+
+def ghost(win: tk.Misc, click_through: bool) -> None:  # pragma: no cover - Windows only
+    """Hide a window from screenshots (so the model never sees Flitli itself)
+    and, for the flying pointer, let clicks pass through to the app below."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    win.update_idletasks()
+    hwnd = user32.GetAncestor(win.winfo_id(), 2)  # the top-level window
+    if click_through:
+        ex = user32.GetWindowLongW(hwnd, -20)
+        user32.SetWindowLongW(hwnd, -20, ex | 0x80000 | 0x20 | 0x80 | 0x08000000)  # layered, transparent, tool, no-activate
+    user32.SetWindowDisplayAffinity(hwnd, 0x11)  # exclude from capture (Windows 10 2004 and later)
+
+
+def key_down(code: int) -> bool:  # pragma: no cover - Windows only
+    if sys.platform != "win32":
+        return False
+    import ctypes
+
+    return bool(ctypes.windll.user32.GetAsyncKeyState(code) & 0x8000)
 
 
 def shortcut_down() -> bool:  # pragma: no cover - Windows only
@@ -71,12 +101,15 @@ class Overlay:  # pragma: no cover - a window
             self.root.attributes("-transparentcolor", KEY)
         self.canvas = tk.Canvas(self.root, width=SIZE, height=SIZE, bg=KEY, highlightthickness=0, bd=0)
         self.canvas.pack()
-        self.image = tk.PhotoImage(file=str(resources.files("flitli") / "data" / "mark-56.png"))
+        data = resources.files("flitli") / "data"
+        self.frames = [tk.PhotoImage(file=str(data / f"beat-{ICON}-{i}.png")) for i in range(FRAMES)]
+        self.fly_frames = [tk.PhotoImage(file=str(data / f"beat-{FLY_ICON}-{i}.png")) for i in range(FRAMES)]
+        self.frame = 0.0
         r = RING_R
         self.ring = self.canvas.create_oval(C - r, C - r, C + r, C + r, outline="", width=3)
         self.arc = self.canvas.create_arc(C - r, C - r, C + r, C + r, start=90, extent=100,
                                           style="arc", outline="", width=4, state="hidden")
-        self.canvas.create_image(C, C, image=self.image)
+        self.body = self.canvas.create_image(C, C, image=self.frames[0])
         self.kind = "idle"
         self.flash_until = 0.0
         self.phase = 0.0
@@ -95,8 +128,58 @@ class Overlay:  # pragma: no cover - a window
         self.canvas.bind("<B1-Motion>", self._on_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_release)
         self.canvas.bind("<Button-3>", lambda e: self.menu.tk_popup(e.x_root, e.y_root))
-        self.root.bind("<Escape>", self._on_escape)
+        self.esc_was_down = False  # Esc is read from the keyboard state in _tick, in any app
+        self._make_flyer()
+        ghost(self.root, click_through=False)
         self.root.after(TICK_MS, self._tick)
+
+    # ------------------------------------------------------------ the flying pointer
+    def _make_flyer(self) -> None:
+        fly = tk.Toplevel(self.root)
+        fly.overrideredirect(True)
+        fly.attributes("-topmost", True)
+        fly.configure(bg=KEY)
+        if sys.platform == "win32":
+            fly.attributes("-transparentcolor", KEY)
+        c = tk.Canvas(fly, width=FLY_SIZE, height=FLY_SIZE, bg=KEY, highlightthickness=0, bd=0)
+        c.pack()
+        m = FLY_SIZE // 2
+        self.fly_ring = c.create_oval(m - 12, m - 12, m + 12, m + 12, outline=COLORS["listening"], width=3)
+        self.fly_body = c.create_image(m - 22, m - 22, image=self.fly_frames[0])  # just up-left of the point
+        self.fly_canvas, self.fly = c, fly
+        self.fly_pos: tuple[float, float] | None = None  # centre, in screen pixels
+        self.flight: tuple | None = None  # (start, end, started_at, done_event)
+        fly.geometry(f"{FLY_SIZE}x{FLY_SIZE}+{self.x}+{self.y}")
+        ghost(fly, click_through=True)
+        fly.withdraw()
+
+    def _fly_to(self, x: int, y: int, done) -> None:
+        start = self.fly_pos or (self.x + SIZE / 2, self.y + SIZE / 2)
+        self.flight = (start, (x, y), time.monotonic(), done)
+        self.fly.deiconify()
+        self.fly.attributes("-topmost", True)
+
+    def _fly_step(self) -> None:
+        if self.flight is None:
+            return
+        (x0, y0), (x1, y1), t0, done = self.flight
+        t = min(1.0, (time.monotonic() - t0) * 1000 / FLY_MS)
+        ease = t * t * (3 - 2 * t)
+        lift = math.sin(math.pi * t) * min(120, 0.25 * math.hypot(x1 - x0, y1 - y0))  # a little arc, like a flight
+        x, y = x0 + (x1 - x0) * ease, y0 + (y1 - y0) * ease - lift
+        self.fly_pos = (x, y)
+        self.fly.geometry(f"+{round(x - FLY_SIZE / 2)}+{round(y - FLY_SIZE / 2)}")
+        self.fly_canvas.itemconfigure(self.fly_ring, state="normal" if t >= 1 else "hidden")
+        if t >= 1:
+            self.flight = None
+            if done is not None:
+                done.set()
+
+    def _land(self) -> None:
+        """The task is over: the pointer goes away."""
+        self.flight = None
+        self.fly_pos = None
+        self.fly.withdraw()
 
     # ------------------------------------------------------------ input
     def _on_press(self, event) -> None:
@@ -178,6 +261,7 @@ class Overlay:  # pragma: no cover - a window
         self.answer_rec = None
         if self.live.busy:
             self.live.stop()
+        self._land()
         self._set("idle")
 
     # ------------------------------------------------------------ typing
@@ -216,12 +300,27 @@ class Overlay:  # pragma: no cover - a window
         self.kind = kind
         self.flash_until = time.monotonic() + FLASH_S if kind in ("done", "error") else 0.0
 
+    def _wings(self, kind: str) -> None:
+        """Beat the wings: faster while working, with the voice while listening."""
+        speed = {"hearing": 0.5, "thinking": 0.5, "acting": 0.6, "speaking": 0.35, "asking": 0.2, "done": 0.25}.get(kind, 0.0)
+        if kind == "listening":
+            rec = self.answer_rec or self.recorder
+            speed = 0.15 + 0.6 * (rec.level if rec is not None else 0.0)
+        if speed:
+            self.frame = (self.frame + speed) % FRAMES
+        elif int(self.frame) != 0:  # finish the beat, then rest with open wings
+            self.frame = (self.frame + 0.5) % FRAMES
+        self.canvas.itemconfigure(self.body, image=self.frames[int(self.frame)])
+        if self.fly_pos is not None:
+            self.fly_canvas.itemconfigure(self.fly_body, image=self.fly_frames[int(self.phase * 2.4) % FRAMES])
+
     def _draw(self) -> None:
         c, kind = self.canvas, self.kind
         if self.answer_rec is not None:
             kind = "listening"
         color = COLORS.get(kind, "")
         self.phase += 0.25
+        self._wings(kind)
         r = RING_R
         if kind in SPINNING:
             c.itemconfigure(self.ring, outline="")
@@ -252,6 +351,10 @@ class Overlay:  # pragma: no cover - a window
                     if kind == "error" and event[3:4]:
                         print(f"flitli: {event[2]}: {event[3]}", file=sys.stderr)
                     self._set("idle" if kind == "idle" else kind)
+                    if kind in ("idle", "done", "error"):
+                        self._land()
+                elif event[0] == "point":  # ("point", x, y, why, done_event)
+                    self._fly_to(event[1], event[2], event[4])
         except queue.Empty:
             pass
         if self.recorder is not None:
@@ -266,6 +369,11 @@ class Overlay:  # pragma: no cover - a window
         if down and not self.shortcut_was_down:
             self._activate()
         self.shortcut_was_down = down
+        esc = key_down(0x1B)  # Esc twice in any app stops a running task, like Skydive
+        if esc and not self.esc_was_down and (self.live.busy or self.recorder is not None):
+            self._on_escape()
+        self.esc_was_down = esc
+        self._fly_step()
         if self.flash_until and time.monotonic() > self.flash_until:
             self._set("idle")
         self._draw()

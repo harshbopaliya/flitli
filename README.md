@@ -32,7 +32,7 @@ It works with any AI model: Sarvam, Gemini, Claude, GPT, DeepSeek, Kimi, Mistral
 | Spoken replies in 11 Indian languages and English (Sarvam) | preview |
 | 20 model providers, cloud and local | works |
 | Local index of your folders for fast "find my resume" lookups | works |
-| Screen agent for steps no command line can reach | [on the roadmap](https://github.com/harshbopaliya/flitli/issues) |
+| Screen agent for steps no command line can reach (Windows) | preview |
 | A one-click app with a mic button | [on the roadmap](https://github.com/harshbopaliya/flitli/issues/23) |
 
 ## Quick start
@@ -50,7 +50,7 @@ Put a key for Indian-language speech and one for a model (any model in [Models](
 
 ```bash
 SARVAM_API_KEY=...                  # https://dashboard.sarvam.ai
-CLAUDE_API_KEY=...                  # or GEMINI_API_KEY, OPENAI_API_KEY, ...
+CLAUDE_API_KEY=...                  # or GEMINI_API_KEY (also Gemini Live voice), OPENAI_API_KEY, ...
 ```
 
 Environment variables work too, and win over the file. Check what Flitli found:
@@ -100,7 +100,7 @@ The model writes one action per line (`run`, `app`, `browser`, `find`, `tree`, `
 1. **Shell commands** (PowerShell on Windows, sh on macOS and Linux) for files, folders, settings and code.
 2. **An app's own command line.** `src/flitli/hands/apps.py` finds LibreOffice, Godot, Blender, VS Code, Inkscape, GIMP, ffmpeg, ImageMagick, pandoc, 7-Zip, VLC, OBS, git, Python, Node, winget and Homebrew when they are installed.
 3. **The browser** through [agent-browser](https://github.com/vercel-labs/agent-browser): the page comes back as text with a reference for each element, so the model clicks `@e3` instead of reading a screenshot.
-4. **The screen**, only for what none of the above can reach. Until the screen agent lands, Flitli tells you what to click.
+4. **The screen**, only for what none of the above can reach. Flitli watches the screen live (several frames a second, compared in a few milliseconds), shows the model the newest frame once the screen settles, and runs each step the moment the model has written it, even mid-answer. The butterfly flies to each spot first; risky steps ask you; moving the mouse or pressing Esc twice stops it.
 
 **It knows your folders.** An index of your Desktop, Documents, Downloads and other common folders is saved in `~/.flitli/filetree.json` and refreshed every hour, so "my resume" is one lookup. The index stays on your computer; only matching paths go to the model.
 
@@ -112,15 +112,17 @@ The model writes one action per line (`run`, `app`, `browser`, `find`, `tree`, `
 
 | | Languages | How |
 |---|---|---|
-| Understanding your voice | All 22 scheduled languages (Assamese, Bengali, Bodo, Dogri, Gujarati, Hindi, Kannada, Kashmiri, Konkani, Maithili, Malayalam, Manipuri, Marathi, Nepali, Odia, Punjabi, Sanskrit, Santali, Sindhi, Tamil, Telugu, Urdu), English and mixed speech such as Hinglish | Sarvam `saaras:v4`, up to 30 seconds per task |
+| Understanding your voice | All 22 scheduled languages (Assamese, Bengali, Bodo, Dogri, Gujarati, Hindi, Kannada, Kashmiri, Konkani, Maithili, Malayalam, Manipuri, Marathi, Nepali, Odia, Punjabi, Sanskrit, Santali, Sindhi, Tamil, Telugu, Urdu), English and mixed speech such as Hinglish | Sarvam `saaras:v4`, up to 30 seconds per task; or Gemini Live `gemini-transcribe-live-1` (no Tamil or Urdu yet) |
 | Typing | Any language the model reads; the script you type in sets the reply language | the model |
-| Speaking the reply (`--speak`) | Bengali, English, Gujarati, Hindi, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, Telugu | Sarvam Bulbul; other languages are printed |
+| Speaking the reply (`--speak`) | Bengali, English, Gujarati, Hindi, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, Telugu | Sarvam Bulbul, or Gemini Live `gemini-4-live` (also Urdu, not Odia); other languages are printed |
 
 `flitli languages` lists them. `--language ta` fixes the language instead of detecting it. `FLITLI_SARVAM_MODE=codemix` keeps Hinglish as spoken (also `translit`, `verbatim`, `translate`). `FLITLI_SARVAM_SPEAKER` picks the voice.
 
 ## Models
 
-One `vendor:model` string picks the model: `--provider`, `FLITLI_PROVIDER` or `provider = "..."` in `~/.config/flitli/config.toml`. With none set, Flitli uses the first of Sarvam, Claude or Gemini whose key it finds. Keys are read from environment variables only and never written to disk.
+Flitli splits the work. **The voice layer only listens and speaks**; it never does the task. Pick it with `--voice-layer` or `voice_layer = "..."`: `sarvam` (the default when `SARVAM_API_KEY` is set) or `gemini-live` (Gemini Live, used when only `GEMINI_API_KEY` is set). **The brain is any model you like**: one `vendor:model` string picks it, with `--provider`, `FLITLI_PROVIDER` or `provider = "..."` in `~/.config/flitli/config.toml`. With none set, Flitli thinks with the first of Claude, Gemini or Sarvam whose key it finds, so with Sarvam and Claude keys, Claude thinks and does the work, and Sarvam talks.
+
+The screen agent (for apps with no command line) needs a model that can see screenshots: `--screen` or `FLITLI_SCREEN`, else Claude or Gemini when their key is set. `flitli doctor` shows which model does what. Keys are read from environment variables (or a `.env` file) and never written anywhere.
 
 | Vendor | Example | Key |
 |---|---|---|
@@ -147,9 +149,10 @@ Model names change often; check each provider's current list. A server on anothe
 | Who gets it | What | When |
 |---|---|---|
 | The model you picked | Your task, the output of the commands it ran (cut to a few thousand characters), a few matching paths from the folder index, web pages as text | Every step of a task |
-| Sarvam, if `SARVAM_API_KEY` is set | Your recorded voice (up to 30 seconds); with `--speak`, the reply text | Each spoken task and reply |
+| The voice layer (Sarvam or Gemini Live) | Your recorded voice (up to 30 seconds); with `--speak`, the reply text | Each spoken task and reply |
+| The screen model, for gui steps | Screenshots of your screen | Each step in an app with no command line |
 
-Nothing else: no telemetry, no screenshots. With Ollama and typed tasks, nothing leaves your computer at all.
+Nothing else: no telemetry, and no screenshots unless a step needs the screen agent (`--no-screen` turns it off). With Ollama and typed tasks, nothing leaves your computer at all.
 
 ## Project layout
 
@@ -183,7 +186,7 @@ This is what we are building next. Each item is a good first issue or a bigger p
 - [ ] **Android companion** to speak a task from the phone to the computer.
 
 ### Hands: CLI first, screen last
-- [ ] **Our own screen agent** for the `gui` step: see the screen, find the target, click and type, with confirmation before anything irreversible. Today `gui` tells the user what to click instead.
+- [ ] **Read app controls** (Windows UI Automation) next to the live view, so clicks land on named buttons and fields.
 - [ ] **More app CLIs** in `src/flitli/hands/apps.py`: Microsoft Office through PowerShell COM, Tally, WhatsApp Desktop deep links, Photoshop scripting, OBS WebSocket, Zoom, and Indian government and banking tools where a CLI or API exists.
 - [ ] **Settings without the GUI**: Wi-Fi, Bluetooth, volume, brightness, dark mode, default apps, through each OS's command line.
 - [ ] **Smart pointing**: point at something and say "this one" or "open that", like Google's smart mouse, by combining the pointer position with what the screen agent sees.

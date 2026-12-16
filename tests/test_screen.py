@@ -1,0 +1,265 @@
+"""The screen agent, with a fake screen, a fake mouse and keyboard, and a
+scripted model: nothing real is clicked or sent."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from flitli.config import ConfigError, load
+from flitli.hands.agent import GUI_ON, system_prompt
+from flitli.llm.anthropic import Anthropic
+from flitli.llm.base import Message
+from flitli.llm.fake import Fake
+from flitli.llm.gemini import Gemini
+from flitli.llm.openai_chat import OpenAIChat
+from flitli.screen import ScreenAgent, parse_action
+from flitli.screen.agent import ScreenHooks
+from flitli.screen.capture import Shot
+from flitli.screen.control import key_codes
+
+
+class FakeControl:
+    def __init__(self, cursor_after=None):
+        self.calls: list[tuple] = []
+        self.pos = (0, 0)
+        self.cursor_after = cursor_after  # where a person drags the mouse after the first click
+
+    def click(self, x, y, button="left", times=1):
+        self.calls.append(("click", x, y, button, times))
+        self.pos = (x, y)
+
+    def scroll(self, x, y, amount):
+        self.calls.append(("scroll", x, y, amount))
+        self.pos = (x, y)
+
+    def type_text(self, text):
+        self.calls.append(("type", text))
+
+    def press(self, keys):
+        self.calls.append(("key", keys))
+
+    def cursor(self):
+        if self.cursor_after and self.calls:
+            return self.cursor_after
+        return self.pos
+
+
+def shot():
+    return Shot(b"\x89PNG fake", width=1000, height=500, scale=2.0, left=10, top=0)
+
+
+def agent(replies, control=None, confirm=lambda q: True, **hooks):
+    model = Fake(replies=[json.dumps(r) if isinstance(r, dict) else r for r in replies])
+    pointed, asked = [], []
+
+    def ask(q):
+        asked.append(q)
+        return confirm(q)
+
+    h = ScreenHooks(point=lambda x, y, why: pointed.append((x, y, why)), confirm=ask, **hooks)
+    a = ScreenAgent(model, shot, control or FakeControl(), h, language="Hindi", settle_s=0)
+    return a, model, pointed, asked
+
+
+# ------------------------------------------------------------ parsing
+def test_parse_action_reads_json_inside_prose():
+    act = parse_action('Sure.\n{"action": "click", "x": 12, "y": 30, "why": "फ़ाइल मेनू"}')
+    assert (act.action, act.x, act.y, act.why) == ("click", 12, 30, "फ़ाइल मेनू")
+
+
+@pytest.mark.parametrize("bad", ["no json", '{"action": "fly"}', '{"action": "click"}',
+                                 '{"action": "type"}', '{"action": "key"}'])
+def test_parse_action_rejects_bad_steps(bad):
+    with pytest.raises(ValueError):
+        parse_action(bad)
+
+
+def test_key_codes():
+    assert key_codes("ctrl+s") == [0x11, ord("S")]
+    assert key_codes("Alt + F4") == [0x12, 0x73]
+    with pytest.raises(ValueError):
+        key_codes("ctrl+banana")
+
+
+# ------------------------------------------------------------ the loop
+def test_clicks_are_scaled_to_the_screen_and_shown_first():
+    control = FakeControl()
+    a, model, pointed, _ = agent([
+        {"action": "click", "x": 100, "y": 50, "why": "Notepad खोलो"},
+        {"action": "type", "text": "मैं फ्लितली हूँ", "why": "लिखो"},
+        {"action": "key", "keys": "ctrl+s", "why": "सेव"},
+        {"action": "done", "summary": "लिख दिया"},
+    ], control)
+    assert a.run("Notepad में लिखो") == "लिख दिया"
+    assert pointed == [(210, 100, "Notepad खोलो")]  # 100*2 + 10 left offset, 50*2
+    assert control.calls == [("click", 210, 100, "left", 1), ("type", "मैं फ्लितली हूँ"), ("key", "ctrl+s")]
+    first = model.seen[0]
+    assert first[1].images == [b"\x89PNG fake"]  # the model saw the screenshot
+    assert "Hindi" in first[0].content and "Never do these" in first[0].content
+
+
+def test_risky_step_waits_for_yes():
+    control = FakeControl()
+    a, _, _, asked = agent([{"action": "click", "x": 5, "y": 5, "why": "Send दबाओ", "risky": True}],
+                           control, confirm=lambda q: False)
+    result = a.run("mail bhejo")
+    assert asked == ["Send दबाओ"] and control.calls == []
+    assert "said no" in result
+
+
+def test_yes_to_a_risky_step_clicks_even_if_the_mouse_moved_to_answer():
+    control = FakeControl(cursor_after=(900, 900))
+    a, _, _, asked = agent([
+        {"action": "click", "x": 5, "y": 5, "why": "open"},
+        {"action": "click", "x": 50, "y": 5, "why": "Send", "risky": True},
+        {"action": "done", "summary": "sent"},
+    ], control)
+    control.cursor_after = None
+    assert a.run("send") == "sent"
+    assert asked == ["Send"] and len(control.calls) == 2
+
+
+def test_moving_the_mouse_takes_over():
+    control = FakeControl(cursor_after=(900, 900))
+    a, _, _, _ = agent([
+        {"action": "click", "x": 5, "y": 5, "why": "one"},
+        {"action": "click", "x": 50, "y": 5, "why": "two"},
+    ], control)
+    assert "took over" in a.run("x")
+    assert len(control.calls) == 1  # the second click never happened
+
+
+def test_stop_and_bad_answers_end_the_run():
+    a, _, _, _ = agent([{"action": "click", "x": 1, "y": 1}], stopped=lambda: True)
+    assert a.run("x") == "stopped by the user"
+    a, _, _, _ = agent(["nonsense", "still nonsense", '{"action": "jump"}'])
+    assert "could not continue" in a.run("x")
+
+
+def test_fail_is_reported():
+    a, _, _, _ = agent([{"action": "fail", "summary": "password needed"}])
+    assert "password needed" in a.run("login")
+
+
+# ------------------------------------------------------------ choosing the seeing model
+def _cfg(monkeypatch, **keys):
+    for name, value in keys.items():
+        monkeypatch.setenv(name, value)
+    return load(None)
+
+
+def test_screen_model_prefers_claude_then_gemini(monkeypatch):
+    assert _cfg(monkeypatch, SARVAM_API_KEY="s", CLAUDE_API_KEY="c").screen_spec() == "anthropic:claude-sonnet-5-5"
+    monkeypatch.delenv("CLAUDE_API_KEY")
+    assert _cfg(monkeypatch, GEMINI_API_KEY="g").screen_spec().startswith("gemini:")
+
+
+def test_sarvam_alone_cannot_see(monkeypatch):
+    with pytest.raises(ConfigError, match="needs a model that can see"):
+        _cfg(monkeypatch, SARVAM_API_KEY="s").screen_spec()
+
+
+def test_any_seeing_model_can_be_chosen(monkeypatch):
+    cfg = load(None, screen="openai:gpt-5.1")
+    assert cfg.screen_spec() == "openai:gpt-5.1"
+    cfg = load(None, provider="ollama:qwen3-vl")
+    assert cfg.screen_spec() == "ollama:qwen3-vl"  # the main model, when its API takes images
+
+
+def test_gui_explains_when_the_screen_cannot_be_used(monkeypatch):
+    from flitli.screen.setup import make_gui
+
+    gui = make_gui(_cfg(monkeypatch, SARVAM_API_KEY="s"), "hi", confirm=lambda q: False)
+    assert "can't run" in gui("type in Notepad")
+
+
+def test_agent_prompt_mentions_the_screen_agent_only_when_on():
+    on = system_prompt("hi", {}, False, "", ".", has_screen=True)
+    off = system_prompt("hi", {}, False, "", ".", has_screen=False)
+    assert GUI_ON.split()[0] in on and "No screen agent" in off and "No screen agent" not in on
+
+
+# ------------------------------------------------------------ screenshots reach each API
+def test_adapters_send_screenshots():
+    msgs = [Message("system", "s"), Message("user", "look", images=[b"png"])]
+    a = Anthropic("m", "k", "u").payload(msgs, 10)["messages"][0]["content"]
+    assert a[0]["type"] == "image" and a[0]["source"]["data"] == "cG5n" and a[1] == {"type": "text", "text": "look"}
+    o = OpenAIChat("m", "k", "u").payload(msgs, 10)["messages"][1]["content"]
+    assert o[1]["image_url"]["url"] == "data:image/png;base64,cG5n"
+    g = Gemini("m", "k", "u").payload(msgs, 10)["contents"][0]["parts"]
+    assert g[0]["inline_data"]["data"] == "cG5n" and g[1] == {"text": "look"}
+    text_only = Anthropic("m", "k", "u").payload([Message("user", "a"), Message("user", "b")], 10)
+    assert text_only["messages"] == [{"role": "user", "content": "a\n\nb"}]  # unchanged without images
+
+
+# ------------------------------------------------------------ live view and streamed steps
+from flitli.screen.agent import ActionStream  # noqa: E402
+from flitli.screen.watch import Watcher, changed, fingerprint  # noqa: E402
+
+
+def test_action_stream_finds_steps_as_they_arrive():
+    text = '{"actions": [{"action": "click", "x": 1, "y": 2, "why": "a {b}"}, {"action": "key", "keys": "enter"}]}'
+    s = ActionStream()
+    got = [d["action"] for i in range(0, len(text), 7) for d in s.feed(text[i:i + 7])]
+    assert got == ["click", "key"]
+
+
+class Streaming:
+    """A model that writes its answer in pieces and records what was done meanwhile."""
+
+    def __init__(self, control, answers):
+        self.control, self.answers, self.done_when = control, list(answers), []
+
+    async def stream(self, messages, max_tokens=0):
+        text = self.answers.pop(0)
+        for i in range(0, len(text), 5):
+            self.done_when.append(len(self.control.calls))
+            yield text[i:i + 5]
+
+
+def test_steps_run_while_the_model_is_still_writing():
+    c = FakeControl()
+    batch = json.dumps({"actions": [
+        {"action": "click", "x": 10, "y": 10, "why": "open"},
+        {"action": "type", "text": "namaste", "why": "write"},
+        {"action": "done", "summary": "too early"},  # ignored: done only after looking again
+    ]})
+    model = Streaming(c, [batch, json.dumps({"action": "done", "summary": "written"})])
+    a = ScreenAgent(model, shot, c, ScreenHooks(), settle_s=0)
+    assert a.run("write namaste") == "written"
+    assert c.calls == [("click", 30, 20, "left", 1), ("type", "namaste")]
+    assert 0 < model.done_when.index(1) < len(model.done_when) - 1  # the click ran mid-answer
+
+
+def frames(*colours):
+    from PIL import Image
+
+    queue = [Image.new("RGB", (200, 100), c) for c in colours]
+    return lambda: (queue.pop(0) if len(queue) > 1 else queue[0], 0, 0)
+
+
+def test_watcher_spots_change_and_settles():
+    from PIL import Image
+
+    black, white = Image.new("RGB", (80, 50), "black"), Image.new("RGB", (80, 50), "white")
+    assert changed(fingerprint(black), fingerprint(black)) == 0
+    assert changed(fingerprint(black), fingerprint(white)) == 1
+    w = Watcher(frames("black", "white", "white"), fps=50)
+    w.capture()
+    assert w.settle(timeout=2, quiet=0.05)
+    assert w.signature() == fingerprint(Image.new("RGB", (200, 100), "white"))
+    shot = w.look()
+    assert shot.png.startswith(b"\x89PNG") and (shot.width, shot.scale) == (200, 1.0)
+
+
+def test_a_step_that_changed_nothing_is_noted():
+    c = FakeControl()
+    model = Fake(replies=[json.dumps({"action": "click", "x": 1, "y": 1, "why": "try"}),
+                          json.dumps({"action": "done", "summary": "ok"})])
+    w = Watcher(frames("black"), fps=50)
+    a = ScreenAgent(model, shot, c, ScreenHooks(), watcher=w)
+    a.watcher.settle = lambda: True  # the screen is already still
+    assert a.run("x") == "ok"
+    assert "(the screen did not change)" in model.seen[1][1].content
