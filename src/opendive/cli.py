@@ -2,6 +2,7 @@
 
     opendive do "मेरे Desktop पर notes नाम का फ़ोल्डर बनाओ"
     opendive do --voice --speak
+    opendive live                 a floating voice bar above every app
     opendive doctor
     opendive languages
 """
@@ -142,6 +143,20 @@ def friendly(exc: BaseException) -> str:
     return text
 
 
+def cmd_live(args) -> int:
+    try:
+        from . import overlay
+    except ImportError as exc:  # Python built without tkinter
+        print(f"error: the floating bar needs tkinter ({exc})", file=sys.stderr)
+        return 2
+    from .live import Live
+
+    cfg = load(args.config, provider=args.provider, stt=args.stt, language=args.language, max_turns=args.max_turns)
+    cfg.model_spec()  # a missing key is reported here, before the window opens
+    cwd = args.cwd or os.path.expanduser("~")
+    return overlay.run(lambda post: Live(cfg, post, speak=not args.mute, cwd=cwd))
+
+
 def cmd_doctor(args) -> int:
     from .hands import apps, browser
 
@@ -205,6 +220,16 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--quiet", action="store_true", help="hide each step")
     d.add_argument("--config", help="config file (default ~/.config/opendive/config.toml)")
     d.set_defaults(func=cmd_do)
+
+    lv = sub.add_parser("live", help="a floating voice bar above every app: click the mic, speak, it does the task")
+    lv.add_argument("--provider", help="vendor:model, e.g. anthropic:claude-sonnet-5-5")
+    lv.add_argument("--stt", help="speech-to-text, e.g. sarvam:saaras:v4")
+    lv.add_argument("--language", help="your language code (hi, gu, ta, ...) or auto (default)")
+    lv.add_argument("--cwd", help="folder new files go in (default: your home folder)")
+    lv.add_argument("--max-turns", type=int, help="most steps per task (default 15)")
+    lv.add_argument("--mute", action="store_true", help="show replies without speaking them")
+    lv.add_argument("--config", help="config file (default ~/.config/opendive/config.toml)")
+    lv.set_defaults(func=cmd_live)
 
     doc = sub.add_parser("doctor", help="show which keys, model, browser and apps Opendive can use")
     doc.add_argument("--config")
