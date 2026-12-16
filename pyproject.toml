@@ -30,6 +30,7 @@ dependencies = ["httpx==0.29.0"]
 
 [project.optional-dependencies]
 voice = ["sounddevice==0.5.6"]     # the microphone, for flitli do --voice
+screen = ["mss==10.2.0", "pillow==13.0.0"]  # screenshots, for the screen agent (gui steps)
 dev = ["pytest==9.2.0"]
 
 [project.urls]

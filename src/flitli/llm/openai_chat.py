@@ -8,7 +8,15 @@ from __future__ import annotations
 
 from typing import AsyncIterator
 
-from .base import HTTPModel, Message, ModelError, sse_events
+from .base import HTTPModel, Message, ModelError, b64, sse_events
+
+
+def _content(m: Message):
+    if not m.images:
+        return m.content
+    return [{"type": "text", "text": m.content}] + [
+        {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64(png)}"}} for png in m.images
+    ]
 
 
 class OpenAIChat(HTTPModel):
@@ -23,7 +31,7 @@ class OpenAIChat(HTTPModel):
     def payload(self, messages: list[Message], max_tokens: int) -> dict:
         return {
             "model": self.model,
-            "messages": [{"role": m.role, "content": m.content} for m in messages],
+            "messages": [{"role": m.role, "content": _content(m)} for m in messages],
             "max_tokens": max_tokens,
             "temperature": 0.2,
             "stream": True,

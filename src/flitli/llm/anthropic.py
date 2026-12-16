@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import AsyncIterator
 
-from .base import HTTPModel, Message, ModelError, sse_events
+from .base import HTTPModel, Message, ModelError, b64, sse_events
 
 API_VERSION = "2023-06-01"
 
@@ -23,11 +23,20 @@ class Anthropic(HTTPModel):
         for m in messages:
             if m.role == "system":
                 continue
+            content: str | list = m.content
+            if m.images:  # screenshots go first, then the words about them
+                content = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": b64(png)}}
+                           for png in m.images] + [{"type": "text", "text": m.content}]
             # The API wants user and assistant turns to alternate.
             if turns and turns[-1]["role"] == m.role:
-                turns[-1]["content"] += "\n\n" + m.content
+                last = turns[-1]
+                if isinstance(last["content"], str) and isinstance(content, str):
+                    last["content"] += "\n\n" + content
+                else:
+                    as_list = lambda c: [{"type": "text", "text": c}] if isinstance(c, str) else c  # noqa: E731
+                    last["content"] = as_list(last["content"]) + as_list(content)
             else:
-                turns.append({"role": m.role, "content": m.content})
+                turns.append({"role": m.role, "content": content})
         body = {"model": self.model, "messages": turns, "max_tokens": max_tokens, "stream": True}
         if system:
             body["system"] = system

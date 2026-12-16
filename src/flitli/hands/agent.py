@@ -9,7 +9,7 @@ back to the model next turn, until it writes `done`. Actions, cheapest first:
     browser ARGS...          agent-browser: open URL, snapshot -i, click @e1, fill @e2 "x", get url
     find "words or *.glob"   search the local file-tree index
     tree "folder"            list a folder from the index
-    gui "goal"               last resort: a step only the screen can do (screen agent: roadmap)
+    gui "goal"               a step only the screen can do: the screen agent looks and clicks
     ask "question"           ask the user yes/no before anything irreversible
     say "text"               tell the user something, in their language
     done "summary"           finish, with a short summary in the user's language
@@ -164,7 +164,16 @@ def compact(messages: list[Message], full_turns: int = FULL_TURNS, keep_chars: i
     return out
 
 
-def system_prompt(language: str, found_apps: dict[str, str], has_browser: bool, tree_summary: str, cwd: str) -> str:
+GUI_ON = """a screen agent looks at the screen and uses mouse and keyboard in ANY app, like a person.
+                           Use it for apps with no command line, and for what only shows on screen (typing into an
+                           open window, clicking a button). One clear goal per gui, e.g.
+                           gui "In the Notepad window, type: I am Titli"  (open the app first with run if needed).
+                           The result says what happened."""
+GUI_OFF = """only when nothing above can do it. No screen agent is running now: tell the user what to click."""
+
+
+def system_prompt(language: str, found_apps: dict[str, str], has_browser: bool, tree_summary: str, cwd: str,
+                  has_screen: bool = False) -> str:
     lang = languages.name(language) if language else "the language the user writes in"
     os_name = f"{platform.system()} {platform.release()}"
     return f"""You are Flitli, an agent that does tasks on the user's computer for people who are not technical.
@@ -184,8 +193,7 @@ Write actions, one per line, and nothing else. Use the first one that can do the
                            After open or click, take a new snapshot before using refs again.
   find "words or *.ext"    search the user's folders (index below) by name.
   tree "folder"            list a folder from the index.
-  gui "goal"               only when nothing above can do it (an app with no CLI, content only visible on screen).
-                           Say what you need done on screen; if no screen agent is available, tell the user.
+  gui "goal"               {GUI_ON if has_screen else GUI_OFF}
   ask "question"           a yes/no question to the user. Ask BEFORE anything that sends, posts, buys, pays,
                            deletes, overwrites or installs, unless the user already asked for exactly that.
   say "text"               a short message to the user.
@@ -281,7 +289,8 @@ class DoAgent:
 
     async def run(self, task: str) -> Outcome:
         out = Outcome()
-        system = system_prompt(self.language, self.found_apps, self.has_browser, self.tree.summary(), self.cwd)
+        system = system_prompt(self.language, self.found_apps, self.has_browser, self.tree.summary(), self.cwd,
+                               has_screen=self.hooks.gui is not None)
         messages = [Message("system", system), Message("user", task)]
         recent: list[tuple[str, ...]] = []
         for turn in range(1, self.max_turns + 1):

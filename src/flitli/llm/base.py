@@ -18,6 +18,13 @@ USER_AGENT = "flitli"
 class Message:
     role: str  # "system", "user" or "assistant"
     content: str
+    images: list[bytes] = field(default_factory=list)  # PNG screenshots, for models that can see
+
+
+def b64(data: bytes) -> str:
+    import base64
+
+    return base64.b64encode(data).decode("ascii")
 
 
 @dataclass
