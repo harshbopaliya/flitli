@@ -213,3 +213,29 @@ def test_shell_output_keeps_indian_scripts(tmp_path):
     result = run(command, cwd=tmp_path)
     assert result.code == 0
     assert word in result.output
+
+
+# ------------------------------------------------------------ whole files
+def test_parse_write_block_keeps_code_lines_out_of_actions():
+    text = 'write "game/snake.py" <<EOF\nimport tkinter\nrun = True\ndone = False\nEOF\ndone "ok"'
+    acts = parse(text)
+    assert [a.verb for a in acts] == ["write", "done"]
+    assert acts[0].arg == "game/snake.py"
+    assert acts[0].body == "import tkinter\nrun = True\ndone = False\n"
+    assert not acts[0].cut_off
+
+
+def test_parse_cut_off_block_and_here_string():
+    assert parse('write "a.py" <<EOF\nprint(1)')[0].cut_off
+    acts = parse("run @'\nline one\ndone here\n'@ | Set-Content x.txt\nsay \"hi\"")
+    assert [a.verb for a in acts] == ["run", "say"]
+    assert "done here" in acts[0].arg
+
+
+def test_agent_writes_file_and_asks_before_replacing(tmp_path):
+    reply = 'write "snake/snake.py" <<EOF\nprint("सांप")\nEOF'
+    agent, model, said, asked = _agent(tmp_path, [reply, reply, 'done "ok"'], confirm=False)
+    out = asyncio.run(agent.run("make a snake game"))
+    assert out.done
+    assert (tmp_path / "snake" / "snake.py").read_text(encoding="utf-8") == 'print("सांप")\n'
+    assert len(asked) == 1 and "Replace" in asked[0]
