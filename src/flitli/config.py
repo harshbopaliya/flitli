@@ -48,7 +48,7 @@ VENDORS: dict[str, Vendor] = {
     "sarvam": Vendor("sarvam", "https://api.sarvam.ai", ("SARVAM_API_KEY",), "sarvam-105b"),
     "anthropic": Vendor("anthropic", "https://api.anthropic.com/v1", ("ANTHROPIC_API_KEY", "CLAUDE_API_KEY"), "claude-sonnet-5-5"),
     "gemini": Vendor("gemini", "https://generativelanguage.googleapis.com/v1beta", ("GEMINI_API_KEY", "GOOGLE_API_KEY"), "gemini-3.5-flash"),
-    "openai": Vendor("openai", "https://api.openai.com/v1", ("OPENAI_API_KEY",), "gpt-6.1-terra"),
+    "openai": Vendor("openai", "https://api.openai.com/v1", ("OPENAI_API_KEY",)),
     "azure": Vendor("azure", "", ("AZURE_OPENAI_API_KEY", "AZURE_AI_API_KEY")),
     "bedrock": Vendor("openai", "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1", ("AWS_BEARER_TOKEN_BEDROCK",)),
     "deepseek": Vendor("openai", "https://api.deepseek.com/v1", ("DEEPSEEK_API_KEY",)),
@@ -73,11 +73,11 @@ ALIASES = {"claude": "anthropic", "google": "gemini", "kimi": "moonshot", "grok"
 # is set. Sarvam is last on purpose: with a Sarvam key Flitli always uses it for
 # the voice (listening and speaking, all Indian languages), and leaves the
 # thinking to Claude or Gemini when one of those keys is there too.
-AUTO_ORDER = ("openai", "anthropic", "gemini", "sarvam")
-VOICE_LAYERS = ("sarvam", "gemini-live")
+AUTO_ORDER = ("anthropic", "gemini", "sarvam")
+VOICE_LAYERS = ("sarvam", "gemini-live", "openai-live")
 # The screen agent needs a model that can see screenshots. Picked in this
 # order when not configured; any other vision model works with --screen.
-SCREEN_ORDER = ("openai", "anthropic", "gemini")
+SCREEN_ORDER = ("anthropic", "gemini")
 SEEING_KINDS = ("anthropic", "gemini", "openai", "azure", "fake")  # adapters that send images
 
 DEFAULT_PATH = Path.home() / ".config" / "flitli" / "config.toml"
@@ -131,7 +131,7 @@ class Config:
     provider: str = ""
     stt: str = ""
     screen: str = ""  # vendor:model that looks at the screen (gui steps)
-    voice_layer: str = ""  # sarvam or gemini-live: hears you and speaks replies
+    voice_layer: str = ""  # sarvam, gemini-live or openai-live: hears you and speaks replies
     language: str = ""
     data_dir: str = str(Path.home() / ".flitli")
     max_turns: int = 15
@@ -196,15 +196,18 @@ class Config:
     def voice(self) -> str:
         """The layer that turns your speech into text and replies into speech.
         It only translates between you and the brain; it never does the task.
-        Configured, else Sarvam when its key is set, else Gemini Live."""
+        Configured, else Sarvam when its key is set, else Gemini Live, else
+        OpenAI live."""
         if self.voice_layer:
             if self.voice_layer not in VOICE_LAYERS:
-                raise ConfigError(f"unknown voice layer {self.voice_layer!r}; use {' or '.join(VOICE_LAYERS)}")
+                raise ConfigError(f"unknown voice layer {self.voice_layer!r}; use {', '.join(VOICE_LAYERS)}")
             return self.voice_layer
         if self.api_key("sarvam"):
             return "sarvam"
         if self.api_key("gemini"):
             return "gemini-live"
+        if self.api_key("openai"):
+            return "openai-live"
         return "sarvam"
 
     def stt_spec(self) -> str:
@@ -213,11 +216,13 @@ class Config:
             return self.stt
         if self.voice() == "gemini-live" and self.api_key("gemini"):
             return "gemini-live:gemini-transcribe-live-1"
+        if self.voice() == "openai-live" and self.api_key("openai"):
+            return "openai-live:gpt-4o-transcribe"
         if self.api_key("sarvam"):
             return "sarvam:saaras:v4"
         if self.api_key("openai"):
             return "openai:gpt-4o-mini-transcribe"
-        raise ConfigError("no speech-to-text: set SARVAM_API_KEY (22 Indian languages) or GEMINI_API_KEY (Gemini Live), or pass --stt")
+        raise ConfigError("no speech-to-text: set SARVAM_API_KEY (22 Indian languages), GEMINI_API_KEY (Gemini Live) or OPENAI_API_KEY (OpenAI live), or pass --stt")
 
 
 FIELDS = ("provider", "stt", "screen", "screen_fast", "voice_layer", "language", "data_dir", "max_turns")

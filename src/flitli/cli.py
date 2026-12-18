@@ -17,7 +17,7 @@ import os
 import sys
 
 from . import __version__, languages
-from .config import VENDORS, Config, ConfigError, load
+from .config import VENDORS, VOICE_LAYERS, Config, ConfigError, load
 
 
 
@@ -270,7 +270,7 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--voice", action="store_true", help="speak the task into the microphone")
     d.add_argument("--voice-file", help="read the spoken task from a 16-bit WAV file")
     d.add_argument("--stt", help="speech-to-text, e.g. sarvam:saaras:v4 (default when SARVAM_API_KEY is set)")
-    d.add_argument("--voice-layer", choices=("sarvam", "gemini-live"), help="who hears you and speaks replies (default: sarvam if its key is set, else gemini-live)")
+    d.add_argument("--voice-layer", choices=VOICE_LAYERS, help="who hears you and speaks replies (default: sarvam if its key is set, else gemini-live, else openai-live)")
     d.add_argument("--language", help="your language code (hi, ta, bn, ...) or auto (default)")
     d.add_argument("--speak", action="store_true", help="say replies aloud with the voice layer")
     d.add_argument("--screen", help="model that looks at the screen for gui steps, e.g. anthropic:claude-sonnet-5-5")
@@ -284,7 +284,7 @@ def build_parser() -> argparse.ArgumentParser:
     lv = sub.add_parser("live", help="the Flitli icon floats above every app: click it, speak, it does the task")
     lv.add_argument("--provider", help="vendor:model, e.g. anthropic:claude-sonnet-5-5")
     lv.add_argument("--stt", help="speech-to-text, e.g. sarvam:saaras:v4")
-    lv.add_argument("--voice-layer", choices=("sarvam", "gemini-live"), help="who hears you and speaks replies (default: sarvam if its key is set, else gemini-live)")
+    lv.add_argument("--voice-layer", choices=VOICE_LAYERS, help="who hears you and speaks replies (default: sarvam if its key is set, else gemini-live, else openai-live)")
     lv.add_argument("--language", help="your language code (hi, gu, ta, ...) or auto (default)")
     lv.add_argument("--cwd", help="folder new files go in (default: your home folder)")
     lv.add_argument("--max-turns", type=int, help="most steps per task (default 15)")

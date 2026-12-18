@@ -5,6 +5,7 @@
     openai:<model>            OpenAI /audio/transcriptions
     groq:<model>              Groq's OpenAI-style /audio/transcriptions
     gemini-live[:<model>]     Gemini Live (gemini-transcribe-live-1)
+    openai-live[:<model>]     OpenAI Realtime transcription (gpt-4o-transcribe)
     fake:<text>               returns <text> (tests and demos)
 """
 
@@ -146,8 +147,12 @@ def make_stt(spec: str, config: Config, client: httpx.AsyncClient | None = None)
         from .gemini_live import STT_MODEL, GeminiLiveSTT
 
         return GeminiLiveSTT(config.api_key("gemini"), model or STT_MODEL, config.language)
+    if vendor == "openai-live":
+        from .openai_live import STT_MODEL as OPENAI_LIVE_MODEL, OpenAILiveSTT
+
+        return OpenAILiveSTT(config.api_key("openai"), model or OPENAI_LIVE_MODEL, config.language)
     if vendor in ("openai", "groq"):
         if not model:
             raise ConfigError(f"{spec!r} needs a model, e.g. openai:gpt-4o-mini-transcribe")
         return OpenAISTT(vendor, model, config.api_key(vendor), config.base_url(vendor), config.language, client)
-    raise ConfigError(f"unknown speech-to-text {spec!r}; use sarvam, gemini-live, openai:<model>, groq:<model> or fake:<text>")
+    raise ConfigError(f"unknown speech-to-text {spec!r}; use sarvam, gemini-live, openai-live, openai:<model>, groq:<model> or fake:<text>")

@@ -390,23 +390,13 @@ def test_unknown_target_is_reported_not_clicked():
     assert "no control #99" in model.seen[1][1].content and model.seen[1][1].images
 
 
-def test_openai_reasoning_models_get_light_requests():
-    m = OpenAIChat(model="gpt-6.1-terra", api_key="k", base_url="https://api.openai.com/v1", vendor="openai")
-    m.reasoning = "none"
-    body = m.payload([Message("user", "hi")], 400)
-    assert body["reasoning_effort"] == "none" and body["max_completion_tokens"] == 400
-    assert "temperature" not in body and "max_tokens" not in body
-    other = OpenAIChat(model="qwen3", api_key="", base_url="http://127.0.0.1:11434/v1", vendor="ollama")
-    assert other.payload([Message("user", "hi")], 400)["max_tokens"] == 400
-
-
-def test_openai_is_the_first_choice_for_brain_and_screen(monkeypatch):
+def test_claude_is_the_first_choice_for_brain_and_screen(monkeypatch):
     for env in ("SARVAM_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "OPENAI_API_KEY"):
         monkeypatch.delenv(env, raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "x")
     monkeypatch.setenv("CLAUDE_API_KEY", "x")
     cfg = load()
-    assert cfg.model_spec() == "openai:gpt-6.1-terra" and cfg.screen_spec() == "openai:gpt-6.1-terra"
+    assert cfg.model_spec() == "anthropic:claude-sonnet-5-5" and cfg.screen_spec() == "anthropic:claude-sonnet-5-5"
 
 
 # ------------------------------------------------------------ careful with the person's things

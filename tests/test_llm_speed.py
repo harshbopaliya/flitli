@@ -149,8 +149,7 @@ def test_openai_system_first_and_cache_key(monkeypatch):
     assert body["messages"][0] == {"role": "system", "content": LONG}
     assert body["prompt_cache_key"] == again["prompt_cache_key"]  # same prompt start, same cache
     assert model.usage.cached_tokens == 1024 and model.usage.input_tokens == 1200
-    # the reasoning-model settings are untouched
-    assert body["reasoning_effort"] and body["max_completion_tokens"] > 1500 and "temperature" not in body
+    assert body["max_tokens"] == 1500 and "reasoning_effort" not in body
 
 
 def test_other_chat_completions_servers_get_no_cache_key(monkeypatch):
@@ -265,11 +264,11 @@ def test_routing_is_off_by_default(monkeypatch):
 
     monkeypatch.delenv("FLITLI_SCREEN_FAST", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "o-key")
+    monkeypatch.setenv("FLITLI_SCREEN", "openai:gpt-6.1-terra")
     cfg = load()
     assert cfg.screen_fast == ""
     model = screen_model(cfg)
     assert not isinstance(model, Router)
-    assert model.reasoning == "none"
 
 
 def test_screen_fast_turns_routing_on(monkeypatch):
@@ -278,11 +277,9 @@ def test_screen_fast_turns_routing_on(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "o-key")
     monkeypatch.setenv("FLITLI_SCREEN", "openai:gpt-6.1-terra")
     monkeypatch.setenv("FLITLI_SCREEN_FAST", "openai:gpt-6.1-mini")
-    monkeypatch.delenv("FLITLI_SCREEN_REASONING", raising=False)
     model = screen_model(load())
     assert isinstance(model, Router)
     assert model.fast.model == "gpt-6.1-mini" and model.strong.model == "gpt-6.1-terra"
-    assert model.fast.reasoning == model.strong.reasoning == "none"
 
 
 def test_screen_fast_from_config_file(tmp_path, monkeypatch):

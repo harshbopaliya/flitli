@@ -7,8 +7,6 @@ Bedrock's OpenAI endpoint, and local servers such as Ollama and LM Studio."""
 from __future__ import annotations
 
 import hashlib
-import os
-import re
 from typing import AsyncIterator
 
 from .base import HTTPModel, Message, ModelError, b64, sse_events
@@ -22,13 +20,6 @@ def _content(m: Message):
     ]
 
 
-def is_reasoning(model: str) -> bool:
-    """OpenAI's reasoning models (o-series, GPT-5 and later) take
-    reasoning_effort and max_completion_tokens instead of temperature."""
-    m = model.lower()
-    return bool(re.match(r"(o\d|gpt-(\d+))", m)) and not re.match(r"gpt-(3|4)", m)
-
-
 class OpenAIChat(HTTPModel):
     key_env_hint = "the provider's API key variable"
 
@@ -38,23 +29,15 @@ class OpenAIChat(HTTPModel):
             h["authorization"] = f"Bearer {self.api_key}"
         return h
 
-    reasoning: str = ""  # OpenAI reasoning effort: none, low, medium, ...; "" = the model's default
-
     def payload(self, messages: list[Message], max_tokens: int) -> dict:
         body = {
             "model": self.model,
             "messages": [{"role": m.role, "content": _content(m)} for m in messages],
+            "max_tokens": max_tokens,
+            "temperature": 0.2,
             "stream": True,
             "stream_options": {"include_usage": True},
         }
-        if self.vendor == "openai" and is_reasoning(self.model):
-            effort = self.reasoning or os.environ.get("FLITLI_OPENAI_REASONING", "low")
-            body["reasoning_effort"] = effort
-            # reasoning tokens count against the limit, so leave room for them
-            body["max_completion_tokens"] = max_tokens + (0 if effort == "none" else 4000)
-        else:
-            body["max_tokens"] = max_tokens
-            body["temperature"] = 0.2
         if self.vendor == "openai" and self.base_url.startswith("https://api.openai.com/"):
             # OpenAI caches a repeated prompt start by itself (system prompt first,
             # byte-identical); the key sends calls with the same start to the same cache.

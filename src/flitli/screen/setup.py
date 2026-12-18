@@ -4,7 +4,6 @@ screen can't be used right now."""
 
 from __future__ import annotations
 
-import os
 import sys
 from typing import Callable
 
@@ -21,9 +20,6 @@ def screen_model(cfg: Config):
 
     strong = get_model(cfg.screen_spec(), cfg)
     fast = get_model(cfg.screen_fast, cfg) if cfg.screen_fast else None
-    for m in (strong, fast):
-        if hasattr(m, "reasoning"):  # a screen step is a quick pick from a list: little thinking needed
-            m.reasoning = os.environ.get("FLITLI_SCREEN_REASONING", "none")
     return Router(fast=fast, strong=strong) if fast else strong
 
 

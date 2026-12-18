@@ -98,3 +98,62 @@ def test_say_uses_the_chosen_layer(monkeypatch):
     tts.say("hi", "hi", Config(voice_layer="gemini-live"))
     assert used == [b"sarvam", b"gemini"]
     assert tts.can_say("ur", Config(voice_layer="gemini-live")) and not tts.can_say("ur", Config())
+
+
+# ------------------------------------------------------------ OpenAI live
+from flitli.voice import openai_live  # noqa: E402
+
+
+def test_openai_live_is_the_third_voice_layer(monkeypatch):
+    keys(monkeypatch, "OPENAI_API_KEY", "ANTHROPIC_API_KEY")
+    cfg = Config()
+    assert cfg.voice() == "openai-live" and cfg.stt_spec() == "openai-live:gpt-4o-transcribe"
+    assert cfg.model_spec().startswith("anthropic:")  # the brain stays Claude
+    keys(monkeypatch, "SARVAM_API_KEY", "OPENAI_API_KEY")
+    assert Config().voice() == "sarvam"
+    assert Config(voice_layer="openai-live").stt_spec() == "openai-live:gpt-4o-transcribe"
+
+
+def test_openai_live_transcribes(monkeypatch):
+    keys(monkeypatch, "OPENAI_API_KEY")
+    ws = FakeSocket([
+        {"type": "session.updated"},
+        {"type": "conversation.item.input_audio_transcription.completed", "transcript": " notepad kholo "},
+    ])
+    urls = []
+    stt = make_stt("openai-live", Config(language="hi"))
+    stt.connect = lambda key, url: urls.append(url) or ws
+    out = asyncio.run(stt.transcribe(b"\0\0" * 1600))
+    assert out.text == "notepad kholo" and out.language == "hi"
+    assert urls == ["wss://api.openai.com/v1/realtime?intent=transcription"]
+    assert ws.sent[0]["session"]["audio"]["input"]["transcription"] == {"model": "gpt-4o-transcribe", "language": "hi"}
+    assert ws.sent[1]["type"] == "input_audio_buffer.append" and ws.sent[-1]["type"] == "input_audio_buffer.commit"
+
+
+def test_openai_live_speaks():
+    pcm = b"\1\0" * 2400
+    ws = FakeSocket([
+        {"type": "session.updated"},
+        {"type": "response.output_audio.delta", "delta": base64.b64encode(pcm).decode()},
+        {"type": "response.done"},
+    ])
+    wav = asyncio.run(openai_live.speak_async("ho gaya", "hi", "k", connect=lambda key, url: ws))
+    with wave.open(io.BytesIO(wav)) as w:
+        assert w.getframerate() == 24000 and w.readframes(9999) == pcm
+    assert "Hindi" in ws.sent[0]["session"]["instructions"]
+    assert ws.sent[1]["item"]["content"][0]["text"] == "ho gaya" and ws.sent[2]["type"] == "response.create"
+
+
+def test_openai_live_errors_are_plain():
+    ws = FakeSocket([{"type": "error", "error": {"message": "bad key"}}])
+    with pytest.raises(Exception, match="bad key"):
+        asyncio.run(openai_live.speak_async("hi", "en", "k", connect=lambda key, url: ws))
+
+
+def test_say_with_openai_live(monkeypatch):
+    keys(monkeypatch, "OPENAI_API_KEY")
+    used = []
+    monkeypatch.setattr(tts, "play", lambda wav: used.append(wav))
+    monkeypatch.setattr(openai_live, "speak", lambda *a: b"openai")
+    tts.say("hi", "hi", Config(voice_layer="openai-live"))
+    assert used == [b"openai"] and tts.can_say("ur", Config(voice_layer="openai-live"))

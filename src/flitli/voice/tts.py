@@ -73,15 +73,23 @@ def can_say(language: str, config) -> bool:
         from . import gemini_live
 
         return gemini_live.can_speak(language)
+    if config.voice() == "openai-live":
+        from . import openai_live
+
+        return openai_live.can_speak(language)
     return can_speak(language)
 
 
 def say(text: str, language: str, config) -> None:
-    """Speak `text` with the chosen voice layer (Sarvam or Gemini Live)."""
+    """Speak `text` with the chosen voice layer (Sarvam, Gemini Live or OpenAI live)."""
     if config.voice() == "gemini-live":
         from . import gemini_live
 
         play(gemini_live.speak(text, language, config.api_key("gemini")))
+    elif config.voice() == "openai-live":
+        from . import openai_live
+
+        play(openai_live.speak(text, language, config.api_key("openai")))
     else:
         play(synthesize(text, language, config.api_key("sarvam"), config.base_url("sarvam")))
 
