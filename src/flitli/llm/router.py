@@ -16,7 +16,7 @@ import asyncio
 import contextlib
 import weakref
 from dataclasses import dataclass, field
-from typing import AsyncIterator
+from typing import AsyncIterator, Callable
 
 from .base import ChatModel, Message, ModelError, Usage
 
@@ -96,3 +96,55 @@ async def _warm(model: ChatModel) -> None:
             await warm()
         except Exception:
             pass
+
+
+@dataclass
+class FallbackModel:
+    """Try configured models in order, falling back to the next provider on errors."""
+
+    models: list[ChatModel]
+    on_fallback: Callable[[str, str], None] | None = None
+    usage: Usage = field(default_factory=Usage)
+    last: ChatModel | None = None
+    _start_index: int = 0
+
+    @property
+    def name(self) -> str:
+        active = self.last or self.models[self._start_index]
+        return active.name
+
+    async def warm(self) -> None:
+        await _warm(self.models[self._start_index])
+
+    async def stream(self, messages: list[Message], max_tokens: int = 1500) -> AsyncIterator[str]:
+        last_err: ModelError | None = None
+        for idx in range(self._start_index, len(self.models)):
+            model = self.models[idx]
+            if idx > self._start_index:
+                prev = self.models[idx - 1]
+                if self.on_fallback is not None:
+                    self.on_fallback(prev.name, model.name)
+                else:
+                    print(f"  ! {prev.name} failed; switched to {model.name}", flush=True)
+            if hasattr(model, "usage") and model.usage is not None:
+                model.usage.input_tokens = model.usage.output_tokens = 0
+                if hasattr(model.usage, "cached_tokens"):
+                    model.usage.cached_tokens = 0
+            started = False
+            try:
+                async with contextlib.aclosing(model.stream(messages, max_tokens=max_tokens)) as chunks:
+                    async for chunk in chunks:
+                        started = True
+                        yield chunk
+                self._start_index = idx
+                self.last = model
+                self.usage.input_tokens = model.usage.input_tokens
+                self.usage.output_tokens = model.usage.output_tokens
+                self.usage.cached_tokens = getattr(model.usage, "cached_tokens", 0)
+                return
+            except ModelError as exc:
+                if started:
+                    raise
+                last_err = exc
+        assert last_err is not None
+        raise last_err

@@ -50,6 +50,7 @@ class Element:
     focused: bool = False
     enabled: bool = True
     value: str = ""
+    password: bool = False
 
     @property
     def centre(self) -> tuple[int, int]:
@@ -192,7 +193,8 @@ def pick(raw: list[dict], most: int = MAX_ITEMS) -> list[Element]:
     for i, r in enumerate(keep[:most], 1):
         value = "" if r.get("password") else clip(r.get("value", ""), 40)
         out.append(Element(i, r["kind"], clip(r.get("name", "")), tuple(int(v) for v in r["box"]),
-                           bool(r.get("focused")), r.get("enabled", True) is not False, value))
+                           bool(r.get("focused")), r.get("enabled", True) is not False, value,
+                           bool(r.get("password"))))
     out.sort(key=lambda e: (e.box[1] // 20, e.box[0]))
     for i, e in enumerate(out, 1):  # numbers follow reading order: top to bottom, left to right
         e.id = i
@@ -266,6 +268,25 @@ def foreground() -> int:
         return int(ctypes.windll.user32.GetForegroundWindow() or 0)
     except Exception:  # pragma: no cover
         return 0
+
+
+def foreground_title() -> str:  # pragma: no cover - needs Windows
+    """Title of the current foreground window, or "" if unavailable."""
+    hwnd = foreground()
+    if not hwnd or sys.platform != "win32":
+        return ""
+    import ctypes
+
+    try:
+        user32 = ctypes.windll.user32
+        n = user32.GetWindowTextLengthW(hwnd)
+        if not n:
+            return ""
+        buf = ctypes.create_unicode_buffer(n + 1)
+        user32.GetWindowTextW(hwnd, buf, n + 1)
+        return buf.value or ""
+    except Exception:
+        return ""
 
 
 def _same(a: tuple, b: tuple) -> bool:

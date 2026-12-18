@@ -479,3 +479,109 @@ def test_cli_prints_rupee_cost_for_paid_model(monkeypatch, tmp_path, capsys):
     assert cli.main(["do", "--provider", "openai:gpt-6.1-terra", "--cwd", str(tmp_path), "hi"]) == 0
     stdout = capsys.readouterr().out
     assert f"Cost: {pricing.format_inr(expected)}" in stdout
+
+
+def test_short_vs_long_task_routing_and_fallback(tmp_path, monkeypatch, capsys):
+    from flitli.hands import filetree
+    from flitli.hands.agent import DoAgent, Hooks
+    from flitli.hands.filetree import FileTree
+    from flitli.llm import FallbackModel, Fake, get_task_model, pricing
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-1")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-1")
+    monkeypatch.setenv("GEMINI_API_KEY", "sk-gem-1")
+    cfg = load()
+
+    short_specs = cfg.model_candidates("check git status")
+    assert short_specs == [
+        "anthropic:claude-haiku-5-5",
+        "anthropic:claude-sonnet-5-5",
+        "gemini:gemini-3.5-flash",
+    ]
+
+    long_specs = cfg.model_candidates("convert report.docx in Documents to PDF and then email it to the team")
+    assert long_specs == ["anthropic:claude-sonnet-5-5", "gemini:gemini-3.5-flash"]
+
+    # Explicit --provider, FLITLI_PROVIDER, and config.toml provider remain pinned (never cross-vendor).
+    assert load(provider="openai:gpt-5").model_candidates("check git status") == ["openai:gpt-5"]
+    cfg_toml = tmp_path / "pinned.toml"
+    cfg_toml.write_text('provider = "openai:gpt-5"\n', encoding="utf-8")
+    assert load(cfg_toml).model_candidates("check git status") == ["openai:gpt-5"]
+    monkeypatch.setenv("FLITLI_PROVIDER", "openai:gpt-5")
+    assert load().model_candidates("check git status") == ["openai:gpt-5"]
+    monkeypatch.delenv("FLITLI_PROVIDER")
+
+    monkeypatch.setenv("FLITLI_RETRY_SCALE", "0")
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if "api.anthropic.com" in str(req.url):
+            return httpx.Response(429, json={"error": {"message": "rate limited"}})
+        if "generativelanguage.googleapis.com" in str(req.url):
+            return httpx.Response(200, content=sse({
+                "candidates": [{"content": {"parts": [{"text": 'done "from gemini"'}]}}],
+                "usageMetadata": {"promptTokenCount": 1_000_000, "candidatesTokenCount": 100_000, "cachedContentTokenCount": 500_000},
+            }))
+        raise AssertionError(f"unexpected URL: {req.url}")
+
+    # Direct FallbackModel streaming + cached token usage + INR cost uses actual answering model.
+    model = get_task_model(cfg, "convert report.docx to PDF and then summarize it", client=mock_client(handler))
+    assert isinstance(model, FallbackModel)
+    monkeypatch.setattr(filetree, "default_roots", lambda: [tmp_path])
+    monkeypatch.setenv("FLITLI_INR_PER_USD", "100")
+    agent = DoAgent(model, Hooks(confirm=lambda _: False, say=lambda _: None), str(tmp_path / "data"),
+                    cwd=str(tmp_path), tree=FileTree(tmp_path / "data", [tmp_path]))
+    res = asyncio.run(agent.run("convert report.docx to PDF and then summarize it"))
+    assert res.done and res.summary == "from gemini"
+    assert model.name == "gemini:gemini-3.5-flash"
+    assert res.cached_tokens == 500_000
+    assert res.cost_inr == pytest.approx(pricing.cost_inr("gemini:gemini-3.5-flash", 1_000_000, 100_000, 500_000))
+    out = capsys.readouterr().out
+    assert "anthropic:claude-sonnet-5-5" in out and "switched to gemini:gemini-3.5-flash" in out
+
+    # Explicit provider error fails without falling back to another vendor.
+    pinned_model = get_task_model(load(provider="anthropic:claude-sonnet-5-5"), "hi", client=mock_client(handler))
+    assert not isinstance(pinned_model, FallbackModel)
+    with pytest.raises(ModelError):
+        collect(pinned_model, MSGS)
+
+    # Partial streaming failure raises instead of replaying on a second provider.
+    replayed = []
+
+    class PartialModel(Fake):
+        async def stream(self, messages, max_tokens=1500):
+            yield "partial"
+            raise ModelError("stream cut off")
+
+    class BackupModel(Fake):
+        async def stream(self, messages, max_tokens=1500):
+            replayed.append(True)
+            yield "backup"
+
+    partial_fb = FallbackModel([PartialModel(model="m1"), BackupModel(model="m2")])
+    with pytest.raises(ModelError, match="stream cut off"):
+        collect(partial_fb, MSGS)
+    assert replayed == []
+
+    # When all providers fail, the last ModelError is raised.
+    class NamedFake(Fake):
+        @property
+        def name(self) -> str:
+            return self.model
+
+    class FailingModel(NamedFake):
+        async def stream(self, messages, max_tokens=1500):
+            raise ModelError(f"{self.name} down")
+            yield ""
+
+    all_fail = FallbackModel([FailingModel(model="m1"), FailingModel(model="m2")])
+    with pytest.raises(ModelError, match="down"):
+        collect(all_fail, MSGS)
+
+    # Typed CLI task uses get_task_model fallback cleanly.
+    monkeypatch.setattr("flitli.llm.get_model", lambda spec, c, client=None: (
+        FailingModel(model=spec) if "anthropic" in spec
+        else NamedFake(model=spec, replies=['done "cli fallback"'])
+    ))
+    assert cli.main(["do", "--cwd", str(tmp_path), "build a tiny offline web tool and then test it"]) == 0
+    cli_out = capsys.readouterr().out
+    assert "switched to gemini:gemini-3.5-flash" in cli_out and "cli fallback" in cli_out

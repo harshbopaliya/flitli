@@ -29,11 +29,14 @@ import re
 import sys
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable
 
 from ..llm.base import Message
+from .capture import Shot
 from .elements import Numbering, Perception, changes
 from .guard import RiskGuard, combine
+from .redact import DEFAULT_PRIVATE_APPS, is_private_app, match_window_title, redact_shot
 from .watch import changed
 
 MAX_STEPS = 25
@@ -215,6 +218,10 @@ class ScreenAgent:
     dry_run: bool = False  # plan and highlight steps without moving the mouse or typing
     printer: Callable[[str], None] = print  # where the dry-run plan is printed
     guard: object | None = None  # RiskGuard; defaults to offline rules-only check
+    private_apps: tuple[str, ...] = DEFAULT_PRIVATE_APPS
+    screen_debug: bool = False  # never write screenshots to disk unless debug mode is on
+    debug_dir: str = ""  # folder for redacted debug PNGs when screen_debug=True
+    front_title: Callable[[], str] | None = None  # lightweight foreground window title check
 
     def _read(self):
         """(the front window's controls or None, how they were got)."""
@@ -241,9 +248,14 @@ class ScreenAgent:
                 pass
 
     def _look(self, picture: bool = True):
-        if self.watcher:
-            return self.watcher.look(encode=picture)  # no PNG encode when no picture is sent
-        return self.take_shot()
+        try:
+            if self.watcher:
+                shot = self.watcher.look(encode=picture)  # no PNG encode when no picture is sent
+            else:
+                shot = self.take_shot() if picture else Shot(b"", 0, 0, 1.0)
+            return shot if shot is not None else Shot(b"", 0, 0, 1.0)
+        except Exception:
+            return Shot(b"", 0, 0, 1.0)
 
     def _settle(self) -> None:
         if self.watcher:
@@ -307,13 +319,41 @@ class ScreenAgent:
             t0 = time.monotonic()
             snap, how = self._read()
             t_read = time.monotonic()
-            # A picture only when the list is not enough: it is the slow, costly part of a turn.
-            picture = snap is None or not snap.useful or self._want_look
+            if snap is not None:
+                private_match = is_private_app(snap, self.private_apps)
+            elif self.reader_factory is not None:
+                # Fail closed: when UIA controls are unavailable, withhold screenshots
+                # since private windows and password fields cannot be reliably verified.
+                title = (self.front_title() if self.front_title else "") or ""
+                private_match = match_window_title(title, self.private_apps) or "control list unavailable"
+            elif self.front_title is not None:
+                private_match = match_window_title(self.front_title() or "", self.private_apps)
+            else:
+                private_match = None
+            # A picture only when the list is not enough, and never when a private app is in front or controls failed.
+            picture = (snap is None or not snap.useful or self._want_look) and private_match is None
             self._want_look = False
             shot = self._look(picture)
+            privacy_note = ""
+            if private_match is not None:
+                shot = Shot(b"", shot.width, shot.height, shot.scale, shot.left, shot.top)
+                privacy_note = f"Screenshot hidden ({private_match})"
+            elif picture and shot.png and snap is not None:
+                shot, privacy_note = redact_shot(shot, snap, self.private_apps)
+            if privacy_note:
+                self._show({"kind": "privacy", "note": privacy_note})
+                self.hooks.log(f"privacy: {privacy_note}")
+            if self.screen_debug and self.debug_dir and shot.png:
+                out_dir = Path(self.debug_dir)
+                out_dir.mkdir(parents=True, exist_ok=True)
+                (out_dir / f"step-{self.steps:03d}.png").write_bytes(shot.png)
             t_look = time.monotonic()
             before = self._numbers.apply(snap) if snap else None
-            messages, kind = self._prompt(goal, snap, before, shot, picture)
+            has_image = picture and bool(shot.png)
+            messages, kind = self._prompt(
+                goal, snap, before, shot, has_image,
+                hidden_reason=private_match or ("screenshot unavailable" if picture and not shot.png else ""),
+            )
             ran, error, looked, taken = 0, "", False, []
             parser = ActionStream()
             t_first = None
@@ -388,7 +428,7 @@ class ScreenAgent:
         self.printer(plan)
         return plan
 
-    def _prompt(self, goal: str, snap, before, shot, picture: bool) -> tuple[list[Message], str]:
+    def _prompt(self, goal: str, snap, before, shot, picture: bool, hidden_reason: str = "") -> tuple[list[Message], str]:
         """This turn's messages and "full" or "delta". After a text-only turn in
         the same window, only the changed controls and new steps are added to
         the running prompt (its start stays the same, so providers can cache
@@ -396,8 +436,12 @@ class ScreenAgent:
         def to_picture(x, y):
             return (x - shot.left) / shot.scale, (y - shot.top) / shot.scale
 
-        seen = f"Screenshot attached ({shot.width}x{shot.height} pixels)." if picture \
-            else 'No screenshot this turn; answer {"action": "look"} if you need one.'
+        if hidden_reason:
+            seen = f"Screenshot hidden (private app: {hidden_reason}); use the control list only."
+        elif picture:
+            seen = f"Screenshot attached ({shot.width}x{shot.height} pixels)."
+        else:
+            seen = 'No screenshot this turn; answer {"action": "look"} if you need one.'
         controls = snap.to_text(to_picture) if snap else "(no control list for this window)"
         system = Message("system", PROMPT.format(goal=goal, language=self.language, batch=MAX_BATCH))
         convo, told = self._convo, self._told

@@ -11,6 +11,7 @@ from .. import languages
 from ..config import Config, ConfigError
 from .agent import ScreenAgent, ScreenHooks
 from .guard import RiskGuard
+from .redact import DEFAULT_PRIVATE_APPS
 
 
 def screen_model(cfg: Config):
@@ -46,7 +47,7 @@ def make_gui(cfg: Config, language: str, confirm: Callable[[str], bool],
         from ..llm import get_model
         from . import capture
         from .control import Windows
-        from .elements import Reader
+        from .elements import Reader, foreground_title
         from .watch import Watcher
 
         model = screen_model(cfg)
@@ -60,5 +61,9 @@ def make_gui(cfg: Config, language: str, confirm: Callable[[str], bool],
     agent = ScreenAgent(model, capture.take, control,
                         ScreenHooks(point=point, confirm=confirm, log=log, stopped=stopped, show=show),
                         language=languages.name(language) if language else "English",
-                        watcher=Watcher(), reader_factory=Reader, dry_run=dry_run, guard=guard)
+                        watcher=Watcher(), reader_factory=Reader, dry_run=dry_run, guard=guard,
+                        private_apps=cfg.private_apps or DEFAULT_PRIVATE_APPS,
+                        screen_debug=cfg.screen_debug,
+                        debug_dir=f"{cfg.data_dir}/debug" if cfg.screen_debug else "",
+                        front_title=foreground_title)
     return agent.run

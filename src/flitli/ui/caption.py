@@ -103,6 +103,10 @@ class Caption:  # pragma: no cover - drawn on a canvas
                  format_step_list(steps), accent=accent, keep_newlines=True)
         self.dock_top()
 
+    def show_privacy(self, note: str, accent: str = "#2fb344") -> None:
+        """Tell the user briefly when a screenshot was hidden or redacted."""
+        self.say(note, accent=accent)
+
     def follow(self, x: float, y: float) -> None:
         if not self.shown:
             return

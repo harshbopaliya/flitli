@@ -325,6 +325,10 @@ class Overlay:  # pragma: no cover - a window
             self._say("Scrolling")
         elif kind == "wait":
             self._say("Waiting")
+        elif kind == "privacy":
+            note = str(d.get("note", "")).strip()
+            if note:
+                self._say(note, accent="#2fb344")
 
     def _on_state(self, event) -> None:
         kind, title = event[1], event[2] if len(event) > 2 else ""

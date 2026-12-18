@@ -74,7 +74,7 @@ def interactive(args, cfg: Config) -> int:
 
 def run_task(args, cfg: Config, task: str) -> int:
     from .hands.agent import DoAgent, Hooks
-    from .llm import get_model
+    from .llm import get_task_model
 
     language = languages.normalize(cfg.language)
     if args.voice or args.voice_file:
@@ -94,7 +94,7 @@ def run_task(args, cfg: Config, task: str) -> int:
 
     from .voice.translate import Replies
 
-    model = get_model(cfg.model_spec(), cfg)
+    model = get_task_model(cfg, task)
     replies = Replies(language, cfg)
 
     def say(text: str) -> None:

@@ -326,11 +326,17 @@ class Live:
         if self.turn is not None:
             self.turn.what = "agent"
         from .hands.agent import DoAgent, Hooks
-        from .llm import get_model
+        from .llm import get_task_model
 
         from .voice.translate import Replies
 
-        model = self._take_model() or get_model(self.cfg.model_spec(), self.cfg)
+        warmed = self._take_model()
+        model = get_task_model(
+            self.cfg,
+            task,
+            warmed=warmed,
+            on_fallback=lambda old, new: self.post(("state", "acting", f"{old} failed; switched to {new}", task)),
+        )
         replies = Replies(language, self.cfg)
 
         def log(step: str) -> None:

@@ -158,7 +158,7 @@ The model writes one action per line (`run`, `app`, `browser`, `find`, `tree`, `
 
 **It knows your folders.** An index of your Desktop, Documents, Downloads and other common folders is saved in `~/.flitli/filetree.json` with file sizes, types and modification times, and updated incrementally when folders change or after an hour, so "my resume" or "photos from yesterday" is one lookup. The index stays on your computer; only matching paths go to the model.
 
-**It keeps going when the network does not.** Rate limits, overloaded servers and dropped connections are retried up to three times. Long tasks keep the latest results whole and shorten older ones, and a model that keeps repeating the same steps is stopped. Each task ends with the number of steps, tokens used, and estimated cost in rupees (`Cost: ₹...`).
+**It keeps going when the network does not.** Rate limits, overloaded servers and dropped connections are retried up to three times; when no fixed provider is chosen and one stays down, Flitli falls back to the next configured provider in `BRAIN_ORDER` and routes short tasks to a fast model automatically. Long tasks keep the latest results whole and shorten older ones, and a model that keeps repeating the same steps is stopped. Each task ends with the number of steps, tokens used, and estimated cost in rupees (`Cost: ₹...`).
 
 **It asks first.** Commands that delete, overwrite, install or uninstall software, run code downloaded from the internet, change system settings, stop programs or publish wait for your yes, screen steps pass through an offline second risk check (`screen/guard.py`, `screen_guard = true`), and the model is told to ask before anything that sends, posts, buys or pays. Answer `y`, `yes`, `haan` or `हाँ`.
 
@@ -205,7 +205,7 @@ Model names change often; run `flitli models` to list the models your keys can u
 |---|---|---|
 | The model you picked | Your task, the output of the commands it ran (cut to a few thousand characters), a few matching paths from the folder index, web pages as text | Every step of a task |
 | The voice layer (Sarvam, Gemini Live or OpenAI live) | Your recorded voice (up to 30 seconds); with `--speak`, the reply text | Each spoken task and reply |
-| The screen model, for gui steps | Screenshots of your screen | Each step in an app with no command line |
+| The screen model, for gui steps | Screenshots of your screen (password fields blacked out locally; hidden for private apps) | Each step in an app with no command line |
 
 Nothing else: no telemetry, and no screenshots unless a step needs the screen agent (`--no-screen` turns it off). With Ollama and typed tasks, nothing leaves your computer at all.
 
@@ -252,6 +252,8 @@ Comment on the matching [GitHub issue](https://github.com/harshbopaliya/flitli/i
 - [x] Offline file search, a folder index that updates itself, and searches by type and date
 - [x] Your signed-in browser (opt-in), and more apps: Office, Tally, OBS, Photoshop, Zoom
 - [x] A second risk check for screen steps, and a dry-run mode that only shows the plan
+- [x] Password fields blacked out and private apps hidden before a screenshot is sent
+- [x] Another model takes over when one fails, and short tasks use a fast model (when no model is fixed)
 - [x] Task cost in rupees (main model), `flitli bench`, `flitli models`, and automatic tests on Windows, macOS and Linux
 - [x] v0.3: a fresh, lean codebase written for Flitli (about 2,000 lines, one runtime dependency)
 

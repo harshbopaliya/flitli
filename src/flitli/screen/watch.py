@@ -130,7 +130,7 @@ class Watcher:
                 with self._new:
                     self._new.wait(min(self.period * 2, end - now))
 
-    def look(self, encode: bool = True) -> Shot:
+    def look(self, encode: bool = True, redact_boxes: list[tuple[int, int, int, int]] | None = None) -> Shot:
         """The newest frame, shrunk and encoded for the model. With
         `encode=False` only its size and place (png is empty): enough to map
         positions, without the ~150-250 ms PNG encode a text-only turn does not need."""
@@ -148,6 +148,10 @@ class Watcher:
             from PIL import Image
 
             img = img.resize(size, Image.LANCZOS)
+        if redact_boxes:
+            from .redact import black_out_image
+
+            img, _ = black_out_image(img, redact_boxes, left=frame.left, top=frame.top, scale=scale)
         buf = io.BytesIO()
         img.save(buf, "PNG", optimize=True)
         return Shot(buf.getvalue(), img.width, img.height, scale, frame.left, frame.top)

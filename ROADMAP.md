@@ -24,9 +24,7 @@ The two times come from one real Hindi task on Windows with Claude Sonnet 5.5 an
 
 | Work | State |
 |---|---|
-| [#52](https://github.com/harshbopaliya/flitli/issues/52) Black out passwords and private apps in screenshots | [PR #74](https://github.com/harshbopaliya/flitli/pull/74): good, needs a rebase and one privacy fix |
-| [#13](https://github.com/harshbopaliya/flitli/issues/13) Fall back to another model on errors | [PR #71](https://github.com/harshbopaliya/flitli/pull/71): must also work for spoken tasks |
-| [#11](https://github.com/harshbopaliya/flitli/issues/11) Say in plain words what a risky command will change | [PR #69](https://github.com/harshbopaliya/flitli/pull/69): the preview must never run the command |
+| [#11](https://github.com/harshbopaliya/flitli/issues/11) Say in plain words what a risky command will change | [PR #69](https://github.com/harshbopaliya/flitli/pull/69): the preview must name everything the command changes |
 | [#53](https://github.com/harshbopaliya/flitli/issues/53) Stop at sensitive apps | [PR #75](https://github.com/harshbopaliya/flitli/pull/75): the list of apps is being decided |
 | [#80](https://github.com/harshbopaliya/flitli/issues/80) Bug: newer OpenAI models reject `max_tokens` | free, good first issue |
 | [#81](https://github.com/harshbopaliya/flitli/issues/81) Bug: file index tests sometimes fail on Windows | free |
@@ -43,7 +41,7 @@ Thinking time is most of the wait, so we make fewer, smaller and earlier model c
 4. [#83](https://github.com/harshbopaliya/flitli/issues/83) A sense of time: the model knows the clock, the time used and the time limit.
 5. [#87](https://github.com/harshbopaliya/flitli/issues/87) Wait for an app to load without asking the model again and again.
 6. [#37](https://github.com/harshbopaliya/flitli/issues/37) Plan before the person stops speaking. Early speech-to-text is in `main`, early planning is not.
-7. [#40](https://github.com/harshbopaliya/flitli/issues/40) Small fast model for routine screen steps. The router is in `main` but off by default (`screen_fast`). Left to do: measure it, log which model answered, and choose a good default.
+7. [#40](https://github.com/harshbopaliya/flitli/issues/40) Small fast model for routine screen steps. The router is in `main` but off by default (`screen_fast`). Short spoken and typed tasks already use a fast model (#13). Left to do: measure it, log which model answered, and choose a good default.
 8. [#38](https://github.com/harshbopaliya/flitli/issues/38) Update the list of buttons and fields live instead of reading it again.
 9. [#90](https://github.com/harshbopaliya/flitli/issues/90) Continue a task after the connection drops.
 10. [#91](https://github.com/harshbopaliya/flitli/issues/91) A pace setting: fast, normal or careful.

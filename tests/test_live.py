@@ -101,3 +101,72 @@ def test_overlay_module_loads_without_a_window():
 
     assert overlay.SIZE > overlay.ICON
     assert (resources.files("flitli") / "data" / "mark-56.png").is_file()
+
+
+def test_spoken_task_reuses_warmed_model_and_falls_back(tmp_path, monkeypatch):
+    from flitli.llm.base import ModelError
+    from flitli.llm.fake import Fake
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-1")
+    monkeypatch.setenv("GEMINI_API_KEY", "sk-gem-1")
+
+    warmed_calls = []
+
+    class NamedFake(Fake):
+        @property
+        def name(self) -> str:
+            return self.model
+
+    class WarmedPrimary(NamedFake):
+        async def warm(self):
+            warmed_calls.append("warmed")
+
+        async def stream(self, messages, max_tokens=1500):
+            raise ModelError("HTTP 429: overloaded")
+            yield ""
+
+    class BackupModel(NamedFake):
+        pass
+
+    made = []
+
+    def fake_get_model(spec, cfg, client=None):
+        made.append(spec)
+        if spec == "anthropic:claude-sonnet-5-5":
+            return WarmedPrimary(model=spec)
+        if spec == "gemini:gemini-3.5-flash":
+            return BackupModel(model=spec, replies=['done "spoken fallback ok"'])
+        raise AssertionError(f"unexpected spec {spec}")
+
+    monkeypatch.setattr("flitli.llm.get_model", fake_get_model)
+    cfg = load(None, stt="fake:convert report.docx and then email it")
+    events: list[tuple] = []
+    live = Live(cfg, events.append, speak=False, screen=False, cwd=str(tmp_path))
+
+    # _warm() warms anthropic:claude-sonnet-5-5; spoken task reuses it cleanly and falls back to Gemini.
+    live._warm()
+    assert warmed_calls == ["warmed"]
+    made.clear()
+    live.work(pcm=b"\0\0" * 1600)
+
+    # Reused warmed primary instead of creating a duplicate instance for anthropic:claude-sonnet-5-5.
+    assert made == ["gemini:gemini-3.5-flash"]
+    assert any(
+        e[:2] == ("state", "acting") and "anthropic:claude-sonnet-5-5 failed; switched to gemini:gemini-3.5-flash" in e[2]
+        for e in events
+    )
+    assert events[-1][:3] == ("state", "done", "spoken fallback ok")
+
+    # Spoken task using warmed primary directly succeeds without instantiating another primary model.
+    live2 = Live(cfg, events.append, speak=False, screen=False, cwd=str(tmp_path))
+    monkeypatch.setattr("flitli.llm.get_model", lambda spec, c, client=None: (
+        made.append(spec) or NamedFake(model=spec, replies=['done "warmed direct ok"'])
+    ))
+    made.clear()
+    live2._warm()
+    assert made == ["anthropic:claude-sonnet-5-5"]
+    made.clear()
+    live2.work(pcm=b"\0\0" * 1600)
+    # Long task reuses warmed anthropic:claude-sonnet-5-5; only backup candidate is instantiated lazily by get_task_model
+    assert "anthropic:claude-sonnet-5-5" not in made
+    assert events[-1][:3] == ("state", "done", "warmed direct ok")

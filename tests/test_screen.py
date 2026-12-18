@@ -596,3 +596,122 @@ def test_agent_prompt_announces_first_and_shows_programs_in_vs_code():
     unknown = system_prompt("", {}, False, "", ".")
     assert "same script" in unknown
     assert "English when it is in English" in unknown
+
+
+def test_password_fields_are_blacked_out_before_model_upload(tmp_path):
+    import io
+    from PIL import Image
+
+    img = Image.new("RGB", (200, 120), (240, 240, 240))
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    bright_shot = Shot(buf.getvalue(), 200, 120, 1.0)
+
+    items = pick([raw("Edit", "Password", (20, 30, 80, 25), password=True, value="hunter2")])
+    assert items[0].value == "" and items[0].password is True
+    snap = Snapshot("Sign in", items)
+    shown = []
+    debug_dir = tmp_path / "debug"
+    model = Fake(replies=[json.dumps({"action": "done", "summary": "ok"})])
+    a = ScreenAgent(model, lambda: bright_shot, FakeControl(), ScreenHooks(show=shown.append),
+                    settle_s=0, reader_factory=lambda: FakeReader(snap),
+                    screen_debug=False, debug_dir=str(debug_dir))
+    assert a.run("sign in") == "ok"
+    assert not debug_dir.exists()
+
+    sent_png = model.seen[0][1].images[0]
+    with Image.open(io.BytesIO(sent_png)) as sent:
+        assert sent.getpixel((50, 42)) == (0, 0, 0)  # inside password box: blacked out
+        assert sent.getpixel((5, 5)) == (240, 240, 240)  # outside password box: unchanged
+    assert any(e.get("kind") == "privacy" and "Blacked out" in e.get("note", "") for e in shown)
+
+    # When screen_debug=True, save only the already-redacted screenshot.
+    model2 = Fake(replies=[json.dumps({"action": "done", "summary": "ok"})])
+    a2 = ScreenAgent(model2, lambda: bright_shot, FakeControl(), ScreenHooks(),
+                     settle_s=0, reader_factory=lambda: FakeReader(snap),
+                     screen_debug=True, debug_dir=str(debug_dir))
+    assert a2.run("sign in") == "ok"
+    saved = list(debug_dir.glob("*.png"))
+    assert len(saved) == 1
+    with Image.open(saved[0]) as dbg:
+        assert dbg.getpixel((50, 42)) == (0, 0, 0)
+
+
+def test_private_app_sends_no_screenshot_and_watch_redacts(monkeypatch):
+    from PIL import Image
+
+    from flitli.config import load
+    from flitli.screen.watch import Watcher
+
+    monkeypatch.setenv("FLITLI_PRIVATE_APPS", "MyBank, SecretChat")
+    cfg = load()
+    assert cfg.private_apps == ("MyBank", "SecretChat") and cfg.screen_debug is False
+
+    items = pick([raw("Button", "Balance", (20, 30, 80, 25))])  # not useful (< 5 items), would normally take shot
+    snap = Snapshot("MyBank - Accounts", items)
+    shown = []
+    model = Fake(replies=[json.dumps({"action": "done", "summary": "ok"})])
+    a = ScreenAgent(model, shot, FakeControl(), ScreenHooks(show=shown.append),
+                    settle_s=0, reader_factory=lambda: FakeReader(snap), private_apps=cfg.private_apps)
+    assert a.run("check balance") == "ok"
+    assert model.seen[0][1].images == []
+    assert "Screenshot hidden" in model.seen[0][1].content
+    assert any(e.get("kind") == "privacy" and "Screenshot hidden" in e.get("note", "") for e in shown)
+
+    w = Watcher(grab=lambda: (Image.new("RGB", (100, 80), (200, 100, 50)), 0, 0))
+    w.capture()
+    redacted = w.look(encode=True, redact_boxes=[(10, 10, 30, 20)])
+    import io
+
+    with Image.open(io.BytesIO(redacted.png)) as img:
+        assert img.getpixel((20, 20)) == (0, 0, 0)
+        assert img.getpixel((2, 2)) == (200, 100, 50)
+
+
+def test_snap_none_fails_closed_and_normal_app_capture_and_failures(tmp_path):
+    from flitli.screen.redact import redact_shot
+
+    # Direct redact_shot(shot, None) fails closed instead of returning unredacted bytes.
+    hidden, note = redact_shot(shot(), None)
+    assert hidden.png == b"" and "Screenshot hidden" in note
+
+    # When reader_factory fails / returns snap=None with a private front title, no screenshot is taken or uploaded.
+    shots_taken = []
+    shown = []
+    model = Fake(replies=[json.dumps({"action": "done", "summary": "ok"})])
+    a_priv = ScreenAgent(
+        model, lambda: shots_taken.append(1) or shot(), FakeControl(), ScreenHooks(show=shown.append),
+        settle_s=0, reader_factory=lambda: FakeReader(None), front_title=lambda: "1Password Vault",
+    )
+    assert a_priv.run("check vault") == "ok"
+    assert shots_taken == [] and model.seen[0][1].images == []
+    assert any(e.get("kind") == "privacy" and "1password" in e.get("note", "") for e in shown)
+
+    # Even without a matching title, configured reader returning snap=None fails closed and never writes debug PNGs.
+    dbg = tmp_path / "dbg"
+    model2 = Fake(replies=[json.dumps({"action": "done", "summary": "ok"})])
+    a_fail = ScreenAgent(
+        model2, lambda: shots_taken.append(1) or shot(), FakeControl(), ScreenHooks(),
+        settle_s=0, reader_factory=lambda: FakeReader(None), front_title=lambda: "",
+        screen_debug=True, debug_dir=str(dbg),
+    )
+    assert a_fail.run("inspect screen") == "ok"
+    assert shots_taken == [] and model2.seen[0][1].images == [] and not dbg.exists()
+
+    # Screenshot capture failure (raising or empty bytes) does not crash or upload empty bytes.
+    items = pick([raw("Button", "OK", (10, 10, 40, 20))])
+    normal_snap = Snapshot("Notepad", items)
+    model3 = Fake(replies=[json.dumps({"action": "done", "summary": "ok"})])
+    a_err = ScreenAgent(
+        model3, lambda: (_ for _ in ()).throw(RuntimeError("mss failed")), FakeControl(), ScreenHooks(),
+        settle_s=0, reader_factory=lambda: FakeReader(normal_snap),
+    )
+    assert a_err.run("edit note") == "ok" and model3.seen[0][1].images == []
+
+    # Normal non-sensitive app with <5 controls and no password fields sends the screenshot.
+    model4 = Fake(replies=[json.dumps({"action": "done", "summary": "ok"})])
+    a_ok = ScreenAgent(
+        model4, shot, FakeControl(), ScreenHooks(),
+        settle_s=0, reader_factory=lambda: FakeReader(normal_snap),
+    )
+    assert a_ok.run("edit note") == "ok" and model4.seen[0][1].images == [b"\x89PNG fake"]

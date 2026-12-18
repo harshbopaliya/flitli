@@ -42,6 +42,7 @@ class Vendor:
     base_url: str
     key_envs: tuple[str, ...] = ()
     default_model: str = ""
+    fast_model: str = ""
 
     @property
     def needs_key(self) -> bool:
@@ -50,7 +51,7 @@ class Vendor:
 
 VENDORS: dict[str, Vendor] = {
     "sarvam": Vendor("sarvam", "https://api.sarvam.ai", ("SARVAM_API_KEY",), BRAIN_MODELS["sarvam"]),
-    "anthropic": Vendor("anthropic", "https://api.anthropic.com/v1", ("ANTHROPIC_API_KEY", "CLAUDE_API_KEY"), BRAIN_MODELS["anthropic"]),
+    "anthropic": Vendor("anthropic", "https://api.anthropic.com/v1", ("ANTHROPIC_API_KEY", "CLAUDE_API_KEY"), BRAIN_MODELS["anthropic"], "claude-haiku-5-5"),
     "gemini": Vendor("gemini", "https://generativelanguage.googleapis.com/v1beta", ("GEMINI_API_KEY", "GOOGLE_API_KEY"), BRAIN_MODELS["gemini"]),
     "openai": Vendor("openai", "https://api.openai.com/v1", ("OPENAI_API_KEY",)),
     "azure": Vendor("azure", "", ("AZURE_OPENAI_API_KEY", "AZURE_AI_API_KEY")),
@@ -74,6 +75,37 @@ VENDORS: dict[str, Vendor] = {
 ALIASES = {"claude": "anthropic", "google": "gemini", "kimi": "moonshot", "grok": "xai", "aws": "bedrock"}
 
 SEEING_KINDS = ("anthropic", "gemini", "openai", "azure", "fake")  # adapters that send images
+DEFAULT_PRIVATE_APPS: tuple[str, ...] = (
+    "1password",
+    "bitwarden",
+    "keepass",
+    "keepassxc",
+    "lastpass",
+    "dashlane",
+    "proton pass",
+    "netbanking",
+    "hdfc",
+    "icici",
+    "sbi",
+    "axis bank",
+    "kotak",
+    "paypal",
+    "paytm",
+    "phonepe",
+    "gpay",
+    "google pay",
+    "zerodha",
+    "kite",
+    "metamask",
+    "phantom",
+    "exodus",
+    "electrum",
+    "ledger live",
+    "trezor",
+    "signal",
+    "whatsapp",
+    "telegram",
+)
 
 DEFAULT_PATH = Path.home() / ".config" / "flitli" / "config.toml"
 
@@ -121,6 +153,21 @@ def check_url(vendor: str, url: str) -> str:
     return url.rstrip("/")
 
 
+SHORT_TASK_CHARS = 60
+_LONG_TASK_HINTS = (" and then ", " then ", " convert ", " script ", " build ", " create ", " write ", " game ", " website ")
+
+
+def is_short_task(task: str) -> bool:
+    """Heuristic for routing simple, single-step prompts to a smaller fast model."""
+    text = " ".join(task.strip().split())
+    if not text or len(text) > SHORT_TASK_CHARS or "\n" in task:
+        return False
+    low = f" {text.lower()} "
+    if any(hint in low for hint in _LONG_TASK_HINTS):
+        return False
+    return len(text.split()) <= 10
+
+
 @dataclass
 class Config:
     provider: str = field(default_factory=lambda: constants.BRAIN)
@@ -134,6 +181,8 @@ class Config:
     screen_fast: str = ""  # optional small fast vendor:model for routine screen steps; "" = off
     screen_guard: bool = True  # second risk check for screen steps (rules-first, offline)
     screen_guard_model: str = ""  # optional small local vendor:model for guard second opinion
+    private_apps: tuple[str, ...] = ()  # empty = use screen.redact.DEFAULT_PRIVATE_APPS
+    screen_debug: bool = False  # never save screenshots to disk unless explicitly enabled
 
     def vendor(self, name: str) -> Vendor:
         name = ALIASES.get(name, name)
@@ -171,6 +220,27 @@ class Config:
             "no model chosen: pass --provider (for example gemini:gemini-3.5-flash or ollama:qwen3), "
             "or set a key such as SARVAM_API_KEY, ANTHROPIC_API_KEY or GEMINI_API_KEY"
         )
+
+    def model_candidates(self, task: str = "") -> list[str]:
+        """Ordered `vendor:model` candidates from BRAIN_ORDER when no provider was set.
+
+        When the user explicitly chose `--provider` / `FLITLI_PROVIDER` / config
+        `provider` / `constants.BRAIN`, never silently fall back to a different vendor."""
+        if self.provider:
+            return [self.provider]
+        specs: list[str] = []
+        short = bool(task and is_short_task(task))
+        for name in BRAIN_ORDER:
+            if not self.api_key(name):
+                continue
+            v = VENDORS[name]
+            if short and v.fast_model and v.fast_model != v.default_model:
+                specs.append(f"{name}:{v.fast_model}")
+            if v.default_model:
+                specs.append(f"{name}:{v.default_model}")
+        if not specs:
+            return [self.model_spec()]
+        return specs
 
     def screen_spec(self) -> str:
         """The model that looks at the screen: configured, else Claude or
@@ -224,7 +294,7 @@ class Config:
 
 FIELDS = (
     "provider", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
-    "voice_layer", "language", "data_dir", "max_turns",
+    "private_apps", "screen_debug", "voice_layer", "language", "data_dir", "max_turns",
 )
 
 ENV_FILES = (Path(".env"), Path.home() / ".config" / "flitli" / ".env")
@@ -303,6 +373,14 @@ def load(path: str | Path | None = None, **overrides) -> Config:
             raise ConfigError("screen_guard must be true or false")
     else:
         cfg.screen_guard = bool(cfg.screen_guard)
+    if isinstance(cfg.private_apps, str):
+        cfg.private_apps = tuple(p.strip() for p in cfg.private_apps.split(",") if p.strip())
+    else:
+        cfg.private_apps = tuple(str(p).strip() for p in cfg.private_apps if str(p).strip())
+    if isinstance(cfg.screen_debug, str):
+        cfg.screen_debug = cfg.screen_debug.strip().lower() in {"1", "true", "yes", "on"}
+    else:
+        cfg.screen_debug = bool(cfg.screen_debug)
     try:
         cfg.max_turns = int(cfg.max_turns)
     except (TypeError, ValueError):
