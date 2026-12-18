@@ -50,8 +50,12 @@ def _hear(args, cfg: Config) -> tuple[str, str]:
 
 
 def cmd_do(args) -> int:
+    from .config import apply_sensitive_app_overrides
+
     cfg = load(args.config, provider=args.provider, stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
                screen=args.screen)
+    if getattr(args, "sensitive_app", None):
+        cfg.sensitive_apps = apply_sensitive_app_overrides(cfg.sensitive_apps, args.sensitive_app)
     task = " ".join(args.task).strip()
     if not task and not (args.voice or args.voice_file) and sys.stdin.isatty():
         return interactive(args, cfg)
@@ -180,10 +184,13 @@ def cmd_live(args) -> int:
 
         dpi_aware()
         return overlay.run(lambda post, listen: DemoLive(post, listen))
+    from .config import apply_sensitive_app_overrides
     from .live import Live
 
     cfg = load(args.config, provider=args.provider, stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
                screen=args.screen)
+    if getattr(args, "sensitive_app", None):
+        cfg.sensitive_apps = apply_sensitive_app_overrides(cfg.sensitive_apps, args.sensitive_app)
     cfg.model_spec()  # a missing key is reported here, before the window opens
     from .screen.control import dpi_aware
 
@@ -385,6 +392,7 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--dry-run", action="store_true", help="plan and highlight screen steps without clicking or typing")
     d.add_argument("--browser-profile", action="store_true", help="attach to your running signed-in Chrome (--auto-connect) after asking permission")
     d.add_argument("--browser-cdp", help="attach to a Chrome DevTools port or URL (--cdp) after asking permission")
+    d.add_argument("--sensitive-app", action="append", default=[], help="add (name) or remove (-name) a sensitive app where screen stops")
     d.add_argument("--cwd", help="folder commands run in (default: the current folder)")
     d.add_argument("--max-turns", type=int, help="most steps before giving up (default 15)")
     d.add_argument("--quiet", action="store_true", help="hide each step")
@@ -402,6 +410,7 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--screen", help="model that looks at the screen, e.g. anthropic:claude-sonnet-5-5 (default: Claude or Gemini)")
     lv.add_argument("--no-screen", action="store_true", help="never use the mouse and keyboard; commands and browser only")
     lv.add_argument("--dry-run", action="store_true", help="plan and highlight screen steps without clicking or typing")
+    lv.add_argument("--sensitive-app", action="append", default=[], help="add (name) or remove (-name) a sensitive app where screen stops")
     lv.add_argument("--demo", action="store_true", help="show the pointer on a scripted tour: no model, no keys, nothing is clicked or typed")
     lv.add_argument("--config", help="config file (default ~/.config/flitli/config.toml)")
     lv.set_defaults(func=cmd_live)

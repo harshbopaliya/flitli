@@ -15,6 +15,7 @@ then the model gets a screenshot instead.
 
 from __future__ import annotations
 
+import os
 import sys
 import threading
 import time
@@ -64,6 +65,7 @@ class Snapshot:
     items: list[Element]
     windows: list[str] = field(default_factory=list)  # other open windows, front first
     hwnd: int = 0  # the front window's handle, 0 when unknown
+    process: str = ""  # foreground executable basename (lowercase, without .exe)
 
     def find(self, id_: int) -> Element | None:
         return next((e for e in self.items if e.id == id_), None)
@@ -84,7 +86,7 @@ class Snapshot:
         return "\n".join(lines)
 
     def copy(self) -> "Snapshot":
-        return Snapshot(self.title, [replace(e) for e in self.items], list(self.windows), self.hwnd)
+        return Snapshot(self.title, [replace(e) for e in self.items], list(self.windows), self.hwnd, self.process)
 
 
 def line(e: Element, to_picture=None) -> str:
@@ -254,7 +256,45 @@ class Reader:  # pragma: no cover - needs Windows
                 })
             except Exception:
                 continue
-        return Snapshot(clip(title.value, 80), pick(raw, most), others, int(hwnd))
+        return Snapshot(clip(title.value, 80), pick(raw, most), others, int(hwnd), process_name(int(hwnd)))
+
+
+def process_name(hwnd: int) -> str:  # pragma: no cover - needs Windows
+    """Foreground window's process name (lowercase, no .exe), or '' if unknown."""
+    if sys.platform != "win32" or not hwnd:
+        return ""
+    import ctypes
+    from ctypes import wintypes
+
+    pid = wintypes.DWORD(0)
+    ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if not pid.value:
+        return ""
+    handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(260)
+        size = wintypes.DWORD(260)
+        if ctypes.windll.kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+            return os.path.basename(buf.value).lower().removesuffix(".exe")
+    finally:
+        ctypes.windll.kernel32.CloseHandle(handle)
+    return ""
+
+
+def front_window() -> tuple[str, str]:  # pragma: no cover - needs Windows
+    """Fast (title, process_name) of the foreground window without UIA."""
+    if sys.platform != "win32":
+        return "", ""
+    import ctypes
+
+    hwnd = int(ctypes.windll.user32.GetForegroundWindow() or 0)
+    if not hwnd:
+        return "", ""
+    buf = ctypes.create_unicode_buffer(256)
+    ctypes.windll.user32.GetWindowTextW(hwnd, buf, 256)
+    return buf.value, process_name(hwnd)
 
 
 def foreground() -> int:

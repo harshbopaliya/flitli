@@ -329,6 +329,10 @@ class Overlay:  # pragma: no cover - a window
             note = str(d.get("note", "")).strip()
             if note:
                 self._say(note, accent="#2fb344")
+        elif kind == "handback":
+            self._land()
+            app = str(d.get("app", "")).strip() or "sensitive app"
+            self._say(f"Stopped at {app}", "Handed control back to you", "#ef5c8f", FLASH_S)
 
     def _on_state(self, event) -> None:
         kind, title = event[1], event[2] if len(event) > 2 else ""

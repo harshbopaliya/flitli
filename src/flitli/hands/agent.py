@@ -390,6 +390,11 @@ class DoAgent:
                     out.summary = action.arg
                     self.hooks.say(action.arg)
                     return out
+                if action.verb == "gui" and result.startswith("handed back:"):
+                    out.done = True
+                    out.summary = result
+                    self.hooks.say(result)
+                    return out
                 results.append(f"[{i}] {action.raw}\n{result}")
             messages.append(Message("user", "Results:\n\n" + "\n\n".join(results)))
         out.summary = "Stopped: the turn limit was reached before the task was done."

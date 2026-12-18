@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from ..config import DEFAULT_PRIVATE_APPS
 from ..llm.base import Message
 from .capture import Shot
 from .elements import Numbering, Perception, changes
@@ -222,6 +223,8 @@ class ScreenAgent:
     screen_debug: bool = False  # never write screenshots to disk unless debug mode is on
     debug_dir: str = ""  # folder for redacted debug PNGs when screen_debug=True
     front_title: Callable[[], str] | None = None  # lightweight foreground window title check
+    sensitive_apps: tuple[str, ...] = DEFAULT_PRIVATE_APPS
+    front_window: Callable[[], tuple[str, str]] | None = None  # optional fast (title, process) check per step
 
     def _read(self):
         """(the front window's controls or None, how they were got)."""
@@ -311,6 +314,7 @@ class ScreenAgent:
         self._convo: list[Message] | None = None  # the running prompt delta turns add to
         self._told = 0  # how many of done_steps the model has been told about
         self.planned_steps: list[str] = []
+        self._last_snap = None
         while self.steps < self.max_steps:
             if self.hooks.stopped():
                 return "stopped by the user"
@@ -318,6 +322,10 @@ class ScreenAgent:
                 return TAKEN_OVER
             t0 = time.monotonic()
             snap, how = self._read()
+            self._last_snap = snap
+            sensitive = self._sensitive_in_front(snap)
+            if sensitive:
+                return self._hand_back(sensitive)
             t_read = time.monotonic()
             if snap is not None:
                 private_match = is_private_app(snap, self.private_apps)
@@ -491,8 +499,31 @@ class ScreenAgent:
             act.sx, act.sy = shot.to_screen(act.x, act.y)
         return ""
 
+    def _sensitive_in_front(self, snap=None) -> str | None:
+        if self.front_window is not None:
+            try:
+                ftitle, fproc = self.front_window()
+                live_hit = match_sensitive_app(ftitle, fproc, self.sensitive_apps)
+                if live_hit:
+                    return live_hit
+            except Exception:
+                pass
+        title = getattr(snap, "title", "") or ""
+        process = getattr(snap, "process", "") or ""
+        return match_sensitive_app(title, process, self.sensitive_apps)
+
+    def _hand_back(self, app_name: str) -> str:
+        note = f"Stopped at {app_name} — handed control back"
+        self._show({"kind": "handback", "app": app_name, "note": note})
+        self.hooks.log(note)
+        return f"handed back: stopped at sensitive app ({app_name}) so you can take over."
+
     async def _step(self, act: Action, shot) -> str:
         """Run one step; returns a reason to stop, or "" to go on."""
+        target_app = match_sensitive_app(act.app or act.window, "", self.sensitive_apps) if act.action in ("open", "focus") else None
+        sensitive = target_app or self._sensitive_in_front(self._last_snap)
+        if sensitive:
+            return self._hand_back(sensitive)
         label = act.why or act.action
         if self.dry_run:
             line = format_planned_step(self.steps + 1, act)
@@ -643,6 +674,20 @@ def format_planned_step(n: int, act: Action) -> str:
     if act.risky:
         base += " [risky]"
     return base
+
+
+def match_sensitive_app(title: str, process: str, sensitive_apps: tuple[str, ...]) -> str | None:
+    """Return the matched app label if `title` (whole words) or exact `process` is sensitive."""
+    if match_window_title(title, sensitive_apps):
+        return title.strip() or process.strip() or ""
+    p_low = (process or "").lower().removesuffix(".exe")
+    if not p_low:
+        return None
+    for app in sensitive_apps:
+        token = app.strip().lower()
+        if token and p_low == token:
+            return title.strip() or process.strip() or app
+    return None
 
 
 def _describe(act: Action) -> str:

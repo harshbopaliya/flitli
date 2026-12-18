@@ -715,3 +715,94 @@ def test_snap_none_fails_closed_and_normal_app_capture_and_failures(tmp_path):
         settle_s=0, reader_factory=lambda: FakeReader(normal_snap),
     )
     assert a_ok.run("edit note") == "ok" and model4.seen[0][1].images == [b"\x89PNG fake"]
+
+
+def test_sensitive_app_stops_and_hands_control_back(tmp_path, monkeypatch):
+    import asyncio
+
+    from flitli.config import apply_sensitive_app_overrides, load
+    from flitli.hands.agent import DoAgent, Hooks
+    from flitli.hands.filetree import FileTree
+    from flitli.screen.agent import match_sensitive_app
+
+    cfg_file = tmp_path / "c.toml"
+    cfg_file.write_text('sensitive_apps = ["MyBank", "keepassxc"]\n', encoding="utf-8")
+    cfg = load(cfg_file)
+    assert cfg.sensitive_apps == ("MyBank", "keepassxc")
+    updated = apply_sensitive_app_overrides(cfg.sensitive_apps, ["CustomWallet", "-MyBank"])
+    assert updated == ("keepassxc", "CustomWallet")
+
+    # Whole-word / exact-process matching must ignore substrings inside unrelated words.
+    defaults = load().sensitive_apps
+    assert match_sensitive_app("Kitemaker - Roadmap", "kitemaker.exe", defaults) is None
+    assert match_sensitive_app("Possible notes", "", defaults) is None
+    assert match_sensitive_app("Zerodha Kite - Orders", "chrome.exe", defaults) is not None
+
+    # Banking window title stops before any click is sent and emits caption handback.
+    items = pick([raw("Button", "Transfer", (100, 40, 80, 30))])
+    snap = Snapshot("HDFC NetBanking - Transfer", items)
+    c, shown = FakeControl(), []
+    model = Fake(replies=[json.dumps({"action": "click", "target": 1, "why": "click transfer"})])
+    a = ScreenAgent(model, shot, c, ScreenHooks(show=shown.append), settle_s=0,
+                    reader_factory=lambda: FakeReader(snap), sensitive_apps=defaults)
+    res = a.run("transfer funds")
+    assert res.startswith("handed back:") and "HDFC NetBanking" in res
+    assert c.calls == [] and model.seen == []
+    assert any(e.get("kind") == "handback" and "HDFC NetBanking" in e.get("app", "") for e in shown)
+
+    # Matching on process name catches generic window titles, and DoAgent hands back immediately.
+    proc_snap = Snapshot("Unlock Vault", items, process="keepassxc")
+    c2, shown2 = FakeControl(), []
+    a2 = ScreenAgent(Fake(replies=[json.dumps({"action": "click", "target": 1, "why": "click"})]),
+                     shot, c2, ScreenHooks(show=shown2.append), settle_s=0,
+                     reader_factory=lambda: FakeReader(proc_snap), sensitive_apps=cfg.sensitive_apps)
+    said = []
+    do_agent = DoAgent(
+        Fake(replies=['gui "unlock"\nsay "should not run"', 'done "ok"']),
+        Hooks(confirm=lambda _: False, say=said.append, gui=a2.run),
+        str(tmp_path / "data"),
+        cwd=str(tmp_path),
+        tree=FileTree(tmp_path / "data", [tmp_path]),
+    )
+    out = asyncio.run(do_agent.run("open vault"))
+    assert out.done and out.summary.startswith("handed back:") and c2.calls == []
+    assert len(said) == 1 and "handed back:" in said[0]
+
+
+def test_sensitive_app_categories_exact_process_and_foreground_switch():
+    from flitli.config import load
+    from flitli.screen.agent import match_sensitive_app
+
+    defaults = load().sensitive_apps
+    # Banking, password managers, and crypto wallets match; false positives do not.
+    assert match_sensitive_app("SBI NetBanking - Login", "", defaults) is not None
+    assert match_sensitive_app("1Password - Personal", "", defaults) is not None
+    assert match_sensitive_app("MetaMask Wallet", "", defaults) is not None
+    assert match_sensitive_app("Ledger Live - Portfolio", "", defaults) is not None
+    assert match_sensitive_app("Possibility Notes", "isbi-helper.exe", defaults) is None
+    assert match_sensitive_app("Kitemaker - Sprint", "KiteMaker.EXE", defaults) is None
+    # Exact executable matching is case-insensitive and normalizes .exe.
+    assert match_sensitive_app("Vault", "KeePassXC.EXE", defaults) is not None
+
+    # Foreground window switches mid-batch after step 1: step 2 must stop before clicking/typing.
+    items = pick([raw("Button", "Next", (50, 50, 60, 25)), raw("Edit", "Input", (50, 90, 80, 25))])
+    safe_snap = Snapshot("Notes", items, process="notepad.exe")
+    front_states = [("Notes", "notepad.exe"), ("Notes", "notepad.exe"), ("MetaMask", "chrome.exe")]
+    idx = {"n": 0}
+
+    def front():
+        i = min(idx["n"], len(front_states) - 1)
+        idx["n"] += 1
+        return front_states[i]
+
+    c = FakeControl()
+    batch = json.dumps({"actions": [
+        {"action": "click", "target": 1, "why": "click next"},
+        {"action": "type", "target": 2, "text": "secret seed", "why": "enter seed"},
+        {"action": "click", "target": 1, "why": "submit"},
+    ]})
+    a = ScreenAgent(Fake(replies=[batch]), shot, c, ScreenHooks(), settle_s=0,
+                    reader_factory=lambda: FakeReader(safe_snap), sensitive_apps=defaults, front_window=front)
+    res = a.run("fill form")
+    assert res.startswith("handed back:") and "MetaMask" in res
+    assert len(c.calls) == 1 and c.calls[0][0] == "click"  # stopped before typing or second click

@@ -47,7 +47,7 @@ def make_gui(cfg: Config, language: str, confirm: Callable[[str], bool],
         from ..llm import get_model
         from . import capture
         from .control import Windows
-        from .elements import Reader, foreground_title
+        from .elements import Reader, foreground_title, front_window
         from .watch import Watcher
 
         model = screen_model(cfg)
@@ -65,5 +65,6 @@ def make_gui(cfg: Config, language: str, confirm: Callable[[str], bool],
                         private_apps=cfg.private_apps or DEFAULT_PRIVATE_APPS,
                         screen_debug=cfg.screen_debug,
                         debug_dir=f"{cfg.data_dir}/debug" if cfg.screen_debug else "",
-                        front_title=foreground_title)
+                        front_title=foreground_title,
+                        sensitive_apps=cfg.sensitive_apps, front_window=front_window)
     return agent.run

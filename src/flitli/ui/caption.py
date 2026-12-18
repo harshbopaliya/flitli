@@ -107,6 +107,10 @@ class Caption:  # pragma: no cover - drawn on a canvas
         """Tell the user briefly when a screenshot was hidden or redacted."""
         self.say(note, accent=accent)
 
+    def show_handback(self, app: str, accent: str = "#ef5c8f") -> None:
+        """Show a plain-language caption when the agent stops at a sensitive app."""
+        self.say(f"Stopped at {app}", "Handed control back to you", accent=accent)
+
     def follow(self, x: float, y: float) -> None:
         if not self.shown:
             return

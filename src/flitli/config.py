@@ -181,8 +181,9 @@ class Config:
     screen_fast: str = ""  # optional small fast vendor:model for routine screen steps; "" = off
     screen_guard: bool = True  # second risk check for screen steps (rules-first, offline)
     screen_guard_model: str = ""  # optional small local vendor:model for guard second opinion
-    private_apps: tuple[str, ...] = ()  # empty = use screen.redact.DEFAULT_PRIVATE_APPS
+    private_apps: tuple[str, ...] = ()  # empty = use DEFAULT_PRIVATE_APPS
     screen_debug: bool = False  # never save screenshots to disk unless explicitly enabled
+    sensitive_apps: tuple[str, ...] = DEFAULT_PRIVATE_APPS
 
     def vendor(self, name: str) -> Vendor:
         name = ALIASES.get(name, name)
@@ -294,7 +295,7 @@ class Config:
 
 FIELDS = (
     "provider", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
-    "private_apps", "screen_debug", "voice_layer", "language", "data_dir", "max_turns",
+    "private_apps", "screen_debug", "sensitive_apps", "voice_layer", "language", "data_dir", "max_turns",
 )
 
 ENV_FILES = (Path(".env"), Path.home() / ".config" / "flitli" / ".env")
@@ -381,6 +382,10 @@ def load(path: str | Path | None = None, **overrides) -> Config:
         cfg.screen_debug = cfg.screen_debug.strip().lower() in {"1", "true", "yes", "on"}
     else:
         cfg.screen_debug = bool(cfg.screen_debug)
+    if isinstance(cfg.sensitive_apps, str):
+        cfg.sensitive_apps = tuple(p.strip() for p in cfg.sensitive_apps.split(",") if p.strip())
+    else:
+        cfg.sensitive_apps = tuple(str(p).strip() for p in cfg.sensitive_apps if str(p).strip())
     try:
         cfg.max_turns = int(cfg.max_turns)
     except (TypeError, ValueError):
@@ -388,3 +393,20 @@ def load(path: str | Path | None = None, **overrides) -> Config:
     if cfg.max_turns < 1:
         raise ConfigError("max_turns must be at least 1")
     return cfg
+
+
+def apply_sensitive_app_overrides(apps: tuple[str, ...], overrides: list[str] | tuple[str, ...]) -> tuple[str, ...]:
+    """Apply `--sensitive-app` additions (`foo` / `+foo`) or removals (`-foo`) for one run."""
+    current = list(apps)
+    for raw in overrides:
+        item = raw.strip()
+        if not item:
+            continue
+        if item.startswith("-"):
+            target = item[1:].strip().lower()
+            current = [a for a in current if a.lower() != target]
+        else:
+            name = item.lstrip("+").strip()
+            if name and all(a.lower() != name.lower() for a in current):
+                current.append(name)
+    return tuple(current)
