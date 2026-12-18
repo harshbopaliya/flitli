@@ -229,6 +229,20 @@ def test_sarvam_stt_request_and_language():
     assert b"saaras:v4" in seen["body"] and b"codemix" in seen["body"] and b"unknown" in seen["body"]
 
 
+def test_sarvam_stt_translates_to_english_by_default(monkeypatch):
+    def handler(req):
+        return httpx.Response(200, json={"transcript": "Open Notepad", "language_code": "gu-IN"})
+
+    monkeypatch.setenv("SARVAM_API_KEY", "k")
+    stt = make_stt("sarvam", load(), mock_client(handler))
+    heard = asyncio.run(stt.transcribe(pcm(1)))
+    assert stt.last_form["mode"] == "translate"
+    assert heard.text == "Open Notepad" and heard.language == "gu"  # the reply stays in Gujarati
+
+    monkeypatch.setenv("FLITLI_SARVAM_MODE", "transcribe")
+    assert make_stt("sarvam", load()).mode == "transcribe"
+
+
 def test_sarvam_stt_limits():
     with pytest.raises(STTError, match="30 seconds"):
         asyncio.run(SarvamSTT("k", "https://api.sarvam.ai").transcribe(pcm(31)))

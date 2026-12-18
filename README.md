@@ -167,7 +167,7 @@ The model writes one action per line (`run`, `app`, `browser`, `find`, `tree`, `
 | Writing the reply | All 22 scheduled languages and English | The model itself; for Bodo, Dogri, Kashmiri, Konkani, Maithili, Manipuri, Sanskrit, Santali and Sindhi it replies in English and Sarvam `sarvam-translate:v1` translates it (needs `SARVAM_API_KEY`) |
 | Speaking the reply (`--speak`) | Bengali, English, Gujarati, Hindi, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, Telugu | Sarvam Bulbul, or Gemini Live `gemini-4-live` / OpenAI live `gpt-realtime` (also Urdu, not Odia); other languages are printed |
 
-`flitli languages` lists them. `--language ta` fixes the language instead of detecting it. `FLITLI_SARVAM_MODE=codemix` keeps Hinglish as spoken (also `translit`, `verbatim`, `translate`). `FLITLI_SARVAM_SPEAKER` picks the voice.
+`flitli languages` lists them. `--language ta` fixes the language instead of detecting it. Sarvam turns speech into English text for the model, and the reply still comes back in the language you spoke. `FLITLI_SARVAM_MODE=transcribe` keeps your own words instead, for example to dictate a note in Gujarati (also `codemix` for Hinglish, `translit`, `verbatim`). `FLITLI_SARVAM_SPEAKER` picks the voice.
 
 ## Models
 

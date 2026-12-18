@@ -23,6 +23,9 @@ from .audio import RATE, seconds, to_wav
 
 SARVAM_MODEL = "saaras:v4"
 SARVAM_MODES = ("transcribe", "codemix", "translit", "verbatim", "translate")
+# Speech in any language arrives as English text, which every model plans best in.
+# The language heard is still reported, so the reply goes back in that language.
+SARVAM_DEFAULT_MODE = "translate"
 SARVAM_MAX_SECONDS = 30.0
 
 
@@ -42,13 +45,13 @@ class SarvamSTT:
     base_url: str
     model: str = SARVAM_MODEL
     language: str = ""
-    mode: str = "transcribe"
+    mode: str = SARVAM_DEFAULT_MODE
     client: httpx.AsyncClient | None = None
     last_form: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.model = self.model or SARVAM_MODEL
-        self.mode = (self.mode or "transcribe").lower()
+        self.mode = (self.mode or SARVAM_DEFAULT_MODE).lower()
         if self.mode not in SARVAM_MODES:
             raise ConfigError(f"unknown Sarvam mode {self.mode!r}; use one of {', '.join(SARVAM_MODES)}")
 
