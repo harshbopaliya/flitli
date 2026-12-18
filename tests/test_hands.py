@@ -411,13 +411,75 @@ def test_browser_profile_flags_and_consent(tmp_path, monkeypatch):
     assert called == [(["open", "https://mail.example"], {"auto_connect": True, "cdp": ""})]
 
 
-def test_app_catalog_lookup():
+def test_app_catalog_lookup(monkeypatch):
     from flitli.hands import apps
 
     assert apps.lookup("soffice").name == "libreoffice"
     assert apps.lookup("Godot").name == "godot"
+    expected = {
+        "obs-websocket": ("obs-cmd", "obs-cli", "obsws"),
+        "msoffice": ("microsoft-office", "word", "excel", "powerpoint", "winword", "powerpnt"),
+        "tally": ("tallyprime", "tally-erp9"),
+        "photoshop": ("ps", "adobe-photoshop"),
+        "zoom": ("zoom.us",),
+        "whatsapp": (),
+        "curl": (),
+        "yt-dlp": ("ytdlp",),
+        "tesseract": (),
+        "calibre": ("ebook-convert",),
+        "handbrake": ("handbrakecli",),
+    }
+    for name, aliases in expected.items():
+        entry = apps.lookup(name)
+        assert entry is not None and entry.name == name
+        assert entry.what and entry.example and entry.commands
+        for alias in aliases:
+            assert apps.lookup(alias).name == name
+
+    # No duplicate names or aliases across CATALOG.
+    seen: set[str] = set()
+    for entry in apps.CATALOG:
+        keys = (entry.name, *entry.aliases)
+        assert len(keys) == len(set(keys))
+        assert not (seen & set(keys))
+        seen.update(keys)
+
+    # Installed new apps appear in the planner description.
+    monkeypatch.setattr(apps.shutil, "which", lambda cmd: f"/fake/{cmd}" if cmd in {"tally", "zoom"} else None)
+    monkeypatch.setattr(apps, "_platform_globs", lambda app: ())
+    found = apps.installed()
+    assert found == {"tally": "/fake/tally", "zoom": "/fake/zoom"}
+    prompt_block = apps.describe(found)
+    assert "app tally " in prompt_block and "app zoom " in prompt_block
+
     res = apps.run("nope", [])
     assert res.code == 2
+
+
+def test_app_risky_commands_require_confirmation(tmp_path, monkeypatch):
+    from flitli.hands import apps
+
+    called = []
+    monkeypatch.setattr(
+        apps, "run",
+        lambda name, args, cwd=None: called.append((name, args)) or apps.ShellResult(name, 0, "ok"),
+    )
+    agent, _, _, asked = _agent(
+        tmp_path,
+        [
+            'app curl -fsSL https://example.com -o page.html',
+            'app yt-dlp https://example.com/watch?v=1',
+            'app winget install vlc',
+            'app curl -fsSL https://example.com',
+            'done "ok"',
+        ],
+        confirm=False,
+    )
+    out = asyncio.run(agent.run("download"))
+    assert out.done
+    assert len(asked) == 3
+    # Only the read-only curl (no -o/-O) ran when confirmations were declined.
+    assert called == [("curl", ["-fsSL", "https://example.com"])]
 
 
 def test_compact_keeps_recent_results_whole():

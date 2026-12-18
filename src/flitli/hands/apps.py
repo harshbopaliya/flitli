@@ -31,6 +31,7 @@ class AppCLI:
 PF = os.environ.get("ProgramFiles", r"C:\Program Files")
 PF86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
 LOCAL = os.environ.get("LOCALAPPDATA", "")
+APPDATA = os.environ.get("APPDATA", "")
 
 CATALOG: tuple[AppCLI, ...] = (
     AppCLI(
@@ -95,6 +96,65 @@ CATALOG: tuple[AppCLI, ...] = (
            windows=(rf"{PF}\VideoLAN\VLC\vlc.exe",), mac=("/Applications/VLC.app/Contents/MacOS/VLC",)),
     AppCLI("obs", "Screen recording and streaming: start recording from the CLI", '--startrecording --minimize-to-tray', ("obs", "obs64"),
            windows=(rf"{PF}\obs-studio\bin\64bit\obs64.exe",), mac=("/Applications/OBS.app/Contents/MacOS/OBS",)),
+    AppCLI(
+        "obs-websocket", "OBS WebSocket: switch scenes, start/stop streaming or recording, mute sources over WebSocket",
+        'scene switch "Main"', ("obs-cmd", "obs-cli"),
+        windows=(rf"{LOCAL}\Programs\obs-cmd\obs-cmd.exe",),
+        aliases=("obs-cmd", "obs-cli", "obsws"),
+    ),
+    AppCLI(
+        "msoffice", "Microsoft Office (Word/Excel/PowerPoint): open files or automate via PowerShell COM (New-Object -ComObject Word.Application)",
+        '/t "C:/Users/me/Documents/report.docx"', ("winword", "excel", "powerpnt"),
+        windows=(
+            rf"{PF}\Microsoft Office\root\Office*\WINWORD.EXE",
+            rf"{PF86}\Microsoft Office\root\Office*\WINWORD.EXE",
+            rf"{PF}\Microsoft Office\Office*\WINWORD.EXE",
+        ),
+        mac=("/Applications/Microsoft Word.app/Contents/MacOS/Microsoft Word",),
+        aliases=("microsoft-office", "word", "excel", "powerpoint", "winword", "powerpnt"),
+    ),
+    AppCLI(
+        "tally", "TallyPrime accounting: launch company data or integrate XML/HTTP vouchers on port 9000",
+        '/NOINIT /DATA:"C:/TallyPrime/Data"', ("tally", "tallyprime"),
+        windows=(
+            rf"{PF}\TallyPrime\tally.exe",
+            rf"{PF86}\TallyPrime\tally.exe",
+            rf"{PF}\Tally.ERP9\tally.exe",
+            r"C:\TallyPrime\tally.exe",
+            r"C:\Tally.ERP9\tally.exe",
+        ),
+        aliases=("tallyprime", "tally-erp9"),
+    ),
+    AppCLI(
+        "photoshop", "Adobe Photoshop: run ExtendScript (.jsx) automation scripts to batch-edit, resize and export",
+        '"C:/Users/me/scripts/export.jsx"', ("photoshop",),
+        windows=(rf"{PF}\Adobe\Adobe Photoshop *\Photoshop.exe",),
+        mac=("/Applications/Adobe Photoshop */Adobe Photoshop *.app/Contents/MacOS/Adobe Photoshop *",),
+        aliases=("ps", "adobe-photoshop"),
+    ),
+    AppCLI(
+        "zoom", "Zoom meetings: launch or join a meeting directly with a zoommtg:// URL",
+        '--url="zoommtg://zoom.us/join?confno=1234567890"', ("zoom",),
+        windows=(rf"{APPDATA}\Zoom\bin\Zoom.exe", rf"{PF}\Zoom\bin\Zoom.exe", rf"{PF86}\Zoom\bin\Zoom.exe"),
+        mac=("/Applications/zoom.us.app/Contents/MacOS/zoom.us",),
+        linux=("/usr/bin/zoom", "/opt/zoom/zoom"),
+        aliases=("zoom.us",),
+    ),
+    AppCLI(
+        "whatsapp", "WhatsApp Desktop: open a chat or prefill a message using a whatsapp:// deep link",
+        '"whatsapp://send?phone=919876543210&text=Namaste"', ("whatsapp",),
+        windows=(rf"{LOCAL}\WhatsApp\WhatsApp.exe", rf"{PF}\WindowsApps\*WhatsAppDesktop*\WhatsApp.exe"),
+        mac=("/Applications/WhatsApp.app/Contents/MacOS/WhatsApp",),
+    ),
+    AppCLI("curl", "HTTP client: fetch URLs, download files, call REST APIs", '-fsSL https://example.com -o page.html', ("curl",)),
+    AppCLI("yt-dlp", "Download video or extract audio from web links", '-x --audio-format mp3 "https://example.com/watch?v=1"', ("yt-dlp",), aliases=("ytdlp",)),
+    AppCLI("tesseract", "OCR: extract printed text from images in Hindi, Tamil, English and more", 'scan.png out -l hin+eng', ("tesseract",),
+           windows=(rf"{PF}\Tesseract-OCR\tesseract.exe",)),
+    AppCLI("calibre", "Ebooks: convert EPUB, MOBI, AZW3, HTML and PDF with ebook-convert", 'book.epub book.pdf', ("ebook-convert",),
+           windows=(rf"{PF}\Calibre2\ebook-convert.exe",), mac=("/Applications/calibre.app/Contents/MacOS/ebook-convert",),
+           aliases=("ebook-convert",)),
+    AppCLI("handbrake", "Video transcoding: compress and convert videos to MP4/MKV", '-i input.mov -o output.mp4 --preset="Fast 1080p30"', ("HandBrakeCLI", "handbrake-cli"),
+           windows=(rf"{PF}\HandBrake\HandBrakeCLI.exe",), aliases=("handbrakecli",)),
 )
 
 

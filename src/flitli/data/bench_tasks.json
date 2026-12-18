@@ -1,0 +1,43 @@
+[
+  {
+    "name": "greeting",
+    "task": "Say hello in Hindi",
+    "fake_replies": [
+      "say \"नमस्ते!\"",
+      "done \"Said hello.\""
+    ]
+  },
+  {
+    "name": "find-files",
+    "task": "Find PDF files in Documents",
+    "fake_replies": [
+      "find \"*.pdf\"",
+      "done \"Checked the folder index.\""
+    ]
+  },
+  {
+    "name": "write-file",
+    "task": "Create a hello.py script",
+    "fake_replies": [
+      "write \"hello.py\" <<EOF\nprint(\"hello\")\nEOF",
+      "done \"Created hello.py.\""
+    ]
+  },
+  {
+    "name": "spoken-task",
+    "task": "Check the current folder listing",
+    "speech": true,
+    "fake_replies": [
+      "tree \".\"",
+      "done \"Listed the folder.\""
+    ]
+  },
+  {
+    "name": "gui-step",
+    "task": "Click the Save button in the open window",
+    "fake_replies": [
+      "gui \"Click Save\"",
+      "done \"Clicked Save.\""
+    ]
+  }
+]

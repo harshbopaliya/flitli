@@ -12,12 +12,14 @@ from .base import ChatModel, Message, ModelError, Usage, closest_model, scrub
 from .fake import Fake
 from .gemini import Gemini
 from .openai_chat import OpenAIChat
+from .pricing import cost_inr, format_inr, lookup_price
 from .router import Router
 from .sarvam import Sarvam
 
 __all__ = [
     "ChatModel", "Message", "ModelError", "Router", "Usage",
-    "closest_model", "get_model", "list_configured_models",
+    "closest_model", "cost_inr", "format_inr", "get_model",
+    "list_configured_models", "lookup_price",
 ]
 
 ADAPTERS = {"openai": OpenAIChat, "anthropic": Anthropic, "gemini": Gemini, "sarvam": Sarvam, "azure": Azure}

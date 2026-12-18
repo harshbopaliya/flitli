@@ -87,6 +87,8 @@ To let it use websites, install [agent-browser](https://github.com/vercel-labs/a
 
 No key yet? `flitli do --provider fake "hi"` runs a scripted demo with no network.
 
+Want to benchmark step latency offline? Run `flitli bench --dry-run` (or save JSON with `--output run1.json` and compare two runs with `flitli bench --compare run1.json run2.json`).
+
 ## Search local files offline
 
 Search file and folder names without a model, API key or internet connection.
@@ -146,13 +148,13 @@ flowchart LR
 The model writes one action per line (`run`, `app`, `browser`, `find`, `tree`, `ask`, `say`, `done`). Each action runs, its result goes back to the model as text, and the loop continues until the task is done:
 
 1. **Shell commands** (PowerShell on Windows, sh on macOS and Linux) for files, folders, settings and code.
-2. **An app's own command line.** `src/flitli/hands/apps.py` finds LibreOffice, Godot, Blender, VS Code, Inkscape, GIMP, ffmpeg, ImageMagick, pandoc, 7-Zip, VLC, OBS, git, Python, Node, winget and Homebrew when they are installed.
+2. **An app's own command line.** `src/flitli/hands/apps.py` finds LibreOffice, Microsoft Office, Tally, Godot, Blender, VS Code, Inkscape, GIMP, Photoshop, ffmpeg, ImageMagick, pandoc, 7-Zip, VLC, OBS, OBS WebSocket, Zoom, WhatsApp, curl, yt-dlp, Tesseract, Calibre, HandBrake, git, Python, Node, winget and Homebrew when they are installed.
 3. **The browser** through [agent-browser](https://github.com/vercel-labs/agent-browser): the page comes back as text with a reference for each element, so the model clicks `@e3` instead of reading a screenshot.
 4. **The screen**, only for what none of the above can reach. Flitli reads the front window's buttons and fields from Windows UI Automation (about 50 ms) and the model answers "click #12", so most steps need no screenshot; a picture is sent only when the list is not enough. Plain commands such as "scroll down" or "ctrl s dabao" run at once with no model call. Pass `--dry-run` to `flitli do` or `flitli live` to plan and highlight screen steps without clicking or typing. Flitli also watches the screen live (several frames a second, compared in a few milliseconds), shows the model the newest frame once the screen settles, and runs each step the moment the model has written it, even mid-answer. The butterfly flies to each spot first; risky steps ask you; moving the mouse or pressing Esc twice stops it.
 
 **It knows your folders.** An index of your Desktop, Documents, Downloads and other common folders is saved in `~/.flitli/filetree.json` with file sizes, types and modification times, and updated incrementally when folders change or after an hour, so "my resume" or "photos from yesterday" is one lookup. The index stays on your computer; only matching paths go to the model.
 
-**It keeps going when the network does not.** Rate limits, overloaded servers and dropped connections are retried up to three times. Long tasks keep the latest results whole and shorten older ones, and a model that keeps repeating the same steps is stopped. Each task ends with the number of steps and tokens used.
+**It keeps going when the network does not.** Rate limits, overloaded servers and dropped connections are retried up to three times. Long tasks keep the latest results whole and shorten older ones, and a model that keeps repeating the same steps is stopped. Each task ends with the number of steps, tokens used, and estimated cost in rupees (`Cost: ₹...`).
 
 **It asks first.** Commands that delete, overwrite, install or uninstall software, run code downloaded from the internet, change system settings, stop programs or publish wait for your yes, screen steps pass through an offline second risk check (`screen/guard.py`, `screen_guard = true`), and the model is told to ask before anything that sends, posts, buys or pays. Answer `y`, `yes`, `haan` or `हाँ`.
 
@@ -207,7 +209,7 @@ Nothing else: no telemetry, and no screenshots unless a step needs the screen ag
 
 ```
 src/flitli/
-  cli.py          the flitli command: do, live, search, models, doctor, languages
+  cli.py          the flitli command: do, live, search, bench, models, doctor, languages
   config.py       settings, providers and their keys
   languages.py    22 Indian languages and their codes
   llm/            one small adapter per API format (OpenAI-style, Claude, Gemini, Sarvam, Azure)

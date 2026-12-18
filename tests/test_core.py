@@ -403,4 +403,65 @@ def test_plain_flitli_is_interactive(monkeypatch, capsys):
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
     assert cli.main(["--provider", "fake"]) == 0
     out = capsys.readouterr().out
-    assert "tell me what to do" in out and "first" in out and "steps in" in out
+    assert "tell me what to do" in out and "first" in out and "steps in" in out and "Cost: ₹0.00" in out
+
+
+# ------------------------------------------------------------------- pricing
+def test_pricing_lookup_and_inr_math(monkeypatch):
+    from flitli.llm.pricing import cost_inr, format_inr, lookup_price
+
+    assert lookup_price("ollama:qwen3").input_per_m == 0.0
+    assert lookup_price("fake:demo").input_per_m == 0.0
+    assert lookup_price("openrouter:anthropic/claude-sonnet-5-5").output_per_m == 10.0
+    assert lookup_price("anthropic:claude-sonnet-4-5-20250929").input_per_m == 3.0
+    assert lookup_price("openai:o3-mini").input_per_m == 1.10
+    assert lookup_price("openai:o3-mini-2025-01-31").output_per_m == 4.40
+    assert lookup_price("openai:o3-ultra") is None
+    assert lookup_price("openai:unknown-custom-model") is None
+
+    monkeypatch.setenv("FLITLI_INR_PER_USD", "100")
+    # gpt-6.1-terra: 1.00/M uncached, 0.05/M cached, 5.00/M output
+    # 200k total in (100k cached + 100k uncached) + 10k out = 0.10 + 0.005 + 0.05 = $0.155 -> ₹15.50
+    amount = cost_inr("openai:gpt-6.1-terra", 200_000, 10_000, cached_tokens=100_000)
+    assert amount == pytest.approx(15.5)
+    assert format_inr(amount) == "₹15.50"
+    # Sarvam is natively priced in INR regardless of FLITLI_INR_PER_USD, and ignores cached discount
+    assert cost_inr("sarvam:sarvam-105b", 100_000, 20_000, cached_tokens=50_000) == pytest.approx(1.5)
+    assert format_inr(0.42) == "₹0.42"
+    assert format_inr(0.0034) == "₹0.0034"
+    assert format_inr(0.0) == "₹0.00"
+
+
+def test_cli_prints_rupee_cost_for_paid_model(monkeypatch, tmp_path, capsys):
+    import asyncio
+
+    from flitli.hands import filetree
+    from flitli.hands.agent import DoAgent, Hooks
+    from flitli.hands.filetree import FileTree
+    from flitli.llm import Fake, pricing
+
+    monkeypatch.setenv("FLITLI_INR_PER_USD", "85")
+    monkeypatch.setattr(filetree, "default_roots", lambda: [tmp_path])
+
+    class PricedFake(Fake):
+        @property
+        def name(self):
+            return "openai:gpt-6.1-terra"
+
+        async def stream(self, messages, max_tokens=1500):
+            self.usage.input_tokens = 1_000
+            self.usage.output_tokens = 200
+            yield self.replies.pop(0)
+
+    priced = PricedFake(replies=['done "ok"'])
+    agent = DoAgent(priced, Hooks(confirm=lambda _: False, say=lambda _: None), str(tmp_path / "data"),
+                    cwd=str(tmp_path), tree=FileTree(tmp_path / "data", [tmp_path]))
+    out = asyncio.run(agent.run("hi"))
+    expected = pricing.cost_inr("openai:gpt-6.1-terra", 1_000, 200)
+    assert out.cost_inr == pytest.approx(expected)
+
+    monkeypatch.setattr("flitli.llm.get_model", lambda spec, cfg: PricedFake(replies=['done "ok"']))
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-1234567890")
+    assert cli.main(["do", "--provider", "openai:gpt-6.1-terra", "--cwd", str(tmp_path), "hi"]) == 0
+    stdout = capsys.readouterr().out
+    assert f"Cost: {pricing.format_inr(expected)}" in stdout

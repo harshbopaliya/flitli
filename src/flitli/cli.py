@@ -137,8 +137,12 @@ def run_task(args, cfg: Config, task: str) -> int:
         print(f"error: {friendly(exc)}", file=sys.stderr)
         return 1
     if not args.quiet:
+        from .llm.pricing import format_inr
+
         tokens = f", {outcome.input_tokens:,} tokens in / {outcome.output_tokens:,} out" if outcome.input_tokens else ""
         print(f"({len(outcome.steps)} steps in {outcome.turns} turns{tokens})")
+        if outcome.cost_inr is not None:
+            print(f"Cost: {format_inr(outcome.cost_inr)}")
     if not outcome.done:
         print(outcome.summary)
         return 1
@@ -334,6 +338,24 @@ def cmd_models(args) -> int:
     return 1 if all(status == "error" for _, status, _ in results) else 0
 
 
+def cmd_bench(args) -> int:
+    from . import bench
+
+    cfg = load(args.config, provider=args.provider)
+    try:
+        return bench.bench_main(
+            cfg,
+            dry_run=args.dry_run,
+            tasks_path=args.tasks,
+            output_path=args.output,
+            use_json=args.json,
+            compare_paths=args.compare,
+        )
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
 def cmd_languages(args) -> int:
     from .voice.tts import VOICES
 
@@ -410,6 +432,16 @@ def build_parser() -> argparse.ArgumentParser:
     mods.add_argument("--json", action="store_true", help="print the model list as JSON")
     mods.add_argument("--config", help="config file (default ~/.config/flitli/config.toml)")
     mods.set_defaults(func=cmd_models)
+
+    bn = sub.add_parser("bench", help="measure seconds per step across a benchmark task list")
+    bn.add_argument("--dry-run", action="store_true", help="run offline using scripted fake replies (no API key)")
+    bn.add_argument("--tasks", help="path to a JSON task list (default: bundled bench_tasks.json)")
+    bn.add_argument("-o", "--output", help="save benchmark results as JSON")
+    bn.add_argument("--json", action="store_true", help="print benchmark results as JSON")
+    bn.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"), help="compare two saved benchmark JSON files")
+    bn.add_argument("--provider", help="model to benchmark, e.g. anthropic:claude-sonnet-5-5")
+    bn.add_argument("--config", help="config file (default ~/.config/flitli/config.toml)")
+    bn.set_defaults(func=cmd_bench)
     return p
 
 

@@ -27,6 +27,7 @@ from typing import Callable
 
 from .. import languages
 from ..llm.base import Message
+from ..llm.pricing import cost_inr
 from . import apps, browser, shell
 from .filetree import FileTree, user_folders
 
@@ -132,6 +133,23 @@ def split_args(rest: str) -> list[str]:
         return rest.split()
 
 
+def _app_needs_confirmation(app_name: str, args: list[str], raw_arg: str) -> str | None:
+    """Confirm risky shell patterns or file-downloading app invocations before running."""
+    why = shell.needs_confirmation(raw_arg)
+    if why:
+        return why
+    low = app_name.lower()
+    if low == "curl" and any(
+        a in ("-o", "--output", "-O", "--remote-name", "-T", "--upload-file")
+        or a.startswith(("-o", "--output=", "--upload-file="))
+        for a in args
+    ):
+        return "downloads or overwrites a file"
+    if low in ("yt-dlp", "ytdlp") and not ({"-s", "--simulate", "-j", "--dump-json", "-F", "--list-formats"} & set(args)):
+        return "downloads media files from a URL"
+    return None
+
+
 @dataclass
 class Hooks:
     confirm: Callable[[str], bool]  # question -> the user's yes
@@ -148,6 +166,8 @@ class Outcome:
     steps: list[str] = field(default_factory=list)
     input_tokens: int = 0
     output_tokens: int = 0
+    cached_tokens: int = 0
+    cost_inr: float | None = None
 
 
 def compact(messages: list[Message], full_turns: int = FULL_TURNS, keep_chars: int = OLD_RESULT_CHARS) -> list[Message]:
@@ -265,6 +285,9 @@ class DoAgent:
             parts = split_args(arg)
             if not parts:
                 return "app needs a name, e.g. app libreoffice --headless --convert-to pdf file.docx"
+            why = _app_needs_confirmation(parts[0], parts[1:], arg)
+            if why and not self.hooks.confirm(f"This app command {why}:\n  app {arg}\nRun it?"):
+                return "the user said no; do not run it. Find another way or ask what they want."
             return apps.run(parts[0], parts[1:], cwd=self.cwd).text()
         if verb == "browser":
             args = split_args(arg)
@@ -320,17 +343,33 @@ class DoAgent:
                                has_screen=self.hooks.gui is not None)
         messages = [Message("system", system), Message("user", task)]
         recent: list[tuple[str, ...]] = []
+        cost_known = True
+        total_cost = 0.0
         for turn in range(1, self.max_turns + 1):
             out.turns = turn
             reply = ""
             usage = getattr(self.provider, "usage", None)
             if usage is not None:  # count this request only
                 usage.input_tokens = usage.output_tokens = 0
+                if hasattr(usage, "cached_tokens"):
+                    usage.cached_tokens = 0
             async for chunk in self.provider.stream(compact(messages), max_tokens=MAX_REPLY_TOKENS):
                 reply += chunk
+            usage = getattr(self.provider, "usage", None)
             if usage is not None:
-                out.input_tokens += usage.input_tokens
-                out.output_tokens += usage.output_tokens
+                turn_in = usage.input_tokens
+                turn_out = usage.output_tokens
+                turn_cached = getattr(usage, "cached_tokens", 0)
+                out.input_tokens += turn_in
+                out.output_tokens += turn_out
+                out.cached_tokens += turn_cached
+                active = getattr(self.provider, "last", None) or self.provider
+                turn_cost = cost_inr(getattr(active, "name", ""), turn_in, turn_out, turn_cached)
+                if turn_cost is None:
+                    cost_known = False
+                else:
+                    total_cost += turn_cost
+                out.cost_inr = total_cost if cost_known else None
             actions = parse(reply)[:MAX_ACTIONS_PER_TURN]
             messages.append(Message("assistant", reply))
             signature = tuple(a.raw for a in actions)

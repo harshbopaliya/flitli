@@ -386,7 +386,12 @@ class Live:
         if self._stopped.is_set():
             self.post(("state", "idle", "Stopped", "Nothing more will run"))
         elif outcome.done:
-            self.post(("state", "done", replies.text(outcome.summary), f"{len(outcome.steps)} steps"))
+            from .llm.pricing import format_inr
+
+            detail = f"{len(outcome.steps)} steps"
+            if outcome.cost_inr is not None and outcome.cost_inr > 0:
+                detail += f" · {format_inr(outcome.cost_inr)}"
+            self.post(("state", "done", replies.text(outcome.summary), detail))
         else:
             self.post(("state", "error", "Couldn't finish", outcome.summary))
 
