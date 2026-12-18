@@ -177,7 +177,9 @@ GUI_OFF = """only when nothing above can do it. No screen agent is running now: 
 def system_prompt(language: str, found_apps: dict[str, str], has_browser: bool, tree_summary: str, cwd: str,
                   has_screen: bool = False) -> str:
     lang = languages.name(language) if language else (
-        "the language the user writes in, in the same script (romanized Gujarati or Hindi stays romanized)")
+        "the same language and the same script as the user's own message (first work out which language it is; "
+        "English when it is in English; an Indian language typed in Latin letters is answered in that language, "
+        "in Latin letters)")
     os_name = f"{platform.system()} {platform.release()}"
     return f"""You are Flitli, an agent that does tasks on the user's computer for people who are not technical.
 They only see the result. Do the task with as few steps as possible.

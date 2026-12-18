@@ -595,3 +595,4 @@ def test_agent_prompt_announces_first_and_shows_programs_in_vs_code():
     assert "Gujarati" in text
     unknown = system_prompt("", {}, False, "", ".")
     assert "same script" in unknown
+    assert "English when it is in English" in unknown
