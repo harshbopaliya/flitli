@@ -119,9 +119,9 @@ def typing_reveal(text: str, elapsed: float, cps: float = 40.0) -> str:
 
 
 # ---------------------------------------------------------------- gems
-# Jewel colours for the sparkle trail and click bursts: emerald first, so the
-# trail starts in the arrow's own green.
-GEM_COLORS = ("#22d37a", "#3aa0ff", "#ff4d8d", "#b06bff", "#ffc83d", "#2ee6d6")
+# Colours of the sparkle trail, click bursts and working sparkles: the
+# butterfly's own, starting with the pink it shares with the arrow.
+GEM_COLORS = ("#ef5c8f", "#ffb62b", "#f9b9cb", "#b80f49", "#ffe09a", "#f07c00")
 
 
 def gem_color(i: int) -> str:
@@ -152,6 +152,29 @@ def burst(t: float, n: int = 6, reach: float = 26.0) -> list[tuple[float, float,
     size = 4.5 * (1.0 - t)
     return [(reach * eased * math.cos(2 * math.pi * k / n - math.pi / 2),
              reach * eased * math.sin(2 * math.pi * k / n - math.pi / 2), size) for k in range(n)]
+
+
+def star_points(cx: float, cy: float, r: float, spin: float = 0.0) -> list[float]:
+    """A four-pointed sparkle centred on (cx, cy), as a flat point list."""
+    out: list[float] = []
+    for k in range(8):
+        rr = r if k % 2 == 0 else r * 0.3
+        a = spin + k * math.pi / 4 - math.pi / 2
+        out += [cx + rr * math.cos(a), cy + rr * math.sin(a)]
+    return out
+
+
+def sparkles(now: float, n: int = 10, period: float = 1.5) -> list[tuple[float, float, float]]:
+    """Fairy dust around the arrow and butterfly while the agent works:
+    (dx, dy, size) for n sparkles. Each one pops up on a slowly turning ring,
+    drifts up, shrinks to nothing and starts again, out of step with the rest."""
+    out = []
+    for i in range(n):
+        t = (now / period + i / n) % 1.0
+        a = 2 * math.pi * i * 0.382 + now * 0.9  # golden-angle steps spread them evenly
+        reach = 0.8 + 0.35 * t
+        out.append((40 * reach * math.cos(a), 34 * reach * math.sin(a) - 12 * t, 8.0 * math.sin(math.pi * t)))
+    return out
 
 
 def park_spot(rect: tuple[int, int, int, int]) -> tuple[float, float]:

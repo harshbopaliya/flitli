@@ -30,7 +30,7 @@ from importlib import resources
 from .ui import effects as fx
 from .ui.caption import Caption
 from .ui.glow import EdgeGlow
-from .ui.pointer import GREEN, AgentPointer
+from .ui.pointer import PINK, AgentPointer
 from .ui.stage import Stage
 from .voice.audio import RATE
 
@@ -57,7 +57,6 @@ FLASH_S = 2.5  # how long the done / error ring stays
 TICK_MS = 40
 FAST_MS = 16  # the animation loop, while the stage is visible
 HEARD_S = 3.0  # how long "You said ..." stays
-PINK = "#ef5c8f"
 ORANGE = "#f07c00"
 WORKING = ("hearing", "thinking", "acting", "speaking", "asking")  # the arrow stays on screen
 PARK_EVERY_S = 0.4  # how often the resting arrow checks which window is in front
@@ -238,7 +237,7 @@ class Overlay:  # pragma: no cover - a window
         self._ui(self.pointer.land)
 
     def _park(self, force: bool = False) -> None:
-        """Keep the green arrow on screen while the agent works without
+        """Keep the arrow on screen while the agent works without
         clicking (thinking, running a command, speaking): it rests over the
         window in front and flies to each new window as it opens."""
         if self.stage is None or self.pointer is None:
@@ -343,15 +342,15 @@ class Overlay:  # pragma: no cover - a window
                 self._say(title, detail, ORANGE)
         elif kind == "thinking":
             self._park()
-            self._say(title or "Thinking…", accent=GREEN)
+            self._say(title or "Thinking…", accent=PINK)
         elif kind == "acting":
             self._park()
             if time.monotonic() - self.last_show > 1.5:
-                self._say(title or "Working", accent=GREEN)
+                self._say(title or "Working", accent=PINK)
         elif kind == "speaking":
             self._park()
             if title:
-                self._say(title, accent=GREEN)
+                self._say(title, accent=PINK)
 
     # ------------------------------------------------------------ input
     def _on_press(self, event) -> None:
@@ -472,6 +471,8 @@ class Overlay:  # pragma: no cover - a window
         self.kind = kind
         self.flash_until = time.monotonic() + FLASH_S if kind in ("done", "error") else 0.0
         self._glow_for(kind)
+        if self.pointer is not None:
+            self.pointer.working = kind in WORKING and kind != "asking"  # still while it waits for an answer
 
     def _wings(self, kind: str) -> None:
         """Beat the wings: faster while working, with the voice while listening."""
