@@ -225,81 +225,18 @@ tests/            offline tests: python -m pytest
 
 ## Roadmap and open issues
 
-This is what we are building next. Each item is a good first issue or a bigger project; comment on the matching [GitHub issue](https://github.com/harshbopaliya/flitli/issues) or open one before you start, so two people do not build the same thing.
+The full plan, with the state of each issue and what "finished" means, is in **[ROADMAP.md](ROADMAP.md)**. In short:
 
-### Up next: a faster, safer screen agent
-These 25 issues come from studying how OpenAI Skydive and the open-source agents OpenSky, Open Skydive and Freefall work. Model thinking takes most of each step's time, so most of this work is about making fewer, smaller and earlier model calls.
+| Stage | What you get |
+|---|---|
+| 0. Finish what is open | Open pull requests and known bugs |
+| 1. Fast and dependable (v0.4) | First step in under 2 seconds, and a real-world test suite |
+| 2. Talk to it like a person (v0.5) | Interrupt, correct and question Flitli while it works |
+| 3. Safe enough to trust (v0.6) | Pause and stop, a list of steps, undo, full cost |
+| 4. Anyone can install it (v0.7) | One-click installer, setup in your language, voice-only use |
+| 5. More places, more skills | macOS, Linux, Android, offline speech, guide mode |
 
-**Speed and perception**
-- [ ] [#37](https://github.com/harshbopaliya/flitli/issues/37) Start speech-to-text and planning before the user stops speaking
-- [ ] [#38](https://github.com/harshbopaliya/flitli/issues/38) Update the screen element list live from UI Automation events
-- [ ] [#39](https://github.com/harshbopaliya/flitli/issues/39) Prompt caching for Claude and OpenAI requests
-- [ ] [#40](https://github.com/harshbopaliya/flitli/issues/40) Send routine screen steps to a small fast model first
-- [ ] [#41](https://github.com/harshbopaliya/flitli/issues/41) A timing benchmark that reports seconds per step
-
-**On-screen experience**
-- [ ] [#42](https://github.com/harshbopaliya/flitli/issues/42) Status pill with Stop, Pause and step count
-- [ ] [#43](https://github.com/harshbopaliya/flitli/issues/43) Action trace panel of finished steps
-- [ ] [#44](https://github.com/harshbopaliya/flitli/issues/44) Guide mode that points and explains without clicking
-- [ ] [#45](https://github.com/harshbopaliya/flitli/issues/45) Multiple monitors for the pointer and screenshots
-- [ ] [#46](https://github.com/harshbopaliya/flitli/issues/46) Highlight the target box before each click
-
-**Voice and languages**
-- [ ] [#47](https://github.com/harshbopaliya/flitli/issues/47) Stop the agent when the user starts speaking (barge-in)
-- [ ] [#48](https://github.com/harshbopaliya/flitli/issues/48) Keep the live voice session open during a task
-- [ ] [#49](https://github.com/harshbopaliya/flitli/issues/49) Instant reflex commands for all 22 Indian languages
-- [ ] [#50](https://github.com/harshbopaliya/flitli/issues/50) Tamil and Urdu speech fallback when Gemini Live fails
-- [ ] [#51](https://github.com/harshbopaliya/flitli/issues/51) Narrate each step aloud in the user's language, with mute
-
-**Safety and privacy**
-- [ ] [#52](https://github.com/harshbopaliya/flitli/issues/52) Black out passwords and private apps in screenshots before upload
-- [ ] [#53](https://github.com/harshbopaliya/flitli/issues/53) Stop at sensitive apps and hand control back
-- [ ] [#54](https://github.com/harshbopaliya/flitli/issues/54) Dry-run mode that shows screen steps without clicking
-- [ ] [#55](https://github.com/harshbopaliya/flitli/issues/55) A fast second risk check that can only make steps stricter
-- [ ] [#56](https://github.com/harshbopaliya/flitli/issues/56) Local audit log of screen steps with an undo view
-
-**Platforms and models**
-- [ ] [#57](https://github.com/harshbopaliya/flitli/issues/57) macOS screen agent with the Accessibility (AX) element list
-- [ ] [#58](https://github.com/harshbopaliya/flitli/issues/58) Linux screen agent with the AT-SPI element list
-- [ ] [#59](https://github.com/harshbopaliya/flitli/issues/59) Expose the screen agent as an MCP server
-- [ ] [#60](https://github.com/harshbopaliya/flitli/issues/60) `flitli doctor --speed` to time the model, the element read and the screenshot
-- [ ] [#61](https://github.com/harshbopaliya/flitli/issues/61) `flitli models` to list the models your key can use
-
-### Later
-
-#### Voice and languages
-- [ ] **Spoken replies in all 22 languages.** Sarvam's voices cover 11; add a fallback voice for Assamese, Bodo, Dogri, Kashmiri, Konkani, Maithili, Manipuri, Nepali, Sanskrit, Santali, Sindhi and Urdu.
-- [ ] **Translate for small models.** Before planning, translate the task to English with `sarvam-translate:v1` when the model is a small offline one, and translate the answer back.
-- [ ] **Hands-free talk.** A wake word or a global push-to-talk key for `flitli do`, with voice activity detection instead of pressing Enter.
-- [ ] **Answers in Indian numbering and dates** (lakh, crore, DD/MM/YYYY) in replies.
-- [ ] **Offline Indian-language speech** with an on-device model, so voice never leaves the computer.
-
-#### The app for everyone
-- [ ] **Windows app first.** `flitli live` puts the Flitli icon on screen with a shortcut and spoken yes/no. Still to do: start it with Windows, a tray menu, and a single installer.
-- [ ] **One-click installers** for Windows (signed MSI), macOS (notarized DMG) and Linux (AppImage), with keys saved in the system keychain.
-- [ ] **First-run setup in your language**: pick a language, paste one key, try a sample task.
-- [ ] **Android companion** to speak a task from the phone to the computer.
-
-#### Hands: CLI first, screen last
-- [ ] **More app CLIs** in `src/flitli/hands/apps.py`: Microsoft Office through PowerShell COM, Tally, WhatsApp Desktop deep links, Photoshop scripting, OBS WebSocket, Zoom, and Indian government and banking tools where a CLI or API exists.
-- [ ] **Settings without the GUI**: Wi-Fi, Bluetooth, volume, brightness, dark mode, default apps, through each OS's command line.
-- [ ] **Smart pointing**: point at something and say "this one" or "open that", like Google's smart mouse, by combining the pointer position with what the screen agent sees.
-- [ ] **Browser sign-ins**: reuse the user's own browser profile with agent-browser's `--auto-connect`, so sites where they are signed in just work.
-- [ ] **Undo**: record what each command changed (files moved, created, renamed) and offer "undo the last task".
-- [ ] **Hand back to the CLI**: when the screen agent finishes a step, return control to `flitli do` with a text summary instead of ending the task.
-- [ ] **Smarter folder index**: watch for file changes instead of rebuilding every hour, and add file types and dates to searches ("PDFs from last week").
-
-#### Models
-- [ ] **Google Vertex AI** with a service account or `gcloud` sign-in.
-- [ ] **Native Amazon Bedrock** (Converse API with AWS credentials), for models that are not on Bedrock's OpenAI-compatible endpoint.
-- [ ] **Pick the model for the user**: route short tasks to a small fast model and long ones to a large model, and fall back to another provider when one fails.
-- [ ] **Usage and cost per task**, shown in rupees.
-
-#### Quality and safety
-- [ ] **Real-world test suite**: 100 everyday tasks in 10 languages, run against several models, with success rate and cost published in `BENCHMARKS.md`.
-- [ ] **CI on GitHub Actions** for Windows, macOS and Linux.
-- [ ] **A safer shell**: run risky commands in a sandbox or a dry run first, and show the user a plain-language preview ("this will delete 3 files").
-- [ ] **Accessibility**: screen-reader friendly output and voice-only use for people who cannot use a keyboard or mouse.
+Comment on the matching [GitHub issue](https://github.com/harshbopaliya/flitli/issues) before you start, so two people do not build the same thing.
 
 ### Done
 - [x] `flitli do`: shell commands, app CLIs and the browser (agent-browser), with the screen as the last step
@@ -311,6 +248,11 @@ These 25 issues come from studying how OpenAI Skydive and the open-source agents
 - [x] See what it does: pointer, butterfly, click ripples, typing bubble, captions, edge glow, and `flitli live --demo`
 - [x] Instant commands without a model call, and a careful-helper rule set (reuse open apps, ask before opening, never close your work)
 - [x] Any model as the brain (Claude Sonnet 5.5 by default), and a choice of voice layer (Sarvam, Gemini Live or OpenAI live)
+- [x] Sarvam turns speech into English for the model, and replies come back in your language, with translation for 9 weaker ones
+- [x] Offline file search, a folder index that updates itself, and searches by type and date
+- [x] Your signed-in browser (opt-in), and more apps: Office, Tally, OBS, Photoshop, Zoom
+- [x] A second risk check for screen steps, and a dry-run mode that only shows the plan
+- [x] Task cost in rupees (main model), `flitli bench`, `flitli models`, and automatic tests on Windows, macOS and Linux
 - [x] v0.3: a fresh, lean codebase written for Flitli (about 2,000 lines, one runtime dependency)
 
 ## Contributing
