@@ -274,8 +274,11 @@ class DoAgent:
         verb, arg = action.verb, action.arg
         if verb == "run":
             why = shell.needs_confirmation(arg)
-            if why and not self.hooks.confirm(f"This command {why}:\n  {arg}\nRun it?"):
-                return "the user said no; do not run it. Find another way or ask what they want."
+            if why:
+                preview = shell.preview_command(arg, cwd=self.cwd)
+                summary = f"This command {why}" + (f" ({preview})" if preview else "")
+                if not self.hooks.confirm(f"{summary}:\n  {arg}\nRun it?"):
+                    return "the user said no; do not run it. Find another way or ask what they want."
             return shell.run(arg, cwd=self.cwd).text()
         if action.cut_off:
             return "this block had no end line (your reply may have been cut off), so nothing ran. Send it again, shorter if needed."

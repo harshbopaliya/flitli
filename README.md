@@ -160,7 +160,7 @@ The model writes one action per line (`run`, `app`, `browser`, `find`, `tree`, `
 
 **It keeps going when the network does not.** Rate limits, overloaded servers and dropped connections are retried up to three times; when no fixed provider is chosen and one stays down, Flitli falls back to the next configured provider in `BRAIN_ORDER` and routes short tasks to a fast model automatically. Long tasks keep the latest results whole and shorten older ones, and a model that keeps repeating the same steps is stopped. Each task ends with the number of steps, tokens used, and estimated cost in rupees (`Cost: ₹...`).
 
-**It asks first.** Commands that delete, overwrite, install or uninstall software, run code downloaded from the internet, change system settings, stop programs or publish wait for your yes, screen steps pass through an offline second risk check (`screen/guard.py`, `screen_guard = true`), and the model is told to ask before anything that sends, posts, buys or pays. Answer `y`, `yes`, `haan` or `हाँ`.
+**It asks first.** Commands that delete, overwrite, install or uninstall software, run code downloaded from the internet, change system settings, stop programs or publish show a plain-language preview of what will change and wait for your yes, screen steps pass through an offline second risk check (`screen/guard.py`, `screen_guard = true`), and the model is told to ask before anything that sends, posts, buys or pays. Answer `y`, `yes`, `haan` or `हाँ`.
 
 ## Indian languages
 
