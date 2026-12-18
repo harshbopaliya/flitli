@@ -31,6 +31,10 @@ INDIAN: dict[str, str] = {
     "ur": "Urdu",
 }
 
+# Languages general models still write poorly: they reply in English and Sarvam
+# translates it (voice/translate.py).
+VIA_ENGLISH = frozenset({"brx", "doi", "kok", "ks", "mai", "mni", "sa", "sat", "sd"})
+
 OTHER: dict[str, str] = {
     "en": "English",
     "ar": "Arabic",

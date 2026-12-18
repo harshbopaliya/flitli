@@ -328,7 +328,10 @@ class Live:
         from .hands.agent import DoAgent, Hooks
         from .llm import get_model
 
+        from .voice.translate import Replies
+
         model = self._take_model() or get_model(self.cfg.model_spec(), self.cfg)
+        replies = Replies(language, self.cfg)
 
         def log(step: str) -> None:
             if step.split(" ", 1)[0].lower().rstrip(":") in ("say", "ask", "done"):
@@ -336,6 +339,7 @@ class Live:
             self.post(("state", "acting", pretty_step(step), task))
 
         def say(text: str) -> None:
+            text = replies.text(text)
             self.post(("state", "speaking", text, ""))
             self._speak(text, language)
 
@@ -344,8 +348,12 @@ class Live:
                 return False
             self._answer.clear()
             self._yes = False
-            self.post(("state", "asking", question.splitlines()[0], question))
-            self._speak(question.splitlines()[0], language)
+            # only the first line is translated; the detail keeps the exact command or path
+            title = replies.text(question.splitlines()[0])
+            if self._stopped.is_set():
+                return False
+            self.post(("state", "asking", title, question))
+            self._speak(title, language)
             if self.listen is not None and not self._answer.is_set():
                 threading.Thread(target=self._hear_answer, daemon=True).start()
             self._answer.wait(ANSWER_WAIT_S)
@@ -358,11 +366,11 @@ class Live:
             def screen_log(step: str) -> None:
                 self.post(("state", "acting", step.split(": ", 1)[-1], task))
 
-            gui = make_gui(self.cfg, language, confirm, log=screen_log, point=self._point,
+            gui = make_gui(self.cfg, replies.model_language, confirm, log=screen_log, point=self._point,
                            stopped=self._stopped.is_set, show=lambda e: self.post(("show", e)),
                            dry_run=self.dry_run)
         agent = DoAgent(model, Hooks(confirm=confirm, say=say, log=log, gui=gui), self.cfg.data_dir,
-                        language=language, cwd=self.cwd, max_turns=self.cfg.max_turns)
+                        language=replies.model_language, cwd=self.cwd, max_turns=self.cfg.max_turns)
         self.post(("state", "thinking", "Thinking…", task))
         loop = asyncio.new_event_loop()
         self._loop = loop
@@ -378,7 +386,7 @@ class Live:
         if self._stopped.is_set():
             self.post(("state", "idle", "Stopped", "Nothing more will run"))
         elif outcome.done:
-            self.post(("state", "done", outcome.summary, f"{len(outcome.steps)} steps"))
+            self.post(("state", "done", replies.text(outcome.summary), f"{len(outcome.steps)} steps"))
         else:
             self.post(("state", "error", "Couldn't finish", outcome.summary))
 

@@ -92,15 +92,22 @@ def run_task(args, cfg: Config, task: str) -> int:
         print('Nothing to do. Example: flitli do "Desktop par hello.py banao"  (or --voice to speak)')
         return 2
 
+    from .voice.translate import Replies
+
     model = get_model(cfg.model_spec(), cfg)
+    replies = Replies(language, cfg)
 
     def say(text: str) -> None:
+        text = replies.text(text)
         print(f"\n{text}\n", flush=True)
         _speak(text, language, cfg, args.speak)
 
     def confirm(question: str) -> bool:
-        print(f"\n? {question}", flush=True)
-        _speak(question.splitlines()[0], language, cfg, args.speak)
+        first = question.splitlines()[0]
+        asked = replies.text(first)
+        # the question as written stays on screen, so the exact command or path can be checked
+        print((f"\n? {asked}" if asked != first else "") + f"\n? {question}", flush=True)
+        _speak(asked, language, cfg, args.speak)
         try:
             return languages.is_yes(input("  [y/N] "))
         except EOFError:
@@ -114,10 +121,10 @@ def run_task(args, cfg: Config, task: str) -> int:
     if not args.no_screen:
         from .screen.setup import make_gui
 
-        gui = make_gui(cfg, language, confirm, log=log, dry_run=bool(getattr(args, "dry_run", False)))
+        gui = make_gui(cfg, replies.model_language, confirm, log=log, dry_run=bool(getattr(args, "dry_run", False)))
     browser_profile = bool(getattr(args, "browser_profile", False)) or os.environ.get("FLITLI_BROWSER_PROFILE", "") == "1"
     browser_cdp = (getattr(args, "browser_cdp", None) or os.environ.get("FLITLI_BROWSER_CDP", "") or "").strip()
-    agent = DoAgent(model, Hooks(confirm=confirm, say=say, log=log, gui=gui), cfg.data_dir, language=language,
+    agent = DoAgent(model, Hooks(confirm=confirm, say=say, log=log, gui=gui), cfg.data_dir, language=replies.model_language,
                     cwd=args.cwd or os.getcwd(), max_turns=cfg.max_turns,
                     browser_profile=browser_profile, browser_cdp=browser_cdp)
     print(f"Model: {model.name}" + (f"  |  Language: {languages.name(language)}" if language else ""), flush=True)
