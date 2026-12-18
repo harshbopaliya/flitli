@@ -28,7 +28,7 @@ from typing import Callable
 from .. import languages
 from ..llm.base import Message
 from . import apps, browser, shell
-from .filetree import FileTree
+from .filetree import FileTree, user_folders
 
 VERBS = ("run", "write", "app", "browser", "find", "tree", "gui", "ask", "say", "done")
 MAX_TURNS = 15
@@ -180,11 +180,15 @@ def system_prompt(language: str, found_apps: dict[str, str], has_browser: bool, 
         "the same language and the same script as the user's own message (first work out which language it is; "
         "English when it is in English; an Indian language typed in Latin letters is answered in that language, "
         "in Latin letters)")
+    places = "\n".join(f"  {name}: {path}" for name, path in user_folders().items())
     os_name = f"{platform.system()} {platform.release()}"
     return f"""You are Flitli, an agent that does tasks on the user's computer for people who are not technical.
 They only see the result. Do the task with as few steps as possible.
 
 Computer: {os_name}. Shell: {shell.shell_name()}. Home: {Path.home()}. Working folder: {cwd}. Date: {time.strftime('%Y-%m-%d')}.
+The user's own folders. When they say Desktop, Documents and so on, use exactly these, even if a folder with
+the same name exists elsewhere:
+{places}
 
 Write actions, one per line, and nothing else. Use the first one that can do the job:
   run "command"            one {shell.shell_name()} command. Its output comes back to you.

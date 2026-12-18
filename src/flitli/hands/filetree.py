@@ -13,6 +13,7 @@ import fnmatch
 import json
 import os
 import re
+import sys
 import stat
 import tempfile
 import threading
@@ -56,10 +57,46 @@ KIND_ALIASES: dict[str, set[str]] = {
 _DATE_PHRASE = re.compile(r"(.+?)\s+from\s+(today|yesterday|last[- ]week)", re.I)
 
 
+# Names of these folders in the Windows registry. OneDrive often moves them, so
+# C:\\Users\\me\\Desktop can exist and still not be the Desktop the person sees.
+WINDOWS_FOLDERS = {
+    "Desktop": "Desktop", "Documents": "Personal", "Downloads": "{374DE290-123F-4565-9164-39C4925E467B}",
+    "Pictures": "My Pictures", "Music": "My Music", "Videos": "My Video",
+}
+
+
+def _registry_folders() -> dict[str, str]:  # pragma: no cover - Windows only
+    if sys.platform != "win32":
+        return {}
+    import winreg
+
+    found = {}
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as key:
+            for name, value in WINDOWS_FOLDERS.items():
+                try:
+                    found[name] = os.path.expandvars(str(winreg.QueryValueEx(key, value)[0]))
+                except OSError:  # never moved: the usual place
+                    pass
+    except OSError:
+        pass
+    return found
+
+
+def user_folders() -> dict[str, Path]:
+    """Where the person's Desktop, Documents, Downloads ... really are."""
+    moved = _registry_folders()
+    places = {name: Path(moved.get(name) or Path.home() / name) for name in WINDOWS_FOLDERS}
+    return {name: path for name, path in places.items() if path.is_dir()}
+
+
 def default_roots() -> list[Path]:
+    """The person's real folders first, then same-named ones left in the home
+    folder, so files there can still be found."""
     home = Path.home()
-    roots = [home / name for name in DEFAULT_FOLDERS if (home / name).is_dir()]
-    return roots or [home]
+    usual = [home / name for name in DEFAULT_FOLDERS if (home / name).is_dir()]
+    return list(dict.fromkeys([*user_folders().values(), *usual])) or [home]
 
 
 def _scan_dir(folder: Path, remaining: int | None = None) -> tuple[list[str], list[str], dict[str, dict], bool]:
