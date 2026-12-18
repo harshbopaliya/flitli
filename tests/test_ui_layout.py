@@ -51,3 +51,30 @@ def test_dry_run_layout_helpers():
     text = format_step_list(steps, max_lines=3)
     assert text.splitlines()[0] == "… (2 earlier)"
     assert "5. click #1 Button B5" in text
+
+
+def test_caption_shows_on_a_real_canvas():
+    import tkinter as tk
+    from types import SimpleNamespace
+
+    import pytest
+
+    from flitli.ui.caption import Caption
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display")
+    try:
+        root.withdraw()
+        canvas = tk.Canvas(root, width=800, height=600)
+        stage = SimpleNamespace(canvas=canvas, root=root, KEY="#010203", left=0, top=0, width=800, height=600,
+                                to_canvas=lambda x, y: (x, y))
+        cap = Caption(stage)
+        for _ in range(2):  # the first time, and again after hiding
+            cap.say("Opening VS Code")  # a hidden title has no bbox: this used to raise
+            assert cap.shown and cap.size[0] > 50
+            assert canvas.itemcget(cap.title, "state") == "normal"
+            cap.hide()
+    finally:
+        root.destroy()

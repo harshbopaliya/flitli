@@ -1,5 +1,7 @@
-"""The agent pointer: an orange arrow that glides to each spot, clicks, types,
-with Flitli's butterfly riding along and a short sparkle trail.
+"""The agent pointer: a green arrow that glides to each spot, clicks, types,
+with Flitli's butterfly riding along, a trail of twinkling gems and a burst
+of gems on each click. It stays on screen for the whole task, so the person
+always sees where the agent is and (in the caption beside it) what it does.
 
 Everything is drawn on the shared transparent Stage canvas. All methods run on
 Tk's thread; `tick(now)` (now = time.monotonic()) advances every animation and
@@ -13,19 +15,20 @@ import time
 
 from . import effects as fx
 
-ORANGE = "#f07c00"
+GREEN = "#16c784"  # the agent's colour: arrow, click ripples, chips
+GREEN_GLOW = "#7dffbf"
 PINK = "#ef5c8f"
 AMBER = "#ffb62b"
-SHADOW = "#1a0610"
+SHADOW = "#04140c"
 WHITE = "#ffffff"
-CHIP_BG = "#3a0620"
-CHIP_EDGE = "#ef5c8f"
+CHIP_BG = "#06281a"
+CHIP_EDGE = GREEN
 FONT = ("Segoe UI", 10)
 FONT_KEY = ("Segoe UI", 10, "bold")
 
-ARROW_H = 22.0
+ARROW_H = 30.0
 SHADOW_OFF = 2
-BUTTERFLY_DX, BUTTERFLY_DY = -26, -26
+BUTTERFLY_DX, BUTTERFLY_DY = -28, -26
 RIPPLE_MS = 380
 DOUBLE_GAP = 0.12
 SQUASH_S = 0.09
@@ -37,10 +40,13 @@ TYPE_HOLD_S = 1.2
 TYPE_FADE_S = 0.3
 TRAIL_POOL = 18
 RIPPLE_POOL = 3
-CHAR_W = 7
+BURST_POOL = 6
+BURST_S = 0.45
+HALO_W = 9  # outline width of the soft glow behind the arrow
+CHAR_W = 8
 MAX_SHOWN = 40
 
-# classic mouse arrow, tip at (0, 0), y down; max y is 21 so scale 1.0 is ~22px with the outline
+# classic mouse arrow, tip at (0, 0), y down; scaled so the arrow is ARROW_H px tall
 _ARROW = (
     (0.0, 0.0), (0.0, 17.0), (4.2, 13.2), (7.2, 20.5), (10.0, 19.3),
     (7.0, 12.2), (12.5, 12.2),
@@ -103,6 +109,7 @@ class AgentPointer:
         self._lead = (0.0, 0.0)
         self._flying = False
         self._ripples: list[tuple[float, float, float, str]] = []  # (t0, x, y, colour)
+        self._burst: tuple[float, float, float] | None = None  # (t0, x, y) of the latest click
         self._typing: dict | None = None
         self._pending_type: tuple[str, ] | None = None
         self._chip: tuple[str, float] | None = None
@@ -120,7 +127,7 @@ class AgentPointer:
 
     @property
     def busy(self) -> bool:
-        return bool(self._flight or self._ripples or self._typing or self._pending_type
+        return bool(self._flight or self._ripples or self._burst or self._typing or self._pending_type
                     or self._chip or self._scroll or self._land_t0 is not None)
 
     # ------------------------------------------------------------ building
@@ -130,13 +137,16 @@ class AgentPointer:
         c = self.stage.canvas
         self.c = c
         self._trail = fx.Trail()
-        self._trail_items = [c.create_oval(0, 0, 0, 0, outline="", state="hidden") for _ in range(TRAIL_POOL)]
+        self._trail_items = [c.create_polygon(0, 0, 0, 0, 0, 0, outline="", state="hidden") for _ in range(TRAIL_POOL)]
+        self._burst_items = [c.create_polygon(0, 0, 0, 0, 0, 0, outline="", state="hidden") for _ in range(BURST_POOL)]
         self._ring_items = [c.create_oval(0, 0, 0, 0, fill="", width=3, state="hidden") for _ in range(RIPPLE_POOL)]
         self._chev_items = [c.create_line(0, 0, 0, 0, 0, 0, width=3, capstyle="round", joinstyle="round",
                                           state="hidden") for _ in range(2)]
+        self._halo = c.create_polygon(arrow_points(0, 0), fill="", outline=GREEN_GLOW, width=HALO_W,
+                                      joinstyle="round", state="hidden")
         self._shadow = c.create_polygon(arrow_points(0, 0), fill=SHADOW, outline=SHADOW, width=2,
                                         joinstyle="round", state="hidden")
-        self._arrow = c.create_polygon(arrow_points(0, 0), fill=ORANGE, outline=WHITE, width=2,
+        self._arrow = c.create_polygon(arrow_points(0, 0), fill=GREEN, outline=WHITE, width=2,
                                        joinstyle="round", state="hidden")
         self._fly = c.create_image(0, 0, image=self.frames[0], state="hidden")
         self._chip_bg = c.create_polygon(rounded_rect_points(0, 0, 10, 10), smooth=True, fill=CHIP_BG,
@@ -177,9 +187,10 @@ class AgentPointer:
     def click(self, x: float, y: float, button: str = "left", times: int = 1) -> None:
         self._ensure_stage()
         now = time.monotonic()
-        colour = PINK if button == "right" else ORANGE
+        colour = PINK if button == "right" else GREEN
         for i in range(max(1, min(times, RIPPLE_POOL))):
             self._ripples.append((now + i * DOUBLE_GAP, float(x), float(y), colour))
+        self._burst = (now, float(x), float(y))
 
     def typing(self, text: str, at=None) -> None:
         self._ensure_stage()
@@ -227,14 +238,15 @@ class AgentPointer:
             self._land_t0 = time.monotonic()
 
     def _finish_land(self) -> None:
-        for item in (self._trail_items + self._ring_items + self._chev_items +
-                     [self._shadow, self._arrow, self._fly, self._chip_bg, self._chip_tx,
+        for item in (self._trail_items + self._burst_items + self._ring_items + self._chev_items +
+                     [self._halo, self._shadow, self._arrow, self._fly, self._chip_bg, self._chip_tx,
                       self._bub_bg, self._bub_tx, self._box_rect]):
             self._show(item, False)
         self._trail.clear()
         self._pos = None
         self._flight = self._typing = self._chip = self._scroll = self._highlight = None
         self._ripples = []
+        self._burst = None
         self._land_t0 = None
         self._last_fade = -1.0
         self._recolor(0.0)
@@ -247,7 +259,7 @@ class AgentPointer:
         self._last_fade = fade
         key = self.stage.KEY
         c = self.c
-        c.itemconfigure(self._arrow, fill=fx.blend(ORANGE, key, fade), outline=fx.blend(WHITE, key, fade))
+        c.itemconfigure(self._arrow, fill=fx.blend(GREEN, key, fade), outline=fx.blend(WHITE, key, fade))
         c.itemconfigure(self._shadow, fill=fx.blend(SHADOW, key, fade), outline=fx.blend(SHADOW, key, fade))
 
     def tick(self, now: float) -> None:
@@ -306,6 +318,11 @@ class AgentPointer:
         pts = arrow_points(ax, ay, scale)
         c.coords(self._arrow, *pts)
         c.coords(self._shadow, *arrow_points(ax + SHADOW_OFF, ay + SHADOW_OFF, scale))
+        # a soft breathing halo, so the arrow is easy to find on any background
+        c.coords(self._halo, *pts)
+        c.itemconfigure(self._halo, outline=fx.blend(GREEN_GLOW, self.stage.KEY,
+                                                     max(fade, 1.0 - fx.glow_alpha(now, 1.2, 0.2, 0.6))))
+        self._show(self._halo, True)
         self._show(self._arrow, True)
         self._show(self._shadow, True)
         self._recolor(fade)
@@ -326,9 +343,10 @@ class AgentPointer:
             if i < len(pts_t):
                 tx, ty_, f = pts_t[i]
                 tcx, tcy = to_c(tx, ty_)
-                r = 2 + 2 * f
-                c.coords(item, tcx - r, tcy - r, tcx + r, tcy + r)
-                c.itemconfigure(item, fill=fx.blend(PINK, AMBER, f))
+                r = 1.5 + 2.5 * f
+                c.coords(item, *fx.gem_points(tcx, tcy, r, spin=now * 3.0 + i))
+                shine = f * fx.twinkle(now, i)
+                c.itemconfigure(item, fill=fx.blend(self.stage.KEY, fx.gem_color(i), shine))
                 self._show(item, fade < 0.5)
             else:
                 self._show(item, False)
@@ -352,6 +370,23 @@ class AgentPointer:
             else:
                 self._show(item, False)
 
+        # --- gem burst from the latest click
+        burst_on = False
+        if self._burst is not None:
+            b0, bx_, by_ = self._burst
+            t = (now - b0) / BURST_S
+            if t >= 1.0:
+                self._burst = None
+            else:
+                gcx, gcy = to_c(bx_, by_)
+                for i, (dx, dy, size) in enumerate(fx.burst(t, BURST_POOL)):
+                    item = self._burst_items[i]
+                    c.coords(item, *fx.gem_points(gcx + dx, gcy + dy, max(0.5, size), spin=t * 4 + i))
+                    c.itemconfigure(item, fill=fx.blend(fx.gem_color(i), key, t))
+                burst_on = True
+        for item in self._burst_items:
+            self._show(item, burst_on)
+
         # --- keystroke bubble
         bubble_on = False
         if ty is not None:
@@ -367,7 +402,7 @@ class AgentPointer:
                 caret = "" if full else ("▏" if int(now * 2.5) % 2 == 0 else " ")
                 shown = fx.typing_reveal(ty["text"], now - ty["t0"])[-MAX_SHOWN:]
                 w, h = bubble_size(shown + caret if caret else shown)
-                bx, by = ax + 16, ay + 24
+                bx, by = ax + 16, ay - 18 - h  # above the arrow: the caption sits below it
                 c.coords(self._bub_bg, *rounded_rect_points(bx, by, bx + w, by + h))
                 c.coords(self._bub_tx, bx + 11, by + h / 2)
                 c.itemconfigure(self._bub_tx, text=shown + caret, fill=fx.blend(WHITE, key, max(k, fade)))

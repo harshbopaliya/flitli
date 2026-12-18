@@ -586,3 +586,12 @@ def test_guard_delete_button_waits_for_confirm_and_blocks_passwords():
                      settle_s=0, reader_factory=lambda: FakeReader(snap))
     out2 = a2.run("sign in")
     assert "blocked by safety guard" in out2 and asked2 == [] and c2.calls == []
+
+
+def test_agent_prompt_announces_first_and_shows_programs_in_vs_code():
+    text = system_prompt("gu", {}, False, "", ".")
+    assert "Begin your first reply with one short say" in text
+    assert "app vscode" in text and "start it so they" in text
+    assert "Gujarati" in text
+    unknown = system_prompt("", {}, False, "", ".")
+    assert "same script" in unknown

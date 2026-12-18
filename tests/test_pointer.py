@@ -5,7 +5,7 @@ def test_arrow_tip_and_height():
     pts = p.arrow_points(100, 50)
     assert pts[0] == 100 and pts[1] == 50  # the tip is the target point
     ys = pts[1::2]
-    assert 20 <= max(ys) - min(ys) <= 24
+    assert 28 <= max(ys) - min(ys) <= 32
     assert len(pts) % 2 == 0 and len(pts) >= 14
 
 

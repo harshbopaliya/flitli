@@ -20,15 +20,17 @@ the animation while the stage is visible); the task runs on a worker thread
 from __future__ import annotations
 
 import math
+import os
 import queue
 import sys
 import time
 import tkinter as tk
 from importlib import resources
 
+from .ui import effects as fx
 from .ui.caption import Caption
 from .ui.glow import EdgeGlow
-from .ui.pointer import AgentPointer
+from .ui.pointer import GREEN, AgentPointer
 from .ui.stage import Stage
 from .voice.audio import RATE
 
@@ -57,6 +59,9 @@ FAST_MS = 16  # the animation loop, while the stage is visible
 HEARD_S = 3.0  # how long "You said ..." stays
 PINK = "#ef5c8f"
 ORANGE = "#f07c00"
+WORKING = ("hearing", "thinking", "acting", "speaking", "asking")  # the arrow stays on screen
+PARK_EVERY_S = 0.4  # how often the resting arrow checks which window is in front
+POINT_HOLD_S = 2.0  # after the agent points somewhere, leave the arrow there this long
 
 
 def ghost(win: tk.Misc, click_through: bool) -> None:  # pragma: no cover - Windows only
@@ -92,6 +97,31 @@ def shortcut_down() -> bool:  # pragma: no cover - Windows only
 
     state = ctypes.windll.user32.GetAsyncKeyState
     return all(state(key) & 0x8000 for key in (0x11, 0x12, 0x4F))  # Ctrl, Alt, O
+
+
+def foreground_rect() -> tuple[int, int, int, int] | None:  # pragma: no cover - Windows only
+    """(left, top, width, height) of the window in front, unless it is one of
+    Flitli's own or minimised; None elsewhere."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd or user32.IsIconic(hwnd):
+        return None
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if pid.value == os.getpid():
+        return None
+    r = wintypes.RECT()
+    if not user32.GetWindowRect(hwnd, ctypes.byref(r)):
+        return None
+    w, h = r.right - r.left, r.bottom - r.top
+    if w < 120 or h < 80:
+        return None
+    return r.left, r.top, w, h
 
 
 class Overlay:  # pragma: no cover - a window
@@ -152,6 +182,9 @@ class Overlay:  # pragma: no cover - a window
         self.caption_until = 0.0  # when to hide the caption (0: leave it)
         self.docked = False  # caption pinned at the top instead of following the pointer
         self.last_show = 0.0
+        self.last_point = 0.0  # when the agent last pointed at a spot
+        self.last_park = 0.0
+        self.park_rect: tuple[int, int, int, int] | None = None
         ghost(self.root, click_through=False)
         self.root.after(TICK_MS, self._tick)
 
@@ -204,6 +237,26 @@ class Overlay:  # pragma: no cover - a window
             return
         self._ui(self.pointer.land)
 
+    def _park(self, force: bool = False) -> None:
+        """Keep the green arrow on screen while the agent works without
+        clicking (thinking, running a command, speaking): it rests over the
+        window in front and flies to each new window as it opens."""
+        if self.stage is None or self.pointer is None:
+            return
+        now = time.monotonic()
+        self.last_park = now
+        if now - self.last_point < POINT_HOLD_S or self.pointer.busy and self.pointer.position is not None:
+            return
+        rect = foreground_rect()
+        if rect is None:
+            rect = (self.stage.left, self.stage.top, self.stage.width, self.stage.height)
+        if not force and rect == self.park_rect and self.pointer.position is not None:
+            return
+        self.park_rect = rect
+        self._stage_on()
+        x, y = fx.park_spot(rect)
+        self._ui(self.pointer.fly_to, x, y)
+
     def _quiet(self) -> None:
         """Hide the stage once nothing is moving, showing or glowing."""
         if self.stage is None or not self.stage.visible:
@@ -232,6 +285,7 @@ class Overlay:  # pragma: no cover - a window
             return
         self._stage_on()
         self.docked = False
+        self.last_point = time.monotonic()
         self._ui(self.pointer.fly_to, x, y, why, done)
         if why:
             self._say(why)
@@ -242,6 +296,8 @@ class Overlay:  # pragma: no cover - a window
         self._stage_on()
         self.last_show = time.monotonic()
         kind = d.get("kind")
+        if kind in ("click", "type", "scroll"):
+            self.last_point = self.last_show
         if kind == "step":
             self._say(f"Step {d.get('n', '')} · {d.get('why') or d.get('action', '')}".strip())
         elif kind == "plan":
@@ -278,6 +334,7 @@ class Overlay:  # pragma: no cover - a window
             print(f"flitli: {title}: {detail}", file=sys.stderr)
         self._set("idle" if kind == "idle" else kind)
         if kind in ("idle", "done", "error"):
+            self.park_rect = None
             self._land()
             if kind != "idle" and (title or detail):
                 self._say(title or detail, detail if title else "", "#2fb344" if kind == "done" else "#e5484d", FLASH_S)
@@ -285,10 +342,16 @@ class Overlay:  # pragma: no cover - a window
             if title:
                 self._say(title, detail, ORANGE)
         elif kind == "thinking":
-            self._say(title or "Thinking…")
+            self._park()
+            self._say(title or "Thinking…", accent=GREEN)
         elif kind == "acting":
+            self._park()
             if time.monotonic() - self.last_show > 1.5:
-                self._say(title or "Working")
+                self._say(title or "Working", accent=GREEN)
+        elif kind == "speaking":
+            self._park()
+            if title:
+                self._say(title, accent=GREEN)
 
     # ------------------------------------------------------------ input
     def _on_press(self, event) -> None:
@@ -487,6 +550,8 @@ class Overlay:  # pragma: no cover - a window
             self.caption_until = 0.0
             self.docked = False
             self._ui(self.caption.hide)
+        if self.kind in WORKING and self.live.busy and time.monotonic() - self.last_park > PARK_EVERY_S:
+            self._park()
         self._quiet()
         if self.flash_until and time.monotonic() > self.flash_until:
             self._set("idle")

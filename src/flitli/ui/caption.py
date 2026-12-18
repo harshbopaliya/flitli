@@ -45,9 +45,9 @@ def pill_box(x: float, y: float, w: float, h: float, stage_w: float, stage_h: fl
     return left, top
 
 
-def round_points(l: float, t: float, r: float, b: float, rad: float) -> list[float]:
-    return [l + rad, t, r - rad, t, r, t, r, t + rad, r, b - rad, r, b,
-            r - rad, b, l + rad, b, l, b, l, b - rad, l, t + rad, l, t]
+def round_points(left: float, t: float, r: float, b: float, rad: float) -> list[float]:
+    return [left + rad, t, r - rad, t, r, t, r, t + rad, r, b - rad, r, b,
+            r - rad, b, left + rad, b, left, b, left, b - rad, left, t + rad, left, t]
 
 
 class Caption:  # pragma: no cover - drawn on a canvas
@@ -73,7 +73,8 @@ class Caption:  # pragma: no cover - drawn on a canvas
     def say(self, title: str, detail: str = "", accent: str = "#ffb62b", *, keep_newlines: bool = False) -> None:
         c = self.stage.canvas
         self.accent = accent
-        c.itemconfigure(self.title, text=truncate(title, TITLE_MAX))
+        # shown before it is measured: Tk has no bbox for a hidden item
+        c.itemconfigure(self.title, text=truncate(title, TITLE_MAX), state="normal")
         detail_text = detail if keep_newlines else truncate(detail, DETAIL_MAX)
         c.itemconfigure(self.detail, text=detail_text, state="normal" if detail_text else "hidden")
         c.itemconfigure(self.dot, fill=accent)
@@ -108,8 +109,8 @@ class Caption:  # pragma: no cover - drawn on a canvas
         self.docked = False
         self.last_point = (x, y)
         cx, cy = self.stage.to_canvas(x, y)
-        l, t = pill_box(cx, cy, self.size[0], self.size[1], self.stage.width, self.stage.height)
-        self._place(l, t)
+        left, t = pill_box(cx, cy, self.size[0], self.size[1], self.stage.width, self.stage.height)
+        self._place(left, t)
 
     def dock_top(self) -> None:
         self.docked = True
@@ -131,14 +132,14 @@ class Caption:  # pragma: no cover - drawn on a canvas
         k = min(1.0, (now - self.started) / FADE_S)
         self._place(*self.pos, anim=k)
 
-    def _place(self, l: float, t: float, anim: float = 1.0) -> None:
-        self.pos = (l, t)
+    def _place(self, left: float, t: float, anim: float = 1.0) -> None:
+        self.pos = (left, t)
         if not self.shown:
             return
         c = self.stage.canvas
         w, h = self.size
         t += (1.0 - anim) * SLIDE_PX
-        c.coords(self.bg, *round_points(l, t, l + w, t + h, RADIUS))
+        c.coords(self.bg, *round_points(left, t, left + w, t + h, RADIUS))
         # fade by blending toward the transparent key colour
         a = max(0.0, min(1.0, anim))
         key = self.stage.KEY
@@ -147,7 +148,7 @@ class Caption:  # pragma: no cover - drawn on a canvas
         c.itemconfigure(self.title, fill=blend(key, WHITE, a))
         c.itemconfigure(self.detail, fill=blend(key, CREAM, a))
         cy = t + h / 2
-        x0 = l + PAD_X
+        x0 = left + PAD_X
         c.coords(self.dot, x0, cy - DOT_R, x0 + DOT_R * 2, cy + DOT_R)
         tx = x0 + DOT_R * 2 + 8
         c.coords(self.title, tx, t + PAD_Y)

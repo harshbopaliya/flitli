@@ -116,3 +116,47 @@ def glow_alpha(now: float, period: float = 1.6, low: float = 0.35, high: float =
 def typing_reveal(text: str, elapsed: float, cps: float = 40.0) -> str:
     """Prefix of text revealed after elapsed seconds."""
     return text[: max(0, int(elapsed * cps))]
+
+
+# ---------------------------------------------------------------- gems
+# Jewel colours for the sparkle trail and click bursts: emerald first, so the
+# trail starts in the arrow's own green.
+GEM_COLORS = ("#22d37a", "#3aa0ff", "#ff4d8d", "#b06bff", "#ffc83d", "#2ee6d6")
+
+
+def gem_color(i: int) -> str:
+    """The jewel colour for the i-th gem (cycles through GEM_COLORS)."""
+    return GEM_COLORS[i % len(GEM_COLORS)]
+
+
+def gem_points(cx: float, cy: float, r: float, spin: float = 0.0) -> list[float]:
+    """A cut-gem diamond (4 points, taller than wide) centred on (cx, cy),
+    turned by `spin` radians. Flat [x0, y0, ...] for a canvas polygon."""
+    out: list[float] = []
+    for k, rr in enumerate((r * 1.35, r * 0.85, r * 1.35, r * 0.85)):
+        a = spin + k * math.pi / 2 - math.pi / 2
+        out += [cx + rr * math.cos(a), cy + rr * math.sin(a)]
+    return out
+
+
+def twinkle(now: float, i: int, period: float = 0.5) -> float:
+    """0.55..1.0 shimmer for gem i, out of step with its neighbours."""
+    return 0.775 + 0.225 * math.sin(2 * math.pi * now / period + i * 1.7)
+
+
+def burst(t: float, n: int = 6, reach: float = 26.0) -> list[tuple[float, float, float]]:
+    """Gems thrown out from a click at progress t (0..1): (dx, dy, size), size
+    shrinking to 0 as they fly out."""
+    t = min(1.0, max(0.0, t))
+    eased = 1 - (1 - t) ** 2
+    size = 4.5 * (1.0 - t)
+    return [(reach * eased * math.cos(2 * math.pi * k / n - math.pi / 2),
+             reach * eased * math.sin(2 * math.pi * k / n - math.pi / 2), size) for k in range(n)]
+
+
+def park_spot(rect: tuple[int, int, int, int]) -> tuple[float, float]:
+    """Where the pointer rests over a window (left, top, width, height) while
+    the agent works in it without clicking: centred, in its upper part."""
+    left, top, w, h = rect
+    w, h = max(1, w), max(1, h)
+    return left + w * 0.5, top + min(h * 0.35, 220.0)
