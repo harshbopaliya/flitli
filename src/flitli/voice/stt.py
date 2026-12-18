@@ -18,14 +18,10 @@ import httpx
 
 from .. import languages
 from ..config import Config, ConfigError, split_spec
+from ..constants import SARVAM_STT_MODE, SARVAM_STT_MODEL, SARVAM_STT_MODES
 from ..llm.base import USER_AGENT, error_message
 from .audio import RATE, seconds, to_wav
 
-SARVAM_MODEL = "saaras:v4"
-SARVAM_MODES = ("transcribe", "codemix", "translit", "verbatim", "translate")
-# Speech in any language arrives as English text, which every model plans best in.
-# The language heard is still reported, so the reply goes back in that language.
-SARVAM_DEFAULT_MODE = "translate"
 SARVAM_MAX_SECONDS = 30.0
 
 
@@ -43,17 +39,17 @@ class Transcript:
 class SarvamSTT:
     api_key: str | None
     base_url: str
-    model: str = SARVAM_MODEL
+    model: str = SARVAM_STT_MODEL
     language: str = ""
-    mode: str = SARVAM_DEFAULT_MODE
+    mode: str = SARVAM_STT_MODE
     client: httpx.AsyncClient | None = None
     last_form: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        self.model = self.model or SARVAM_MODEL
-        self.mode = (self.mode or SARVAM_DEFAULT_MODE).lower()
-        if self.mode not in SARVAM_MODES:
-            raise ConfigError(f"unknown Sarvam mode {self.mode!r}; use one of {', '.join(SARVAM_MODES)}")
+        self.model = self.model or SARVAM_STT_MODEL
+        self.mode = (self.mode or SARVAM_STT_MODE).lower()
+        if self.mode not in SARVAM_STT_MODES:
+            raise ConfigError(f"unknown Sarvam mode {self.mode!r}; use one of {', '.join(SARVAM_STT_MODES)}")
 
     @property
     def name(self) -> str:
@@ -143,7 +139,7 @@ def make_stt(spec: str, config: Config, client: httpx.AsyncClient | None = None)
         return FakeSTT(model, config.language)
     if vendor == "sarvam":
         return SarvamSTT(
-            config.api_key("sarvam"), config.base_url("sarvam"), model or SARVAM_MODEL,
+            config.api_key("sarvam"), config.base_url("sarvam"), model or SARVAM_STT_MODEL,
             config.language, os.environ.get("FLITLI_SARVAM_MODE", ""), client,
         )
     if vendor == "gemini-live":

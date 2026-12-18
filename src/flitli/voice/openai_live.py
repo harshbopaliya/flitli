@@ -15,13 +15,13 @@ import base64
 import json
 from dataclasses import dataclass
 
-from .. import languages
+from .. import constants, languages
 from .audio import RATE, resample, to_wav
 from .stt import STTError, Transcript
 
 URL = "wss://api.openai.com/v1/realtime"
-STT_MODEL = "gpt-4o-transcribe"
-TTS_MODEL = "gpt-realtime"
+STT_MODEL = constants.OPENAI_LIVE_STT_MODEL
+TTS_MODEL = constants.OPENAI_LIVE_TTS_MODEL
 VOICE = "marin"
 LIVE_RATE = 24000  # the Realtime API's PCM rate, both ways
 CHUNK = LIVE_RATE // 10 * 2  # 100 ms of 16-bit audio

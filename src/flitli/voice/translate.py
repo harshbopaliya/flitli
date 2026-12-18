@@ -1,6 +1,6 @@
 """Replies in the languages that general models write poorly.
 
-For these (languages.VIA_ENGLISH) the model writes its replies in English and
+For these (constants.TRANSLATE_REPLIES) the model writes its replies in English and
 Sarvam translates them (sarvam-translate:v1, all 22 scheduled languages). For
 every other language the model writes the reply itself: that is faster and
 reads more naturally."""
@@ -13,9 +13,9 @@ import httpx
 
 from .. import languages
 from ..config import Config
+from ..constants import SARVAM_TRANSLATE_MODEL, TRANSLATE_REPLIES
 from ..llm.base import USER_AGENT, error_message
 
-MODEL = "sarvam-translate:v1"
 MAX_CHARS = 2000
 TIMEOUT_S = 10.0
 
@@ -39,7 +39,7 @@ def translate(text: str, language: str, api_key: str | None, base_url: str, clie
             f"{base_url}/translate",
             headers={"api-subscription-key": api_key},
             json={"input": text[:MAX_CHARS], "source_language_code": "en-IN",
-                  "target_language_code": languages.to_sarvam(language), "model": MODEL, "mode": "formal"},
+                  "target_language_code": languages.to_sarvam(language), "model": SARVAM_TRANSLATE_MODEL, "mode": "formal"},
         )
     finally:
         if own:
@@ -64,7 +64,7 @@ class Replies:
 
     def __init__(self, language: str, config: Config, client: httpx.Client | None = None) -> None:
         self.language = language
-        self.key = config.api_key("sarvam") if language in languages.VIA_ENGLISH else None
+        self.key = config.api_key("sarvam") if language in TRANSLATE_REPLIES else None
         self.base_url = config.base_url("sarvam") if self.key else ""
         self.client = client
         self.model_language = "en" if self.key else language

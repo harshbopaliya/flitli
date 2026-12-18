@@ -10,6 +10,7 @@ import pytest
 
 from flitli import languages
 from flitli.config import load
+from flitli.constants import TRANSLATE_REPLIES
 from flitli.live import Live
 from flitli.voice import translate as tr
 
@@ -30,7 +31,7 @@ def cfg(monkeypatch):
 
 
 def test_only_weaker_languages_go_through_english(cfg):
-    assert languages.VIA_ENGLISH <= set(languages.INDIAN)
+    assert TRANSLATE_REPLIES <= set(languages.INDIAN)
     assert tr.Replies("sat", cfg).model_language == "en"
     for lang in ("gu", "hi", "en", ""):
         r = tr.Replies(lang, cfg, _client(httpx.Response(500)))

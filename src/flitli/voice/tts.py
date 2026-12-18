@@ -15,9 +15,9 @@ import tempfile
 import httpx
 
 from .. import languages
+from ..constants import SARVAM_TTS_MODEL
 from ..llm.base import USER_AGENT, error_message
 
-MODEL = "bulbul:v3"
 VOICES = ("bn", "en", "gu", "hi", "kn", "ml", "mr", "or", "pa", "ta", "te")
 MAX_CHARS = 2500
 
@@ -34,7 +34,7 @@ def request(text: str, language: str) -> dict:
     body = {
         "text": text[:MAX_CHARS],
         "language_code": languages.to_sarvam(language or "en"),
-        "model": os.environ.get("FLITLI_SARVAM_TTS_MODEL", MODEL),
+        "model": os.environ.get("FLITLI_SARVAM_TTS_MODEL", SARVAM_TTS_MODEL),
         "output_audio_codec": "wav",
     }
     if os.environ.get("FLITLI_SARVAM_SPEAKER"):

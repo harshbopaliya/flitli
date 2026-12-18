@@ -16,13 +16,13 @@ import base64
 import json
 from dataclasses import dataclass
 
-from .. import languages
+from .. import constants, languages
 from .audio import RATE, resample, to_wav
 from .stt import STTError, Transcript
 
 URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-STT_MODEL = "gemini-transcribe-live-1"
-TTS_MODEL = "gemini-4-live"
+STT_MODEL = constants.GEMINI_LIVE_STT_MODEL
+TTS_MODEL = constants.GEMINI_LIVE_TTS_MODEL
 TTS_RATE = 24000
 CHUNK = RATE // 10 * 2  # 100 ms of 16-bit audio
 # Spoken output the native-audio model covers.

@@ -49,11 +49,15 @@ source .venv/bin/activate           # Windows PowerShell: .venv\Scripts\Activate
 pip install -e ".[voice]"
 ```
 
-Put a key for Indian-language speech and one for a model (any model in [Models](#models) works) in a file named `.env` in the folder you run Flitli from, or in `~/.config/flitli/.env`. Git ignores it, so it never leaves your computer:
+Put a key for Indian-language speech and one for a model (any model in [Models](#models) works) in a file named `.env` in the folder you run Flitli from, or in `~/.config/flitli/.env`. Copy [`.env.example`](.env.example), which lists every key name and setting with a short explanation, and fill in your keys. Git ignores `.env`, so it never leaves your computer:
 
 ```bash
-SARVAM_API_KEY=...                  # https://dashboard.sarvam.ai
-CLAUDE_API_KEY=...                  # or OPENAI_API_KEY (also OpenAI live voice), GEMINI_API_KEY (also Gemini Live voice), ...
+cp .env.example .env                # Windows PowerShell: copy .env.example .env
+```
+
+```bash
+SARVAM_API_KEY=...
+ANTHROPIC_API_KEY=...
 ```
 
 Environment variables work too, and win over the file. Check what Flitli found:
@@ -171,7 +175,7 @@ The model writes one action per line (`run`, `app`, `browser`, `find`, `tree`, `
 
 ## Models
 
-Flitli splits the work. **The voice layer only listens and speaks**; it never does the task. Pick it with `--voice-layer` or `voice_layer = "..."`: `sarvam` (the default when `SARVAM_API_KEY` is set), `gemini-live` (Gemini Live, used when `GEMINI_API_KEY` is set and Sarvam's is not) or `openai-live` (OpenAI Realtime, used when only `OPENAI_API_KEY` is set). **The brain is any model you like**: one `vendor:model` string picks it, with `--provider`, `FLITLI_PROVIDER` or `provider = "..."` in `~/.config/flitli/config.toml`. With none set, Flitli thinks with the first of Claude (`claude-sonnet-5-5`), Gemini or Sarvam whose key it finds; any other model, OpenAI included, is one `--provider` away.
+Flitli splits the work. **The voice layer only listens and speaks**; it never does the task. Pick it with `--voice-layer` or `voice_layer = "..."`: `sarvam` (the default when `SARVAM_API_KEY` is set), `gemini-live` (Gemini Live, used when `GEMINI_API_KEY` is set and Sarvam's is not) or `openai-live` (OpenAI Realtime, used when only `OPENAI_API_KEY` is set). **The brain is any model you like**: one `vendor:model` string picks it, with `--provider`, `FLITLI_PROVIDER` or `provider = "..."` in `~/.config/flitli/config.toml`. With none set, Flitli thinks with the first of Claude (`claude-sonnet-5-5`), Gemini or Sarvam whose key it finds; any other model, OpenAI included, is one `--provider` away. All default models, for the brain, the voice and translation, are in one file: [`src/flitli/constants.py`](src/flitli/constants.py).
 
 The screen agent (for apps with no command line) uses `--screen` or `FLITLI_SCREEN`, else Claude or Gemini when their key is set. It mostly reads a text list of the app's controls, so a fast model works well, for example `--screen gemini:gemini-3.5-flash`. `flitli doctor` shows which model does what. Keys are read from environment variables (or a `.env` file) and never written anywhere.
 

@@ -1,4 +1,5 @@
 """Settings: one TOML file, environment variables, then command-line flags.
+The default models are in constants.py.
 
     ~/.config/flitli/config.toml     (FLITLI_CONFIG points elsewhere)
 
@@ -29,6 +30,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import constants
+from .constants import BRAIN_MODELS, BRAIN_ORDER, SCREEN_ORDER, VOICE_LAYERS
+
 
 @dataclass(frozen=True)
 class Vendor:
@@ -45,9 +49,9 @@ class Vendor:
 
 
 VENDORS: dict[str, Vendor] = {
-    "sarvam": Vendor("sarvam", "https://api.sarvam.ai", ("SARVAM_API_KEY",), "sarvam-105b"),
-    "anthropic": Vendor("anthropic", "https://api.anthropic.com/v1", ("ANTHROPIC_API_KEY", "CLAUDE_API_KEY"), "claude-sonnet-5-5"),
-    "gemini": Vendor("gemini", "https://generativelanguage.googleapis.com/v1beta", ("GEMINI_API_KEY", "GOOGLE_API_KEY"), "gemini-3.5-flash"),
+    "sarvam": Vendor("sarvam", "https://api.sarvam.ai", ("SARVAM_API_KEY",), BRAIN_MODELS["sarvam"]),
+    "anthropic": Vendor("anthropic", "https://api.anthropic.com/v1", ("ANTHROPIC_API_KEY", "CLAUDE_API_KEY"), BRAIN_MODELS["anthropic"]),
+    "gemini": Vendor("gemini", "https://generativelanguage.googleapis.com/v1beta", ("GEMINI_API_KEY", "GOOGLE_API_KEY"), BRAIN_MODELS["gemini"]),
     "openai": Vendor("openai", "https://api.openai.com/v1", ("OPENAI_API_KEY",)),
     "azure": Vendor("azure", "", ("AZURE_OPENAI_API_KEY", "AZURE_AI_API_KEY")),
     "bedrock": Vendor("openai", "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1", ("AWS_BEARER_TOKEN_BEDROCK",)),
@@ -61,7 +65,7 @@ VENDORS: dict[str, Vendor] = {
     "fireworks": Vendor("openai", "https://api.fireworks.ai/inference/v1", ("FIREWORKS_API_KEY",)),
     "openrouter": Vendor("openai", "https://openrouter.ai/api/v1", ("OPENROUTER_API_KEY",)),
     "vercel": Vendor("openai", "https://ai-gateway.vercel.sh/v1", ("AI_GATEWAY_API_KEY",)),
-    "ollama": Vendor("openai", "http://127.0.0.1:11434/v1", (), "qwen3"),
+    "ollama": Vendor("openai", "http://127.0.0.1:11434/v1", (), BRAIN_MODELS["ollama"]),
     "lmstudio": Vendor("openai", "http://127.0.0.1:1234/v1"),
     "vllm": Vendor("openai", "http://127.0.0.1:8000/v1"),
     "local": Vendor("openai", "http://127.0.0.1:8000/v1"),
@@ -69,15 +73,6 @@ VENDORS: dict[str, Vendor] = {
 }
 ALIASES = {"claude": "anthropic", "google": "gemini", "kimi": "moonshot", "grok": "xai", "aws": "bedrock"}
 
-# The brain, picked when no provider is configured: the first vendor whose key
-# is set. Sarvam is last on purpose: with a Sarvam key Flitli always uses it for
-# the voice (listening and speaking, all Indian languages), and leaves the
-# thinking to Claude or Gemini when one of those keys is there too.
-AUTO_ORDER = ("anthropic", "gemini", "sarvam")
-VOICE_LAYERS = ("sarvam", "gemini-live", "openai-live")
-# The screen agent needs a model that can see screenshots. Picked in this
-# order when not configured; any other vision model works with --screen.
-SCREEN_ORDER = ("anthropic", "gemini")
 SEEING_KINDS = ("anthropic", "gemini", "openai", "azure", "fake")  # adapters that send images
 
 DEFAULT_PATH = Path.home() / ".config" / "flitli" / "config.toml"
@@ -128,10 +123,10 @@ def check_url(vendor: str, url: str) -> str:
 
 @dataclass
 class Config:
-    provider: str = ""
+    provider: str = field(default_factory=lambda: constants.BRAIN)
     stt: str = ""
-    screen: str = ""  # vendor:model that looks at the screen (gui steps)
-    voice_layer: str = ""  # sarvam, gemini-live or openai-live: hears you and speaks replies
+    screen: str = field(default_factory=lambda: constants.SCREEN)  # vendor:model that looks at the screen (gui steps)
+    voice_layer: str = field(default_factory=lambda: constants.VOICE_LAYER)  # sarvam, gemini-live or openai-live: hears you and speaks replies
     language: str = ""
     data_dir: str = str(Path.home() / ".flitli")
     max_turns: int = 15
@@ -169,7 +164,7 @@ class Config:
         """The configured provider, or the first vendor with a key."""
         if self.provider:
             return self.provider
-        for name in AUTO_ORDER:
+        for name in BRAIN_ORDER:
             if self.api_key(name):
                 return f"{name}:{VENDORS[name].default_model}"
         raise ConfigError(
@@ -217,13 +212,13 @@ class Config:
         if self.stt:
             return self.stt
         if self.voice() == "gemini-live" and self.api_key("gemini"):
-            return "gemini-live:gemini-transcribe-live-1"
+            return f"gemini-live:{constants.GEMINI_LIVE_STT_MODEL}"
         if self.voice() == "openai-live" and self.api_key("openai"):
-            return "openai-live:gpt-4o-transcribe"
+            return f"openai-live:{constants.OPENAI_LIVE_STT_MODEL}"
         if self.api_key("sarvam"):
-            return "sarvam:saaras:v4"
+            return f"sarvam:{constants.SARVAM_STT_MODEL}"
         if self.api_key("openai"):
-            return "openai:gpt-4o-mini-transcribe"
+            return f"openai:{constants.OPENAI_STT_MODEL}"
         raise ConfigError("no speech-to-text: set SARVAM_API_KEY (22 Indian languages), GEMINI_API_KEY (Gemini Live) or OPENAI_API_KEY (OpenAI live), or pass --stt")
 
 

@@ -1,0 +1,88 @@
+"""Which models Flitli uses. Change them here, or without touching code:
+
+    what                    here                    in .env (wins over this file)
+    ----------------------  ----------------------  -----------------------------
+    the brain               BRAIN, BRAIN_MODELS     FLITLI_PROVIDER
+    the screen reader       SCREEN                  FLITLI_SCREEN
+    who hears and speaks    VOICE_LAYER             FLITLI_VOICE_LAYER
+    speech to text          SARVAM_STT_MODEL        FLITLI_STT
+    speech into English     SARVAM_STT_MODE         FLITLI_SARVAM_MODE
+    spoken replies          SARVAM_TTS_MODEL        FLITLI_SARVAM_TTS_MODEL
+    translated replies      SARVAM_TRANSLATE_MODEL  (only here)
+
+A model is written "vendor:model", for example "anthropic:claude-sonnet-5-5".
+API keys never go in this file: put them in `.env` (copy `.env.example`).
+`flitli models` lists the models your keys can use, `flitli doctor` shows
+what Flitli picked."""
+
+from __future__ import annotations
+
+# ------------------------------------------------------------------ the brain
+# It understands the task and decides every step.
+#
+#   vendor      key in .env          example
+#   anthropic   ANTHROPIC_API_KEY    "anthropic:claude-sonnet-5-5"  (CLAUDE_API_KEY works too)
+#   gemini      GEMINI_API_KEY       "gemini:gemini-3.5-flash"      (GOOGLE_API_KEY works too)
+#   sarvam      SARVAM_API_KEY       "sarvam:sarvam-105b"
+#   openai      OPENAI_API_KEY       "openai:<model>"
+#   mistral     MISTRAL_API_KEY      "mistral:mistral-large-latest"
+#   ollama      no key               "ollama:qwen3"                 (runs on your computer)
+#
+# All vendors and their key names: VENDORS in config.py.
+
+# One fixed brain for everyone who runs this copy. "" = choose by BRAIN_ORDER.
+BRAIN = ""
+
+# With no fixed brain: the first vendor here whose key is set. Sarvam is last on
+# purpose: with a Sarvam key Flitli always uses it for the voice, and leaves the
+# thinking to Claude or Gemini when one of those keys is there too.
+BRAIN_ORDER = ("anthropic", "gemini", "sarvam")
+
+# The model used when only the vendor is known.
+BRAIN_MODELS = {
+    "anthropic": "claude-sonnet-5-5",
+    "gemini": "gemini-3.5-flash",
+    "sarvam": "sarvam-105b",
+    "ollama": "qwen3",
+}
+
+# ----------------------------------------------------------- the screen reader
+# Clicks and types in apps that have no command line. It must be a model that
+# can see pictures, so Sarvam's chat models can't do it. "" = by SCREEN_ORDER.
+SCREEN = ""
+SCREEN_ORDER = ("anthropic", "gemini")
+
+# ------------------------------------------------------------------- the voice
+# Who hears you and speaks the replies: one of VOICE_LAYERS.
+# "" = sarvam if SARVAM_API_KEY is set, else Gemini Live, else OpenAI live.
+VOICE_LAYER = ""
+VOICE_LAYERS = ("sarvam", "gemini-live", "openai-live")
+
+# Sarvam, speech to text. The mode decides what the brain receives:
+#   translate   English text, whatever language you speak (the default)
+#   transcribe  your own words in your own script
+#   codemix     mixed speech such as Hinglish, English words in English letters
+#   translit    your own words in English letters
+#   verbatim    every word exactly, with "um" and repeats
+# In every mode the reply comes back in the language you spoke.
+SARVAM_STT_MODEL = "saaras:v4"
+SARVAM_STT_MODES = ("transcribe", "codemix", "translit", "verbatim", "translate")
+SARVAM_STT_MODE = "translate"
+
+# Sarvam, text to speech.
+SARVAM_TTS_MODEL = "bulbul:v3"
+
+# Gemini Live and OpenAI live, when one of them is the voice.
+GEMINI_LIVE_STT_MODEL = "gemini-transcribe-live-1"
+GEMINI_LIVE_TTS_MODEL = "gemini-4-live"
+OPENAI_LIVE_STT_MODEL = "gpt-4o-transcribe"
+OPENAI_LIVE_TTS_MODEL = "gpt-realtime"
+OPENAI_STT_MODEL = "gpt-4o-mini-transcribe"  # used without a voice layer key
+
+# ---------------------------------------------------------- translated replies
+# The brain writes most languages itself. For the languages it writes poorly it
+# replies in English and Sarvam translates that (voice/translate.py).
+SARVAM_TRANSLATE_MODEL = "sarvam-translate:v1"
+# Bodo, Dogri, Konkani, Kashmiri, Maithili, Manipuri, Sanskrit, Santali, Sindhi.
+# Add a code from languages.py (for example "or" for Odia) to translate it too.
+TRANSLATE_REPLIES = frozenset({"brx", "doi", "kok", "ks", "mai", "mni", "sa", "sat", "sd"})
