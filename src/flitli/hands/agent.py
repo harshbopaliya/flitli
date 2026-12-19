@@ -126,6 +126,94 @@ def parse(text: str) -> list[Action]:
     return actions
 
 
+class StreamParser:
+    """parse() fed a reply chunk by chunk. feed(chunk) returns the actions
+    that have become complete since the last call, so the agent can run each
+    one the moment its line (or its whole block) has arrived. A write or run
+    block is held back until its closing line; a line still being written is
+    held back until its newline. finish() flushes anything left when the
+    stream ends, marking an unterminated block cut_off like parse() does."""
+
+    def __init__(self) -> None:
+        self._buf = ""
+        self._block: dict | None = None
+
+    @staticmethod
+    def _clean(raw_line: str) -> str:
+        return raw_line.strip().lstrip("-*0123456789.) ").strip("`").strip()
+
+    def feed(self, chunk: str) -> list[Action]:
+        self._buf += chunk
+        out: list[Action] = []
+        while True:
+            nl = self._buf.find("\n")
+            if nl == -1:
+                break  # only a partial line left; wait for its newline
+            raw_line, self._buf = self._buf[:nl], self._buf[nl + 1:]
+            self._consume(raw_line, out)
+        return out
+
+    def finish(self) -> list[Action]:
+        out: list[Action] = []
+        if self._buf:  # a final line that never got a newline
+            leftover, self._buf = self._buf, ""
+            self._consume(leftover, out)
+        if self._block is not None:  # a block whose closing line never came
+            out.append(self._emit_block(closed=False))
+            self._block = None
+        return out
+
+    def _consume(self, raw_line: str, out: list[Action]) -> None:
+        if self._block is not None:
+            b = self._block
+            if b["kind"] == "heredoc":
+                if raw_line.strip() == b["end"]:
+                    out.append(self._emit_block(closed=True))
+                    self._block = None
+                else:
+                    b["body"].append(raw_line)
+            else:  # a PowerShell here-string
+                b["body"].append(raw_line)
+                if raw_line.lstrip().startswith(b["close"]):
+                    out.append(self._emit_block(closed=True))
+                    self._block = None
+            return
+        line = self._clean(raw_line)
+        if not line:
+            return
+        verb, _, rest = line.partition(" ")
+        verb = verb.lower().rstrip(":")
+        if verb not in VERBS:
+            return
+        rest = rest.strip()
+        if rest.startswith(":"):
+            rest = rest[1:].strip()
+        heredoc = HEREDOC.search(rest) if verb in ("run", "write") else None
+        if heredoc:
+            self._block = {"kind": "heredoc", "verb": verb, "line": line,
+                           "head": unquote(rest[:heredoc.start()]),
+                           "end": heredoc.group(2), "body": []}
+            return
+        if verb == "run" and re.search(r"@['\"]\s*$", rest):
+            self._block = {"kind": "herestring", "verb": verb, "line": line,
+                           "close": rest.rstrip()[-1] + "@", "body": [rest]}
+            return
+        arg = rest if verb in ("app", "browser") else unquote(rest)
+        out.append(Action(verb, arg, line))
+
+    def _emit_block(self, closed: bool) -> Action:
+        b = self._block
+        assert b is not None
+        if b["kind"] == "herestring":
+            return Action(b["verb"], unquote("\n".join(b["body"])),
+                          f'{b["line"]}  ({len(b["body"]) - 1} lines)')
+        block = "\n".join(b["body"])
+        raw = f'{b["line"]}  ({len(b["body"])} lines)'
+        if b["verb"] == "write":
+            return Action(b["verb"], b["head"], raw, block + "\n", cut_off=not closed)
+        return Action(b["verb"], block, raw, cut_off=not closed)
+
+
 def split_args(rest: str) -> list[str]:
     try:
         return shlex.split(rest, posix=True)
@@ -354,13 +442,13 @@ class DoAgent:
         """Run one action. Returns its result text for the model, or None for
         done (the loop ends)."""
         verb, arg = action.verb, action.arg
+        if action.cut_off:
+            return "this block had no end line (your reply may have been cut off), so nothing ran. Send it again, shorter if needed."
         if verb == "run":
             why = shell.needs_confirmation(arg)
             if why and not self.hooks.confirm(f"This command {why}:\n  {arg}\nRun it?"):
                 return "the user said no; do not run it. Find another way or ask what they want."
             return shell.run(arg, cwd=self.cwd).text()
-        if action.cut_off:
-            return "this block had no end line (your reply may have been cut off), so nothing ran. Send it again, shorter if needed."
         if verb == "write":
             return self.write(arg, action.body or "")
         if verb == "app":
@@ -401,6 +489,18 @@ class DoAgent:
         if verb == "done":
             return None
         return f"unknown action {verb}"
+
+    def _is_failure(self, action: Action, result: str) -> bool:
+        """True when a step failed, so later steps that needed it are skipped.
+        A cut-off block ran nothing; a run or app step failed on a non-zero
+        exit. Other verbs carry no clear failure signal, so they don't stop
+        the turn."""
+        if action.cut_off:
+            return True
+        if action.verb in ("run", "app"):
+            m = re.match(r"exit (-?\d+)", result)
+            return bool(m) and m.group(1) != "0"
+        return False
 
     def write(self, path: str, content: str) -> str:
         if not path:
@@ -460,8 +560,52 @@ class DoAgent:
                 usage.input_tokens = usage.output_tokens = 0
                 if hasattr(usage, "cached_tokens"):
                     usage.cached_tokens = 0
+
+            # Act while the model is still writing: parse the reply as it
+            # streams and run each action the moment it is complete, so the
+            # first step (often a spoken line) starts before the answer ends.
+            # A write or run block waits for its closing line, a half-written
+            # line or block never runs, and the cost is tallied once the whole
+            # answer is in.
+            stream = StreamParser()
+            turn_actions: list[Action] = []
+            results: list[str] = []
+            state: dict = {"stop": False, "user_stopped": False, "done": None}
+
+            def dispatch(action: Action) -> None:
+                turn_actions.append(action)
+                if state["stop"] or len(turn_actions) > MAX_ACTIONS_PER_TURN:
+                    return
+                if self.hooks.stopped():
+                    state["user_stopped"] = state["stop"] = True
+                    return
+                said_now = self.hooks.interject()  # the onset lock: wait while they talk
+                if self.hooks.stopped():
+                    state["user_stopped"] = state["stop"] = True
+                    return
+                if said_now:
+                    results.append(f"[{len(results) + 1}] and the actions after it did not run. " + said_note(said_now))
+                    state["stop"] = True
+                    return
+                self.hooks.log(action.raw)
+                out.steps.append(action.raw)
+                result = self.execute(action)
+                if result is None:  # done: end once the whole answer and its cost are in
+                    state["done"] = action
+                    state["stop"] = True
+                    return
+                results.append(f"[{len(results) + 1}] {action.raw}\n{result}")
+                self.hooks.note(f"{action.raw} -> {result.strip().splitlines()[0][:120] if result.strip() else 'done'}")
+                if self._is_failure(action, result):  # don't run later steps that needed it
+                    state["stop"] = True
+
             async for chunk in self.provider.stream(compact(messages), max_tokens=MAX_REPLY_TOKENS):
                 reply += chunk
+                for action in stream.feed(chunk):
+                    dispatch(action)
+            for action in stream.finish():  # a block the reply left open
+                dispatch(action)
+
             usage = getattr(self.provider, "usage", None)
             if usage is not None:
                 turn_in = usage.input_tokens
@@ -477,42 +621,27 @@ class DoAgent:
                 else:
                     total_cost += turn_cost
                 out.model_cost_inr = total_cost if cost_known else None
-            actions = parse(reply)[:MAX_ACTIONS_PER_TURN]
             messages.append(Message("assistant", reply))
-            signature = tuple(a.raw for a in actions)
+            signature = tuple(a.raw for a in turn_actions[:MAX_ACTIONS_PER_TURN])
             recent = (recent + [signature])[-REPEAT_LIMIT:]
-            if actions and len(recent) == REPEAT_LIMIT and len(set(recent)) == 1:
+            if turn_actions and len(recent) == REPEAT_LIMIT and len(set(recent)) == 1:
                 out.summary = "Stopped: the same steps kept repeating without progress."
                 self._finalize(out)
                 return out
-            if not actions:
+            if state["user_stopped"]:
+                out.summary = "Stopped by the user."
+                self._finalize(out)
+                return out
+            if state["done"] is not None:
+                out.done = True
+                out.summary = state["done"].arg
+                self.hooks.say(state["done"].arg)
+                self._finalize(out)
+                return out
+            if not turn_actions:
                 messages.append(Message("user", "Write actions only, one per line (run, write, app, browser, find, tree, gui, ask, say, done)."))
                 continue
-            results: list[str] = []
-            for i, action in enumerate(actions, 1):
-                if self.hooks.stopped():
-                    out.summary = "Stopped by the user."
-                    self._finalize(out)
-                    return out
-                said = self.hooks.interject()  # the onset lock: wait while they talk
-                if self.hooks.stopped():
-                    out.summary = "Stopped by the user."
-                    self._finalize(out)
-                    return out
-                if said:
-                    results.append(f"[{i}] and the actions after it did not run. " + said_note(said))
-                    break
-                self.hooks.log(action.raw)
-                out.steps.append(action.raw)
-                result = self.execute(action)
-                if result is None:
-                    out.done = True
-                    out.summary = action.arg
-                    self.hooks.say(action.arg)
-                    self._finalize(out)
-                    return out
-                results.append(f"[{i}] {action.raw}\n{result}")
-                self.hooks.note(f"{action.raw} -> {result.strip().splitlines()[0][:120] if result.strip() else 'done'}")
+            messages.append(Message("user", "Results:\n\n" + "\n\n".join(results)))
             messages.append(Message("user", "Results:\n\n" + "\n\n".join(results)))
         out.summary = "Stopped: the turn limit was reached before the task was done."
         self._finalize(out)
