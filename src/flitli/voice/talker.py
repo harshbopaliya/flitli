@@ -26,7 +26,7 @@ from .. import languages
 from .audio import RATE, resample, seconds
 from .gemini_live import CHUNK as GEMINI_CHUNK
 from .gemini_live import WAIT_S as GEMINI_WAIT_S
-from .gemini_live import GeminiLiveSession
+from .gemini_live import GeminiLiveSession, reply_text
 from .openai_live import CHUNK as OPENAI_CHUNK
 from .openai_live import LIVE_RATE
 from .openai_live import WAIT_S as OPENAI_WAIT_S
@@ -49,7 +49,7 @@ def _jpeg(img: bytes) -> str:
 
 
 class GeminiLiveTalker(GeminiLiveSession):
-    """Gemini Live as the talker: text replies and function calls."""
+    """Gemini Live as the talker: its spoken reply as text (the audio transcript) and function calls."""
 
     camera = False  # offer camera_frame (the camera setting, #129)
     instructions = ""  # the person's standing instructions (#132)
@@ -90,9 +90,7 @@ class GeminiLiveTalker(GeminiLiveSession):
             if part.get("text"):
                 heard_text.append(part["text"])
                 code = part.get("languageCode") or code
-            for p in (content.get("modelTurn") or {}).get("parts", []):
-                if p.get("text"):
-                    reply.append(p["text"])
+            reply.extend(reply_text(content))  # the transcript of its spoken reply (#157)
             if content.get("turnComplete"):
                 break
         said = text if text is not None else "".join(heard_text).strip()

@@ -112,6 +112,29 @@ def note_text(step: str) -> str:
     return f"[step] {step}"
 
 
+REFUSED_CODES = (1007, 1008)  # the server closed because it won't take what was sent (settings, model)
+REFUSED_WORDS = ("not supported by the model", "invalid frame payload", "is not found for api version",
+                 "did not start")
+
+
+def refused(exc: BaseException) -> bool:
+    """True when a live voice server refused flitli's session itself (its
+    settings or its model), as opposed to a network drop or a busy server:
+    trying the same talker again would fail the same way (#157)."""
+    seen = 0
+    while exc is not None and seen < 5:
+        for attr in ("rcvd", "sent"):  # websockets' ConnectionClosed: the close frame
+            frame = getattr(exc, attr, None)
+            if getattr(frame, "code", None) in REFUSED_CODES:
+                return True
+        text = str(exc).lower()
+        if any(word in text for word in REFUSED_WORDS) or any(f"received {c}" in text for c in REFUSED_CODES):
+            return True
+        exc = exc.__cause__ or exc.__context__
+        seen += 1
+    return False
+
+
 def status_text(open_: bool, seconds: float = 0.0) -> str:
     """The small status shown in the caption while a session is open ('' when closed)."""
     if not open_:

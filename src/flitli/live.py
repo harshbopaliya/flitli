@@ -216,6 +216,7 @@ class Live:
         self._line_lock = threading.Lock()  # one spoken line at a time
         self._lane = self._first_lane() if self.lanes_on else None  # gemini-live, openai-live or sarvam (#126)
         self._empty = 0  # spoken tasks in a row the live talker heard nothing in
+        self._refused: set[str] = set()  # live talkers whose server refused the session (#157)
         self._no_voice: set[str] = set()  # languages already told they are shown, not spoken
         mic.hooks.speech, mic.hooks.pause = self.prepare, self.early_hear
 
@@ -400,43 +401,56 @@ class Live:
             post(event)
 
         self.post = timed
+        retried = False
         try:
-            language = self.language
-            if pcm is not None:
-                self.post(("state", "hearing", "Understanding…", ""))
-                from .voice.stt import make_stt
+            while True:
+                try:
+                    self._hear_and_do(pcm, rate, text, turn)
+                    break
+                except Exception as exc:  # the bar shows a plain line, never a traceback
+                    # a talker that refuses flitli's settings, before anything was done (#157)
+                    if not retried and not turn.first and self._fall_back(exc):
+                        retried = True
+                        continue
+                    detail = friendly(exc)
+                    from .hands.checkpoint import latest
 
-                if self.stay:  # through the session that stays open for the task
-                    heard = self._link_for_task().hear_now(pcm, rate)
-                    if self.lanes_on:  # the talker already answered it: keep its reply and calls
-                        self._heard_turn = heard
-                        self._count_empty(heard)
-                else:
-                    heard = self._early_text(pcm, rate)
-                    turn.early = heard is not None
-                if heard is None:
-                    heard = asyncio.run(make_stt(self.cfg.stt_spec(), self.cfg).transcribe(pcm, rate))
-                text, language = heard.text, heard.language or language
-            turn.text = time.perf_counter()
-            text = (text or "").strip()
-            if not text:
-                self.post(("state", "error", "I didn't catch that", "Click the mic and try again"))
-                return
-            self.post(("heard", text))
-            language = "en" if self.cfg.translate == "no" else language or languages.guess(text)
-            self._do(text, language)
-        except Exception as exc:  # the bar shows a plain line, never a traceback
-            detail = friendly(exc)
-            from .hands.checkpoint import latest
-
-            if latest(self.cfg.data_dir) is not None:
-                detail += " Progress is saved: say \"continue\" to pick it up."
-            self.post(("state", "error", "Something went wrong", detail))
+                    if latest(self.cfg.data_dir) is not None:
+                        detail += " Progress is saved: say \"continue\" to pick it up."
+                    self.post(("state", "error", "Something went wrong", detail))
+                    break
         finally:
             self.post = post
             turn.end = time.perf_counter()
             if _timing_on():
                 print(turn.line(), file=sys.stderr, flush=True)
+
+    def _hear_and_do(self, pcm: bytes | None, rate: int, text: str | None, turn) -> None:
+        """Hear the task (if audio) and do it: one try of _work_once."""
+        language = self.language
+        if pcm is not None:
+            self.post(("state", "hearing", "Understanding…", ""))
+            from .voice.stt import make_stt
+
+            if self.stay:  # through the session that stays open for the task
+                heard = self._link_for_task().hear_now(pcm, rate)
+                if self.lanes_on:  # the talker already answered it: keep its reply and calls
+                    self._heard_turn = heard
+                    self._count_empty(heard)
+            else:
+                heard = self._early_text(pcm, rate)
+                turn.early = heard is not None
+            if heard is None:
+                heard = asyncio.run(make_stt(self.cfg.stt_spec(), self.cfg).transcribe(pcm, rate))
+            text, language = heard.text, heard.language or language
+        turn.text = time.perf_counter()
+        text = (text or "").strip()
+        if not text:
+            self.post(("state", "error", "I didn't catch that", "Click the mic and try again"))
+            return
+        self.post(("heard", text))
+        language = "en" if self.cfg.translate == "no" else language or languages.guess(text)
+        self._do(text, language)
 
     def _reflex(self, task: str) -> bool:
         """Do a plain command ("scroll down", "ctrl s dabao", "dusri screen pe
@@ -726,7 +740,8 @@ class Live:
 
         if self.cfg.talker or not language:
             return None
-        return pick_lane(self.cfg, language)
+        lane = pick_lane(self.cfg, language)
+        return None if lane in self._refused else lane  # a talker that refused the session stays off (#157)
 
     def _new_talker(self):
         """A talker for the current lane; one that hears while you speak shows its partial transcript."""
@@ -749,6 +764,24 @@ class Live:
         self._empty = 0
         lang = languages.name(language) if language else ""
         self.post(("session", why or (f"{lang} via {names.get(lane, lane)}" if lang else names.get(lane, lane))))
+
+    def _fall_back(self, exc: BaseException) -> bool:
+        """A live talker whose server refused flitli's session itself (#157):
+        switch to the Sarvam talker, say so once, and don't go back to the
+        refused one. True when the task should be tried again with it."""
+        from .voice.session import refused
+        from .voice.talker import lane_ready
+
+        if not self.lanes_on or self._lane not in ("gemini-live", "openai-live") or not refused(exc):
+            return False
+        if self.make_talker is None and not lane_ready(self.cfg, "sarvam"):
+            return False
+        names = {"gemini-live": "Gemini Live", "openai-live": "OpenAI Realtime"}
+        self._refused.add(self._lane)
+        print(f"flitli: {names[self._lane]} refused the session ({str(exc)[:160]}); using the Sarvam talker",
+              file=sys.stderr, flush=True)
+        self._switch_lane("sarvam", "", f"Switched to Sarvam: {names[self._lane]} refused the session")
+        return True
 
     def _count_empty(self, heard) -> None:
         """Two spoken tasks in a row with no text from a live talker: switch to the Sarvam talker."""
