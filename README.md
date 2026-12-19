@@ -42,7 +42,17 @@ It works with any AI model: Claude (the default, `claude-haiku-5-5`, the fastest
 | A live talker answers at once and passes the work to the agent, which you can correct or stop by voice (two lanes) | preview |
 | Always listening between tasks: just speak, no click (`flitli live --always-listen`) | preview |
 | Answers within a second while it works, on every talker (Skydive speed) | [on the roadmap](ROADMAP.md) |
-| A one-click installer | [on the roadmap](https://github.com/harshbopaliya/flitli/issues/5) |
+| One-line install on Windows ([below](#install-on-windows)); signed one-click installers | preview; signing [on the roadmap](https://github.com/harshbopaliya/flitli/issues/5) |
+
+## Install on Windows
+
+Open PowerShell (no admin needed) and paste this one line:
+
+```powershell
+irm https://raw.githubusercontent.com/harshbopaliya/flitli/main/install.ps1 | iex
+```
+
+It installs [uv](https://docs.astral.sh/uv/) if you don't have it, installs Flitli from this repository with Python 3.12 and the `voice` and `screen` extras in its own environment, adds **Flitli** to your Start menu (it runs `flitli live`), makes `~/.config/flitli/.env` from [`.env.example`](.env.example) if you have none, and runs `flitli doctor`. Then put your keys in that file (see [Quick start](#quick-start)). Run the same line again to upgrade. To see the steps without changing anything, set `$env:FLITLI_INSTALL_DRY_RUN = "1"` first. Read the script before you run it: [`install.ps1`](install.ps1).
 
 ## Quick start
 
