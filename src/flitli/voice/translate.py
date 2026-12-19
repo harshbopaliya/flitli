@@ -15,6 +15,7 @@ from .. import languages
 from ..config import Config
 from ..constants import SARVAM_TRANSLATE_MODEL, TRANSLATE_REPLIES
 from ..llm.base import USER_AGENT, error_message
+from . import usage
 
 MAX_CHARS = 2000
 TIMEOUT_S = 10.0
@@ -34,6 +35,7 @@ def translate(text: str, language: str, api_key: str | None, base_url: str, clie
         raise TranslateError("no Sarvam key (set SARVAM_API_KEY)")
     own = client is None
     client = client or httpx.Client(headers={"user-agent": USER_AGENT}, timeout=TIMEOUT_S)
+    usage.add_translate_chars(len(text[:MAX_CHARS]), "sarvam")
     try:
         resp = client.post(
             f"{base_url}/translate",
