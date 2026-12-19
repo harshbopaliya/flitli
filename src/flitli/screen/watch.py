@@ -62,8 +62,9 @@ class Watcher:
     """Grabs the screen `fps` times a second while open."""
 
     def __init__(self, grab: Callable = grab_screen, fps: float = FPS, max_width: int = MAX_WIDTH,
-                 fmt: str = DEFAULT_FORMAT):
+                 fmt: str = DEFAULT_FORMAT, quiet_s: float = QUIET_S):
         self.grab, self.period, self.max_width, self.fmt = grab, 1.0 / fps, max_width, fmt
+        self.quiet_s = quiet_s  # settle() waits for this long without change (the speed setting)
         self._frame: Frame | None = None
         self._changed_at = 0.0
         self._lock = threading.Lock()
@@ -111,9 +112,10 @@ class Watcher:
         with self._lock:
             return self._frame.sig if self._frame else b""
 
-    def settle(self, timeout: float = 3.0, quiet: float = QUIET_S) -> bool:
-        """Wait until the screen has not changed for `quiet` seconds (or
-        `timeout` passes). True when it settled."""
+    def settle(self, timeout: float = 3.0, quiet: float | None = None) -> bool:
+        """Wait until the screen has not changed for `quiet` seconds (the
+        watcher's quiet_s by default), or `timeout` passes. True when it settled."""
+        quiet = self.quiet_s if quiet is None else quiet
         end = time.monotonic() + timeout
         while True:
             with self._lock:

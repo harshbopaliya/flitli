@@ -35,7 +35,7 @@ def get_model(spec: str, config: Config, client: httpx.AsyncClient | None = None
         raise ConfigError(f"{spec!r} needs a model name, for example {vendor_name}:<model>")
     cls = ADAPTERS[vendor.kind]
     return cls(model=model, api_key=config.api_key(vendor_name), base_url=config.base_url(vendor_name), vendor=vendor_name, client=client,
-               reasoning=config.reasoning)
+               reasoning=config.reasoning, prompt_cache=config.prompt_cache)
 
 
 def configured_vendors(config: Config, provider: str = "") -> list[str]:
@@ -45,7 +45,7 @@ def configured_vendors(config: Config, provider: str = "") -> list[str]:
         config.vendor(vendor)  # validate vendor name
         return [vendor]
     vendors = [name for name, v in VENDORS.items() if name != "fake" and v.key_envs and config.api_key(name)]
-    for spec in (config.provider, config.screen, config.screen_fast):
+    for spec in (config.provider, config.screen, config.screen_fast_spec()):
         if spec:
             v, _ = split_spec(spec)
             if v in VENDORS and v != "fake" and v not in vendors:

@@ -10,6 +10,7 @@
     spoken replies          SARVAM_TTS_MODEL        FLITLI_SARVAM_TTS_MODEL
     translated replies      SARVAM_TRANSLATE_MODEL  FLITLI_TRANSLATE (gemini, openai or sarvam:model; no)
     thinking first          off (in config.py)      FLITLI_REASONING
+    fast, balanced, smart   SPEED, SPEED_MODELS     FLITLI_SPEED
 
 A model is written "vendor:model", for example "anthropic:claude-haiku-5-5".
 API keys never go in this file: put them in `.env` (copy `.env.example`).
@@ -49,6 +50,21 @@ BRAIN_MODELS = {
     "sarvam": "sarvam-105b",
     "ollama": "qwen3",
 }
+
+# ------------------------------------------------------------------ the speed
+# One setting for how fast or how careful Flitli is (#130): fast, balanced or
+# smart (FLITLI_SPEED, --speed). The table in config.py (SPEED_TABLE) says what
+# each one sets; these are the models it picks per vendor. A vendor missing
+# here keeps its usual model. Anything you set by hand (--provider, --screen,
+# --reasoning, screen_fast) wins over the speed setting.
+SPEED = "balanced"
+SPEED_MODELS = {  # the brain and the screen reader at each speed
+    "fast": {},
+    "balanced": {},
+    "smart": {"anthropic": "claude-sonnet-5-5"},
+}
+# The small model routine screen steps go to at speed "fast", by the screen reader's vendor.
+SCREEN_FAST_MODELS = {"anthropic": "claude-haiku-5-5", "gemini": "gemini-2.5-flash"}
 
 # ----------------------------------------------------------- the screen reader
 # Clicks and types in apps that have no command line. It must be a model that
