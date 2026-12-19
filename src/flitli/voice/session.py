@@ -368,6 +368,13 @@ class Link:
         self._last = self.clock()
         return heard
 
+    def seed(self, notes) -> None:
+        """Notes a newly opened session is told first (the conversation so far)."""
+        for n in notes:
+            n = " ".join(str(n).split())
+            if n:
+                self._notes.append(n)
+
     def ask(self, method: str, *args, wait: float = WAIT_S + 30):
         """Run `session.<method>(*args)` (a talker's say, results or note,
         lanes.py) after everything sent before it, opening a session if needed.

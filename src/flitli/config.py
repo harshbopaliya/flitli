@@ -194,6 +194,7 @@ class Config:
     # who translates: "" (Sarvam, as always), gemini, openai or sarvam (vendor or vendor:model),
     # or "no" (--no-translate: you speak English, nothing is translated either way)
     translate: str = ""
+    talker: str = ""  # flitli live's talker: gemini-live, openai-live or sarvam; "" = by language (#126)
     speed: str = field(default_factory=lambda: constants.SPEED)  # fast, balanced or smart (#130): see SPEED_TABLE
     prompt_cache: bool = True  # ask providers to reuse the repeated start of each prompt; off to measure the gain
     hand_set: frozenset = field(default_factory=frozenset, repr=False, compare=False)  # set by hand: wins over speed
@@ -353,7 +354,7 @@ class Config:
 
 FIELDS = (
     "provider", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
-    "private_apps", "screen_debug", "screenshot_format", "barge_in", "stay_connected", "session_idle_s", "lanes", "speed", "prompt_cache",
+    "private_apps", "screen_debug", "screenshot_format", "barge_in", "stay_connected", "session_idle_s", "lanes", "talker", "speed", "prompt_cache",
     "show_in_recordings", "voice_layer", "language", "data_dir", "max_turns", "reasoning", "translate",
 )
 
@@ -455,6 +456,11 @@ def load(path: str | Path | None = None, **overrides) -> Config:
             setattr(cfg, key, value)
             hand.add(key)
     cfg.hand_set = frozenset(hand)
+    cfg.talker = str(cfg.talker or "").strip().lower()
+    if cfg.talker in ("auto", "default"):
+        cfg.talker = ""
+    if cfg.talker and cfg.talker not in constants.TALKERS:
+        raise ConfigError(f"talker must be one of {', '.join(constants.TALKERS)} (or empty to pick by language)")
     cfg.speed = str(cfg.speed or "balanced").strip().lower()
     if cfg.speed not in SPEED_TABLE:
         raise ConfigError(f"speed must be one of {', '.join(SPEEDS)}")

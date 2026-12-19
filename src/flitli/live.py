@@ -184,6 +184,9 @@ class Live:
         self._lanes = None  # a lanes.Lanes while lanes are on
         self._heard_turn = None  # the talker's answer to the spoken task (reply and tool calls)
         self._line_lock = threading.Lock()  # one spoken line at a time
+        self._lane = self._first_lane() if self.lanes_on else None  # gemini-live, openai-live or sarvam (#126)
+        self._empty = 0  # spoken tasks in a row the live talker heard nothing in
+        self._no_voice: set[str] = set()  # languages already told they are shown, not spoken
         mic.hooks.speech, mic.hooks.pause = self.prepare, self.early_hear
 
     @property
@@ -351,6 +354,7 @@ class Live:
                     heard = self._link_for_task().hear_now(pcm, rate)
                     if self.lanes_on:  # the talker already answered it: keep its reply and calls
                         self._heard_turn = heard
+                        self._count_empty(heard)
                 else:
                     heard = self._early_text(pcm, rate)
                     turn.early = heard is not None
@@ -422,6 +426,10 @@ class Live:
         if self.lanes_on:
             lanes = self._lanes_for(language)
             heard, self._heard_turn = self._heard_turn, None
+            want = self._lane_for(language)
+            if want is not None and self._lane is not None and want != self._lane:
+                self._switch_lane(want, language)
+                heard = None  # the new talker answers it, told the conversation so far
             if heard is not None and heard.text.strip() == task.strip():
                 brief = lanes.turn(heard, language)
             else:
@@ -577,7 +585,7 @@ class Live:
             if self.lanes_on:
                 from .voice.talker import make_talker
 
-                make = self.make_talker or (lambda: make_talker(self.cfg, self.language))
+                make = self._new_talker
             else:
                 make = self.make_session or (lambda: live_session.make_session(self.cfg, self.language))
             self._lock = OnsetLock()
@@ -585,20 +593,65 @@ class Live:
                 make, self._lock, on_heard=self._heard_mid_task, idle_s=self.cfg.session_idle_s, max_s=max_s,
                 silence_s=mic.silence_s(), floor_db=self._floor, busy=self._quiet_now,
                 on_status=lambda text: self.post(("session", text)), clock=self.clock)
+            if self.lanes_on and self._lanes is not None:
+                self._link.seed(self._lanes.transcript())  # a new talker hears the conversation so far
         return self._link
 
     # ------------------------------------------------------------ two lanes (#125)
     def _can_talk(self) -> bool:
-        """True when a talker can be made: a fake one, or a live voice layer with its key."""
+        """True when a talker can be made: a fake one, or one whose keys are set."""
         if self.make_talker is not None:
             return True
-        from .config import ConfigError
+        from .voice.talker import pick_lane
 
-        try:
-            self.cfg.session_layer()
-            return True
-        except ConfigError:
-            return False
+        return pick_lane(self.cfg, self.language) is not None
+
+    def _first_lane(self) -> str | None:
+        from .voice.talker import pick_lane
+
+        return pick_lane(self.cfg, self.language)
+
+    def _lane_for(self, language: str) -> str | None:
+        """The talker for the language just heard (None: keep the one in use)."""
+        from .voice.talker import pick_lane
+
+        if self.cfg.talker or not language:
+            return None
+        return pick_lane(self.cfg, language)
+
+    def _new_talker(self):
+        """A talker for the current lane; one that hears while you speak shows its partial transcript."""
+        if self.make_talker is not None:
+            talker = self.make_talker(self._lane)
+        else:
+            from .voice.talker import make_talker
+
+            talker = make_talker(self.cfg, self.language, self._lane)
+        if hasattr(talker, "on_partial"):
+            talker.on_partial = lambda text: self.post(("state", "hearing", text, "partial"))
+        return talker
+
+    def _switch_lane(self, lane: str, language: str, why: str = "") -> None:
+        """Change talker (the person switched language, or the live one heard
+        nothing twice), keeping the conversation: the new one is told it."""
+        names = {"gemini-live": "Gemini Live", "openai-live": "OpenAI Realtime", "sarvam": "Sarvam"}
+        self._end_link()
+        self._lane = lane
+        self._empty = 0
+        lang = languages.name(language) if language else ""
+        self.post(("session", why or (f"{lang} via {names.get(lane, lane)}" if lang else names.get(lane, lane))))
+
+    def _count_empty(self, heard) -> None:
+        """Two spoken tasks in a row with no text from a live talker: switch to the Sarvam talker."""
+        from .voice.talker import lane_ready
+
+        if heard is not None and heard.text.strip():
+            self._empty = 0
+            return
+        self._empty += 1
+        if self._empty >= 2 and self._lane in ("gemini-live", "openai-live") and (
+                self.make_talker is not None or lane_ready(self.cfg, "sarvam")):
+            self._switch_lane("sarvam", "", "Switched to Sarvam: the live model heard nothing twice")
 
     def _lanes_for(self, language: str):
         """The conversation's Lanes (kept between tasks, like the talker's session)."""
@@ -613,9 +666,18 @@ class Live:
     def _say_line(self, text: str, language: str) -> None:
         """Say one of the talker's lines in the background, after any line
         still playing (never two at once), so the doer starts at once."""
+        lang = language or self._task_language or self.language
+        if self.speak_enabled and lang and lang not in self._no_voice:
+            from .voice import tts
+
+            if not tts.can_say(lang, self.cfg):  # no voice for it yet (#1): say so once, the text is shown
+                self._no_voice.add(lang)
+                self.post(("state", "speaking", text,
+                           f"Spoken replies in {languages.name(lang)} aren't available yet, so they show here"))
+
         def speak() -> None:
             with self._line_lock:
-                self._speak_plain(text, language or self._task_language or self.language)
+                self._speak_plain(text, lang)
 
         threading.Thread(target=self._quietly, args=(speak,), daemon=True).start()
 
