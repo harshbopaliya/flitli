@@ -7,6 +7,10 @@ does the task. Two models over one WebSocket API:
                                (not Tamil or Urdu at the time of writing)
     gemini-4-live              text -> speech, 24 kHz
 
+With stay_connected, GeminiLiveSession keeps one session open for a whole
+task (voice/session.py): it hears what the person says mid-task, is told
+each step, and answers questions about the work in text.
+
 Needs the `websockets` package (pip install -e ".[voice]")."""
 
 from __future__ import annotations
@@ -17,12 +21,13 @@ import json
 from dataclasses import dataclass
 
 from .. import constants, languages
-from .audio import RATE, resample, to_wav
+from .audio import RATE, resample, seconds, to_wav
 from .stt import STTError, Transcript
 
 URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 STT_MODEL = constants.GEMINI_LIVE_STT_MODEL
 TTS_MODEL = constants.GEMINI_LIVE_TTS_MODEL
+SESSION_MODEL = constants.GEMINI_LIVE_SESSION_MODEL
 TTS_RATE = 24000
 CHUNK = RATE // 10 * 2  # 100 ms of 16-bit audio
 # Spoken output the native-audio model covers.
@@ -105,6 +110,93 @@ class GeminiLiveSTT:
                     text.append(part["text"])
                     heard = part.get("languageCode") or heard
         return Transcript("".join(text).strip(), languages.normalize(heard) or languages.normalize(self.language))
+
+
+class GeminiLiveSession:
+    """One Gemini Live session for a whole task (see voice/session.py).
+
+    The speech is found on this computer, so the server's own speech
+    detection is off: each thing said is sent between activityStart and
+    activityEnd. The server sends its transcript and the model's text reply."""
+
+    vendor = "gemini-live"
+
+    def __init__(self, api_key: str | None, model: str = SESSION_MODEL, language: str = "", connect=None) -> None:
+        self.api_key, self.model, self.language, self.connect = api_key, model, language, connect
+        self.seconds = 0.0  # audio sent in this session
+        self.expired = False  # the server said it will close the connection soon (goAway)
+        self._cm = self._ws = None
+
+    def setup(self) -> dict:
+        from .session import instruction
+
+        code = _code(self.language)
+        return {
+            "model": f"models/{self.model}",
+            "generationConfig": {"responseModalities": ["TEXT"]},
+            "systemInstruction": {"parts": [{"text": instruction(self.language)}]},
+            "inputAudioTranscription": {"languageCodes": [code] if code else []},
+            "realtimeInputConfig": {"automaticActivityDetection": {"disabled": True}},
+        }
+
+    async def open(self, notes=()) -> None:
+        if not self.api_key:
+            raise STTError("no Gemini key (set GEMINI_API_KEY)")
+        self._cm = (self.connect or _connect)(self.api_key)
+        self._ws = await self._cm.__aenter__()
+        await _open(self._ws, self.setup())
+        for step in notes:
+            await self.note(step)
+
+    def _socket(self):
+        if self._ws is None:
+            raise STTError("the Gemini Live session is not open")
+        return self._ws
+
+    async def note(self, step: str) -> None:
+        from .session import note_text
+
+        turn = {"turns": [{"role": "user", "parts": [{"text": note_text(step)}]}], "turnComplete": False}
+        await self._socket().send(json.dumps({"clientContent": turn}))
+
+    async def hear(self, pcm: bytes, rate: int = RATE):
+        from .session import Heard
+
+        ws = self._socket()
+        if rate != RATE:
+            pcm = resample(pcm, rate, RATE)
+        await ws.send(json.dumps({"realtimeInput": {"activityStart": {}}}))
+        for i in range(0, len(pcm), CHUNK):
+            audio = {"data": base64.b64encode(pcm[i:i + CHUNK]).decode(), "mimeType": f"audio/pcm;rate={RATE}"}
+            await ws.send(json.dumps({"realtimeInput": {"audio": audio}}))
+        await ws.send(json.dumps({"realtimeInput": {"activityEnd": {}}}))
+        self.seconds += seconds(pcm, RATE)
+        text, reply, heard = [], [], ""
+        while True:
+            try:
+                msg = json.loads(await asyncio.wait_for(ws.recv(), WAIT_S))
+            except asyncio.TimeoutError:
+                break
+            if "goAway" in msg:
+                self.expired = True
+                continue
+            content = msg.get("serverContent") or {}
+            part = content.get("inputTranscription") or {}
+            if part.get("text"):
+                text.append(part["text"])
+                heard = part.get("languageCode") or heard
+            for p in (content.get("modelTurn") or {}).get("parts", []):
+                if p.get("text"):
+                    reply.append(p["text"])
+            if content.get("turnComplete"):
+                break
+        language = languages.normalize(heard) or languages.normalize(self.language)
+        return Heard("".join(text).strip(), language, "".join(reply).strip())
+
+    async def close(self) -> None:
+        cm, self._cm, self._ws = self._cm, None, None
+        if cm is not None:
+            await cm.__aexit__(None, None, None)
 
 
 def can_speak(language: str) -> bool:

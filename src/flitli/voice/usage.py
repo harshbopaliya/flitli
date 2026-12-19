@@ -9,7 +9,7 @@ they count too."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
@@ -20,6 +20,9 @@ class VoiceUsage:
     stt_vendor: str = ""  # the vendor of the last speech-to-text call, for pricing
     tts_vendor: str = ""
     translate_vendor: str = ""
+    # audio sent to each voice session that stayed open (stay_connected), by session
+    sessions: dict[int, float] = field(default_factory=dict)
+    session_vendor: str = ""
 
 
 _usage = VoiceUsage()
@@ -52,3 +55,10 @@ def add_translate_chars(chars: int, vendor: str) -> None:
     _usage.translate_chars += max(0, chars)
     if vendor:
         _usage.translate_vendor = vendor
+
+
+def add_session_seconds(session: int, seconds: float, vendor: str) -> None:
+    """Audio sent to one live voice session (voice/session.py), counted per session."""
+    _usage.sessions[session] = _usage.sessions.get(session, 0.0) + max(0.0, seconds)
+    if vendor:
+        _usage.session_vendor = vendor

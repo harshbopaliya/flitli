@@ -229,3 +229,18 @@ def overhear(cut, until: threading.Event) -> None:  # pragma: no cover - needs a
                     return
             elif until.is_set():
                 return
+
+
+def follow(feed: Callable[[bytes], None], until: threading.Event) -> None:  # pragma: no cover - needs a microphone
+    """Feed the microphone to `feed` (voice.session.Link.feed) in short blocks
+    until `until` is set: the whole task, with stay_connected."""
+    import sounddevice
+
+    blocks: queue.Queue[bytes] = queue.Queue()
+    with sounddevice.RawInputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=RATE // 20,
+                                    callback=lambda data, frames, when, status: blocks.put(bytes(data))):
+        while not until.is_set():
+            try:
+                feed(blocks.get(timeout=0.1))
+            except queue.Empty:
+                feed(b"")  # still lets an idle session close
