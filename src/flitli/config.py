@@ -185,6 +185,7 @@ class Config:
     private_apps: tuple[str, ...] = ()  # empty = use screen.redact.DEFAULT_PRIVATE_APPS
     screen_debug: bool = False  # never save screenshots to disk unless explicitly enabled
     screenshot_format: str = "jpeg"  # how screenshots go to the model: jpeg (smaller, faster) or png
+    barge_in: bool = True  # in flitli live, talking over a spoken reply stops it and starts a new task
 
     def vendor(self, name: str) -> Vendor:
         name = ALIASES.get(name, name)
@@ -296,7 +297,7 @@ class Config:
 
 FIELDS = (
     "provider", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
-    "private_apps", "screen_debug", "screenshot_format", "voice_layer", "language", "data_dir", "max_turns",
+    "private_apps", "screen_debug", "screenshot_format", "barge_in", "voice_layer", "language", "data_dir", "max_turns",
 )
 
 ENV_FILES = (Path(".env"), Path.home() / ".config" / "flitli" / ".env")
@@ -383,6 +384,13 @@ def load(path: str | Path | None = None, **overrides) -> Config:
         cfg.screen_debug = cfg.screen_debug.strip().lower() in {"1", "true", "yes", "on"}
     else:
         cfg.screen_debug = bool(cfg.screen_debug)
+    if isinstance(cfg.barge_in, str):
+        low = cfg.barge_in.strip().lower()
+        if low not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            raise ConfigError("barge_in must be true or false")
+        cfg.barge_in = low in {"1", "true", "yes", "on"}
+    else:
+        cfg.barge_in = bool(cfg.barge_in)
     fmt = str(cfg.screenshot_format or "jpeg").strip().lower()
     fmt = "jpeg" if fmt == "jpg" else fmt
     if fmt not in SCREENSHOT_FORMATS:
