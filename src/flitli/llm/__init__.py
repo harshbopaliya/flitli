@@ -16,6 +16,7 @@ from .openai_chat import OpenAIChat
 from .pricing import cost_inr, format_inr, lookup_price
 from .router import FallbackModel, Router
 from .sarvam import Sarvam
+from .vertex import Vertex
 
 __all__ = [
     "REASONING_LEVELS", "ChatModel", "FallbackModel", "Message", "ModelError", "Router", "Usage", "reset_reasoning_cache",
@@ -23,7 +24,7 @@ __all__ = [
     "list_configured_models", "lookup_price",
 ]
 
-ADAPTERS = {"openai": OpenAIChat, "anthropic": Anthropic, "gemini": Gemini, "sarvam": Sarvam, "azure": Azure, "bedrock": Bedrock}
+ADAPTERS = {"openai": OpenAIChat, "anthropic": Anthropic, "gemini": Gemini, "sarvam": Sarvam, "azure": Azure, "bedrock": Bedrock, "vertex": Vertex}
 
 
 def get_model(spec: str, config: Config, client: httpx.AsyncClient | None = None) -> ChatModel:
