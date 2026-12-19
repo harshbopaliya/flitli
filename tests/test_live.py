@@ -23,7 +23,8 @@ def test_spoken_task_runs_and_reports_each_step(tmp_path, monkeypatch):
     live, events = _live(tmp_path, monkeypatch, ['write "notes.txt" <<EOF\nnamaste\nEOF', 'done "notes.txt bana di"'])
     live.work(pcm=b"\0\0" * 1600)
     assert ("heard", "Desktop par notes.txt banao") in events
-    assert kinds(events) == ["hearing", "thinking", "acting", "speaking", "done"]
+    assert kinds(events) == ["hearing", "thinking", "acting", "speaking", "speaking", "done"]
+    assert ("state", "speaking", f'Making the file "notes.txt" in {tmp_path}', "") in events  # name and place (#86)
     assert ("state", "acting", "Writing notes.txt", "Desktop par notes.txt banao") in events
     assert events[-1][2] == "notes.txt bana di"
     assert (tmp_path / "notes.txt").read_text(encoding="utf-8") == "namaste\n"

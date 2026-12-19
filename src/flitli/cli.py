@@ -164,6 +164,7 @@ def run_task(args, cfg: Config, task: str) -> int:
     browser_cdp = (getattr(args, "browser_cdp", None) or os.environ.get("FLITLI_BROWSER_CDP", "") or "").strip()
     from .hands.checkpoint import Checkpoint, is_continue, latest
     from .hands.journal import Journal
+    from .hands.names import load_words
 
     checkpoint = latest(cfg.data_dir) if is_continue(task) else None
     if checkpoint is not None:  # "continue": the task a dropped connection stopped (#90)
@@ -176,7 +177,7 @@ def run_task(args, cfg: Config, task: str) -> int:
                     cwd=args.cwd or os.getcwd(), max_turns=cfg.max_turns,
                     browser_profile=browser_profile, browser_cdp=browser_cdp, camera=make_camera(cfg),
                     instructions=standing.text, checkpoint=checkpoint or Checkpoint.new(cfg.data_dir),
-                    journal=Journal(cfg.data_dir))
+                    journal=Journal(cfg.data_dir), words=load_words())
     print(f"Model: {model.name}" + (f"  |  Language: {languages.name(language)}" if language else ""), flush=True)
     try:
         outcome = asyncio.run(agent.run(task))
@@ -263,7 +264,10 @@ def cmd_live(args) -> int:
 
     effects.FLIGHT_SCALE = cfg.speed_settings().flight  # the pointer's pace at this speed
     dpi_aware()  # before any window: Flitli's windows, screenshots and clicks then share one pixel grid
-    cwd = args.cwd or os.path.expanduser("~")
+    from .hands.filetree import user_folders
+
+    # with no --cwd, new folders and documents go on the real Desktop, where they are seen (#86)
+    cwd = args.cwd or str(user_folders().get("Desktop") or os.path.expanduser("~"))
     return overlay.run(lambda post, listen: Live(cfg, post, speak=not args.mute, cwd=cwd, listen=listen,
                                                  screen=not args.no_screen, dry_run=bool(getattr(args, "dry_run", False)),
                                                  lanes=cfg.lanes))
@@ -293,6 +297,25 @@ def undo_last(cfg: Config, yes: bool = False, ask=None) -> int:
     for c, what, why in journal.undo(j):
         print(f"  {what}: {journal.describe(c)}" + (f" ({why})" if why else ""))
     print(f"New files and anything replaced are kept in Flitli's bin for 30 days: {j.folder / 'bin'}")
+    return 0
+
+
+def cmd_words(args) -> int:
+    """Your own words (#86): names of people, shops and projects, spelled your way."""
+    from .hands import names
+
+    if args.action == "add" and args.word:
+        added = names.add_word(" ".join(args.word))
+        print(f"{'Added' if added else 'Already there'}: {' '.join(args.word)}")
+    elif args.action == "remove" and args.word:
+        removed = names.remove_word(" ".join(args.word))
+        print(f"{'Removed' if removed else 'Not in the list'}: {' '.join(args.word)}")
+    words = names.load_words()
+    print(f"Your words ({names.WORDS_FILE}, stays on this computer; the model sees them to spell names your way):")
+    for w in words:
+        print(f"  {w}")
+    if not words:
+        print('  none yet. Add one: flitli words add "Rajkot Traders"')
     return 0
 
 
@@ -578,7 +601,7 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--stt", help="speech-to-text, e.g. sarvam:saaras:v4")
     lv.add_argument("--voice-layer", choices=VOICE_LAYERS, help="who hears you and speaks replies (default: sarvam if its key is set, else gemini-live, else openai-live)")
     lv.add_argument("--language", help="your language code (hi, gu, ta, ...) or auto (default)")
-    lv.add_argument("--cwd", help="folder new files go in (default: your home folder)")
+    lv.add_argument("--cwd", help="folder new files go in (default: your Desktop)")
     lv.add_argument("--max-turns", type=int, help="most steps per task (default 15)")
     lv.add_argument("--mute", action="store_true", help="show replies without speaking them")
     lv.add_argument("--no-barge-in", dest="barge_in", action="store_false", default=None,
@@ -599,6 +622,11 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--demo", action="store_true", help="show the pointer on a scripted tour: no model, no keys, nothing is clicked or typed")
     lv.add_argument("--config", help="config file (default ~/.config/flitli/config.toml)")
     lv.set_defaults(func=cmd_live)
+
+    wd = sub.add_parser("words", help="your own words (names of people, shops, projects) that Flitli spells your way")
+    wd.add_argument("action", nargs="?", choices=("list", "add", "remove"), default="list")
+    wd.add_argument("word", nargs="*")
+    wd.set_defaults(func=cmd_words)
 
     und = sub.add_parser("undo", help="put back the files the last task created, moved, renamed, replaced or deleted")
     und.add_argument("--yes", action="store_true", help="don't ask first")

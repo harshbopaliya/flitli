@@ -630,7 +630,7 @@ class Live:
                         camera=self.camera,
                         own_words=(lambda: lanes.own_words(task_id)) if lanes is not None else None,
                         instructions=self._standing(), checkpoint=checkpoint or self._new_checkpoint(),
-                        journal=self._new_journal())
+                        journal=self._new_journal(), words=self._words())
         if background:
             self._background_run(agent, task, lanes, task_id)
             return
@@ -836,6 +836,15 @@ class Live:
         stayed = [f"{journal.describe(c)}: {why}" for c, what, why in report if what != "undone"]
         self.post(("state", "done", replies.text(f"Undid {undone} of {n} changes"),
                    "; ".join(stayed[:3]) or "Everything is back as it was"))
+
+    @staticmethod
+    def _words() -> list[str]:
+        from .hands.names import load_words
+
+        try:
+            return load_words()
+        except OSError:
+            return []
 
     def _new_journal(self):
         from .hands.journal import Journal
