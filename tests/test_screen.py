@@ -505,10 +505,6 @@ def test_dry_run_plans_three_steps_without_mouse_or_keyboard():
 
 
 def test_dry_run_plans_reflex_without_running(monkeypatch, tmp_path):
-    import sys
-    from unittest.mock import Mock
-
-    from flitli import live
     from flitli.config import load
     from flitli.live import Live
     from flitli.screen import control
@@ -523,11 +519,9 @@ def test_dry_run_plans_reflex_without_running(monkeypatch, tmp_path):
         def press(self, *a, **kw):
             raise AssertionError("press must not be called in dry-run")
 
-    monkeypatch.setattr(control, "Windows", ForbiddenWindows)
+    monkeypatch.setattr(control, "make_control", ForbiddenWindows)
     events = []
     lv = Live(load(None, provider="fake"), events.append, speak=False, cwd=str(tmp_path), dry_run=True)
-    # Exercise the Windows-only reflex without changing the platform for other modules.
-    monkeypatch.setattr(live, "sys", Mock(wraps=sys, platform="win32"))
     lv.work(text="scroll down")
     assert any(e[0] == "show" and e[1].get("kind") == "plan" for e in events)
     assert events[-1][:2] == ("state", "done") and "Dry run:" in events[-1][2]

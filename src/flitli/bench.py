@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import sys
 import tempfile
 import time
 from dataclasses import asdict, dataclass
@@ -73,16 +72,16 @@ def model_rows(cfg: Config, model=None) -> list[Row]:
     return [row, Row("first_word", first[0] if first else None, "ok" if first else "failed: no reply")]
 
 
-def read_elements() -> None:  # pragma: no cover - needs Windows
-    if sys.platform != "win32":
-        raise Skip("reading app controls works on Windows")
+def read_elements() -> None:  # pragma: no cover - needs a desktop
+    from .screen.elements import make_reader
+
     try:
-        import comtypes  # noqa: F401
+        reader = make_reader()
     except ImportError:
         raise Skip('needs the screen extra: pip install -e ".[screen]"') from None
-    from .screen.elements import Reader
-
-    Reader().snapshot()
+    except RuntimeError as exc:
+        raise Skip(str(exc)) from None
+    reader.snapshot()
 
 
 def screenshot() -> None:  # pragma: no cover - needs a screen

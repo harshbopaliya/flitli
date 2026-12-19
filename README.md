@@ -29,13 +29,18 @@ It works with any AI model: Claude (the default, `claude-sonnet-5-5`), OpenAI, G
 |---|---|
 | `flitli do`: type or speak a task; it is done with shell commands, app CLIs and the browser | preview |
 | Speech in all 22 scheduled Indian languages, Hinglish and English (Sarvam) | preview |
-| Spoken replies in 11 Indian languages and English (Sarvam) | preview |
+| Spoken replies in 10 Indian languages and English (Sarvam) | preview |
 | 20 model providers, cloud and local | works |
 | Local index of your folders for fast "find my resume" lookups | works |
 | Screen agent in any Windows app: reads the app's buttons and fields, clicks by number, screenshots only when needed | preview |
 | See what it does: pink arrow with a flying butterfly, sparkles and click ripples, letter-by-letter typing, step captions, glowing screen edge | preview |
 | Instant commands with no model call ("scroll down", "ctrl s dabao") | preview |
 | Choice of voice layer: Sarvam, Gemini Live or OpenAI live | preview |
+| Keyboard shortcut Ctrl+Alt+O to talk from any app (Windows) | preview |
+| Offline file search by name, type and date (`flitli search`) | works |
+| Safer screen steps: a second risk check, passwords blacked out, private apps hidden, `--dry-run` to only show the plan | preview |
+| Switches to another model when one fails, and uses a fast model for short tasks (when no model is fixed) | preview |
+| Task cost in rupees (main model only, speech not included yet) | preview |
 | A one-click app with a mic button | [on the roadmap](https://github.com/harshbopaliya/flitli/issues/23) |
 
 ## Quick start
@@ -85,7 +90,17 @@ flitli live
 
 Want to see it first, with no keys? `flitli live --demo` plays a scripted tour of the pointer: nothing is clicked or typed.
 
-Only the Flitli icon appears, small, above every app in the bottom-right corner. Click it (or press Ctrl+Alt+O from any app) and speak; it stops listening when you pause, does the task, and answers aloud. A thin ring around the icon shows that it is listening, working or speaking. When it needs your OK it asks aloud; say "haan" or "nahi" (or click the icon for yes). While it works on screen you see everything: an orange arrow with the butterfly flies to each spot, a ripple shows each click, a bubble shows the text as it is typed, a caption says the current step, and the screen edge glows. It reuses an app that is already open, asks once before opening one, types into a new tab instead of your open work, and never closes what you had open without asking. Move the mouse, click the icon, or press Esc twice to stop. Right-click it to type a task or quit.
+Only the Flitli icon appears, small, above every app in the bottom-right corner. Click it (or, on Windows, press Ctrl+Alt+O from any app) and speak; it stops listening when you pause, does the task, and answers aloud. A thin ring around the icon shows that it is listening, working or speaking. When it needs your OK it asks aloud; say "haan" or "nahi" (or click the icon for yes). While it works on screen you see everything: a pink arrow with the butterfly flies to each spot, a ripple shows each click, a bubble shows the text as it is typed, a caption says the current step, and the screen edge glows. It reuses an app that is already open, asks once before opening one, types into a new tab instead of your open work, and never closes what you had open without asking. Move the mouse, click the icon, or press Esc twice to stop. Right-click it to type a task or quit.
+
+| Key or action | What it does | Where |
+|---|---|---|
+| Click the icon | Start talking. Click again to send, to say yes to a question, or to stop a running task | Windows, macOS, Linux |
+| Ctrl+Alt+O | The same as clicking the icon, from any app | Windows only |
+| Esc twice | Stop the running task | Windows: any app |
+| Move the mouse | Stop the screen steps and take control back | Windows |
+| Right-click the icon | Type a task, or quit | Windows, Linux (not tested on macOS) |
+
+The shortcut is the same for everyone and cannot be changed yet.
 
 To let it use websites, install [agent-browser](https://github.com/vercel-labs/agent-browser) once: `npm install -g agent-browser && agent-browser install`. To act on a site where you are already signed in, opt in with `flitli do --browser-profile "..."` (or `--browser-cdp 9222`): Flitli asks permission first, tells you what the model can see, and never enters passwords.
 
@@ -240,7 +255,7 @@ Comment on the matching [GitHub issue](https://github.com/harshbopaliya/flitli/i
 
 ### Done
 - [x] `flitli do`: shell commands, app CLIs and the browser (agent-browser), with the screen as the last step
-- [x] Speech in all 22 scheduled Indian languages with Sarvam, and spoken replies in 11
+- [x] Speech in all 22 scheduled Indian languages with Sarvam, and spoken replies in 10 of them and English
 - [x] 20 model providers, cloud and local, in one small adapter layer
 - [x] Local JSON index of the user's folders
 - [x] Confirmation before risky shell commands

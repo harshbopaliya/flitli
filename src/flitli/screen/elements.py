@@ -1,5 +1,6 @@
-"""The front window as data: its buttons, fields and menus, from Windows UI
-Automation (the list screen readers use).
+"""The front window as data: its buttons, fields and menus, from the list
+screen readers use: Windows UI Automation here, Accessibility in mac.py and
+AT-SPI in linux.py. Numbering, changes and the reading thread are shared.
 
 The model reads a short numbered list instead of hunting for pixels, and
 answers "click #12"; Flitli clicks the centre of #12's box exactly:
@@ -257,11 +258,33 @@ class Reader:  # pragma: no cover - needs Windows
         return Snapshot(clip(title.value, 80), pick(raw, most), others, int(hwnd))
 
 
+def _system():
+    """mac.py or linux.py on those systems; None on Windows, whose code is here."""
+    if sys.platform == "darwin":
+        from . import mac
+
+        return mac
+    if sys.platform.startswith("linux"):
+        from . import linux
+
+        return linux
+    return None
+
+
+def make_reader():
+    """The controls reader of this computer. Make it on the thread that uses it."""
+    other = _system()
+    return other.Reader() if other else Reader()
+
+
 def foreground() -> int:
-    """The front window's handle (0 when unknown or not on Windows). Cheap,
-    and safe from any thread: no COM."""
+    """The front window's handle (0 when unknown). Cheap, and safe from any
+    thread: no COM."""
     if sys.platform != "win32":
-        return 0
+        try:
+            return _system().foreground()
+        except Exception:
+            return 0
     import ctypes
 
     try:
@@ -270,10 +293,15 @@ def foreground() -> int:
         return 0
 
 
-def foreground_title() -> str:  # pragma: no cover - needs Windows
+def foreground_title() -> str:  # pragma: no cover - needs a desktop
     """Title of the current foreground window, or "" if unavailable."""
+    if sys.platform != "win32":
+        try:
+            return _system().foreground_title()
+        except Exception:
+            return ""
     hwnd = foreground()
-    if not hwnd or sys.platform != "win32":
+    if not hwnd:
         return ""
     import ctypes
 
@@ -438,6 +466,8 @@ def open_windows() -> list[tuple[int, str]]:  # pragma: no cover - needs Windows
 def bring_to_front(name: str) -> str | None:  # pragma: no cover - needs Windows
     """Bring the first window whose title contains `name` to the front;
     returns its title, or None when no window matches."""
+    if sys.platform != "win32":
+        return _system().bring_to_front(name)
     import ctypes
 
     user32 = ctypes.windll.user32

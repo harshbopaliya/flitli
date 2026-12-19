@@ -50,7 +50,14 @@ DELTA = os.environ.get("FLITLI_SCREEN_DELTA", "1") != "0"  # after the first tur
 DELTA_GROWTH = 2.0  # start a fresh prompt once the running one is this many times a fresh one's size
 TAKEN_OVER = "the user moved the mouse and took over, so nothing more was done on screen"
 
-PROMPT = """You operate a Windows computer for a person who is not technical, using the mouse and
+SYSTEMS = {  # sys.platform -> (name, programs to open, key examples, extra advice)
+    "win32": ("Windows", '"notepad" or "calc"', '"enter", "ctrl+s", "alt+f4", "win"',
+              "Ctrl+N; in Notepad Ctrl+N opens a new tab"),
+    "darwin": ("Mac", '"TextEdit" or "Calculator"', '"enter", "cmd+s", "cmd+q" (shortcuts use cmd, not ctrl)', "Cmd+N"),
+    "linux": ("Linux", '"Text Editor" or "Calculator"', '"enter", "ctrl+s", "alt+f4"', "Ctrl+N"),
+}
+
+PROMPT = """You operate a {system} computer for a person who is not technical, using the mouse and
 keyboard like a person. Goal: {goal}
 
 Each turn you get the controls of the front window as a numbered list, for example
@@ -71,15 +78,15 @@ Actions:
   type     "text": what to type; with "target": N it clicks that field first
   look     get a screenshot next turn
   focus    "window": part of a title from "Open windows", to bring that window to the front
-  open     "app": a program name such as "notepad" or "calc", only when it is not open yet
+  open     "app": a program name such as {programs}, only when it is not open yet
 Be careful with the person's things, like a thoughtful helper:
   - If the app is already in "Open windows", focus it; never open a second copy.
   - Opening an app asks the person first; open it once.
   - Never change or delete what is already in an open document. For new text, first make a new
-    file or tab (Ctrl+N; in Notepad Ctrl+N opens a new tab) and type there, unless the goal says to edit that document.
+    file or tab ({new_file}) and type there, unless the goal says to edit that document.
   - Never close windows, tabs or documents that were already open. If closing one is truly needed,
     mark that step "risky": true so the person is asked.
-  key      "keys": a key or combination, e.g. "enter", "ctrl+s", "alt+f4", "win"
+  key      "keys": a key or combination, e.g. {keys}
   scroll   "target": N or x, y, and "amount": negative scrolls down, positive up
   wait     the app is still loading
   done     "summary": one short sentence, the goal is reached (only on its own, after checking the screen)
@@ -207,7 +214,7 @@ class ScreenHooks:
 class ScreenAgent:
     model: object  # a ChatModel that can see images
     take_shot: Callable  # () -> capture.Shot
-    control: object  # capture.control.Windows or a test double
+    control: object  # a control.Hands or a test double
     hooks: ScreenHooks = field(default_factory=ScreenHooks)
     language: str = "the language the person speaks"
     max_steps: int = MAX_STEPS
@@ -443,7 +450,9 @@ class ScreenAgent:
         else:
             seen = 'No screenshot this turn; answer {"action": "look"} if you need one.'
         controls = snap.to_text(to_picture) if snap else "(no control list for this window)"
-        system = Message("system", PROMPT.format(goal=goal, language=self.language, batch=MAX_BATCH))
+        name, programs, keys, new_file = SYSTEMS.get(sys.platform, SYSTEMS["linux"])
+        system = Message("system", PROMPT.format(goal=goal, language=self.language, batch=MAX_BATCH, system=name,
+                                                 programs=programs, keys=keys, new_file=new_file))
         convo, told = self._convo, self._told
         self._told = len(self.done_steps)
         if self.delta and convo and before is not None and not picture:

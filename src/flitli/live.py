@@ -132,7 +132,7 @@ class Live:
         self._task: asyncio.Task | None = None
         self.language = languages.normalize(cfg.language)
         # read while the person talks, to have it ready: by default the front window's controls
-        self.prefetch = prefetch or (self._read_screen if screen and sys.platform == "win32" else None)
+        self.prefetch = prefetch or (self._read_screen if screen else None)
         self._early: Early | None = None
         self._model = None  # warmed up while the person talked
         self._warming: threading.Thread | None = None
@@ -204,13 +204,13 @@ class Live:
         except Exception:
             pass
 
-    def _read_screen(self) -> None:  # pragma: no cover - needs Windows
+    def _read_screen(self) -> None:  # pragma: no cover - needs a desktop
         """Read the front window's controls once, so the libraries are loaded
-        and Windows has them cached when the screen agent asks."""
+        and the system has them cached when the screen agent asks."""
         from .screen import control, reflex  # noqa: F401  (loaded now, not after the person stops)
-        from .screen.elements import Reader
+        from .screen.elements import make_reader
 
-        Reader().snapshot()
+        make_reader().snapshot()
 
     def _take_model(self):
         """The warmed-up model, unless it is still warming (one model, one user)."""
@@ -292,7 +292,7 @@ class Live:
     def _reflex(self, task: str) -> bool:
         """Do a plain command ("scroll down", "ctrl s dabao") at once, with no
         model call. False when the task needs the agent."""
-        if not self.screen or sys.platform != "win32":
+        if not self.screen:
             return False
         from .screen.reflex import format_plan, match
 
@@ -305,16 +305,21 @@ class Live:
             self.post(("show", {"kind": "plan", "steps": [plan_line]}))
             self.post(("state", "done", f"Dry run: {r.why}", "dry-run"))
             return True
-        from .screen.control import Windows
+        from .screen.control import make_control
 
-        c = Windows()
+        try:
+            c = make_control()
+        except RuntimeError as exc:  # no permission yet, or a Wayland session
+            self.post(("state", "error", "I can't use the keyboard and mouse here", str(exc)))
+            return True
         if r.kind == "scroll":
             x, y = c.cursor()
             c.scroll(x, y, r.amount)
             self.post(("show", {"kind": "scroll", "x": x, "y": y, "amount": r.amount}))
         else:
-            self.post(("show", {"kind": "key", "keys": r.keys}))
-            c.press(r.keys)
+            keys = c.shortcut(r.keys)
+            self.post(("show", {"kind": "key", "keys": keys}))
+            c.press(keys)
         self.post(("state", "done", r.why, "instant"))
         return True
 
