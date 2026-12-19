@@ -349,7 +349,7 @@ class Live:
                 self.post(("state", "error", "I didn't catch that", "Click the mic and try again"))
                 return
             self.post(("heard", text))
-            language = language or languages.guess(text)
+            language = "en" if self.cfg.translate == "no" else language or languages.guess(text)
             self._do(text, language)
         except Exception as exc:  # the bar shows a plain line, never a traceback
             self.post(("state", "error", "Something went wrong", friendly(exc)))

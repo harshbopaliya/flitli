@@ -142,9 +142,12 @@ def make_stt(spec: str, config: Config, client: httpx.AsyncClient | None = None)
     if vendor == "fake":
         return FakeSTT(model, config.language)
     if vendor == "sarvam":
+        mode = os.environ.get("FLITLI_SARVAM_MODE", "")
+        if config.translate == "no" and mode.strip().lower() in ("", "translate"):
+            mode = "transcribe"  # you speak English: written down as said, no translate step
         return SarvamSTT(
             config.api_key("sarvam"), config.base_url("sarvam"), model or SARVAM_STT_MODEL,
-            config.language, os.environ.get("FLITLI_SARVAM_MODE", ""), client,
+            config.language, mode, client,
         )
     if vendor == "gemini-live":
         from .gemini_live import STT_MODEL, GeminiLiveSTT

@@ -18,7 +18,7 @@ def clean_env(monkeypatch, tmp_path):
         "FLITLI_PROVIDER", "FLITLI_STT", "FLITLI_LANGUAGE", "FLITLI_SARVAM_MODE",
         "FLITLI_FAKE_REPLIES", "FLITLI_BROWSER_PROFILE", "FLITLI_BROWSER_CDP",
         "FLITLI_SCREEN_GUARD", "FLITLI_SCREEN_GUARD_MODEL", "FLITLI_INR_PER_USD",
-        "FLITLI_PRIVATE_APPS", "FLITLI_SCREEN_DEBUG",
+        "FLITLI_PRIVATE_APPS", "FLITLI_SCREEN_DEBUG", "FLITLI_REASONING", "FLITLI_TRANSLATE",
     ):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("FLITLI_CONFIG", str(tmp_path / "no-config.toml"))
@@ -27,3 +27,7 @@ def clean_env(monkeypatch, tmp_path):
 
     monkeypatch.setattr(config, "ENV_FILES", ())
     monkeypatch.setenv("FLITLI_DATA_DIR", str(tmp_path / "data"))
+    # Which thinking step each model accepted is remembered per process; tests start fresh.
+    from flitli.llm.base import reset_reasoning_cache
+
+    reset_reasoning_cache()

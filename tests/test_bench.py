@@ -92,3 +92,78 @@ def test_bench_live_declines_risky_run(monkeypatch):
     assert results["steps"][0]["declined"] is True
     assert len(results["declined_prompts"]) == 1
     assert "rm important.txt" in results["declined_prompts"][0]
+
+
+# ------------------------------------------------------------ speed and cost per task
+class CountingFake(Fake):
+    """A fake that reports tokens like a real provider and waits a little."""
+
+    def __init__(self, replies, delay_s=0.0, tokens=(1000, 50), model="demo"):
+        super().__init__(model=model, replies=replies)
+        self.delay_s, self.tokens = delay_s, tokens
+
+    async def stream(self, messages, max_tokens: int = 1500):
+        time.sleep(self.delay_s)
+        self.usage.input_tokens, self.usage.output_tokens = self.tokens
+        yield self.replies.pop(0) if self.replies else 'done "ok"'
+
+
+def test_suite_reports_time_tokens_and_cost_per_task(monkeypatch):
+    monkeypatch.setenv("FLITLI_INR_PER_USD", "100")
+    tasks = [{"name": "two-steps", "task": "t", "fake_replies": ['say "hi"', 'done "ok"']}]
+
+    class Priced(CountingFake):
+        @property
+        def name(self):
+            return "anthropic:claude-haiku-5-5"
+
+    results = bench.run_suite(load(None, provider="fake"), tasks, dry_run=True,
+                              model_factory=lambda item: Priced(list(item["fake_replies"]), delay_s=0.01))
+    task = results["tasks"][0]
+    assert task["model_calls"] == 2 and task["done"] is True
+    assert task["input_tokens"] == 2000 and task["output_tokens"] == 100
+    assert task["first_word_s"] >= 0.008 and task["total_s"] >= task["model_s"] >= 0.016
+    # Haiku 5.5: $0.10 / $0.50 per 1M tokens, at ₹100 a dollar
+    assert task["cost_inr"] == pytest.approx((2000 * 0.10 + 100 * 0.50) / 1_000_000 * 100)
+    summary = results["summary"]
+    assert summary["tasks"] == 1 and summary["model_calls_per_task"] == 2
+    assert summary["cost_per_task_inr"] == pytest.approx(task["cost_inr"], abs=1e-6)
+    assert results["reasoning"] == "off"
+    table = bench.format_bench_table(results)
+    assert "Median:" in table and "s/task" in table and "Tokens: 2,000 in / 100 out" in table and "per task" in table
+
+
+def test_unknown_price_is_named_not_zero():
+    tasks = [{"name": "t", "task": "t", "fake_replies": ['done "ok"']}]
+
+    class Unpriced(CountingFake):
+        @property
+        def name(self):
+            return "together:some/new-model"
+
+    results = bench.run_suite(load(None, provider="fake"), tasks, dry_run=True,
+                              model_factory=lambda item: Unpriced(list(item["fake_replies"])))
+    assert results["tasks"][0]["cost_inr"] is None and results["summary"]["cost_inr"] is None
+    assert "price unknown" in bench.format_bench_table(results)
+
+
+def test_bench_compares_providers_and_reasoning_in_one_run(monkeypatch, tmp_path, capsys):
+    made = []
+
+    def fake_get_model(spec, cfg, client=None):
+        made.append((spec, cfg.reasoning))
+        return CountingFake(['done "ok"'], model=spec.split(":", 1)[1])
+
+    monkeypatch.setattr("flitli.llm.get_model", fake_get_model)
+    tasks = tmp_path / "tasks.json"
+    tasks.write_text(json.dumps([{"name": "one", "task": "say hi"}]), encoding="utf-8")
+    out_file = tmp_path / "runs.json"
+    code = cli.main(["bench", "--tasks", str(tasks), "--provider", "fake:a", "--provider", "fake:b",
+                     "--reasoning", "off", "--reasoning", "default", "-o", str(out_file)])
+    assert code == 0
+    assert made == [("fake:a", "off"), ("fake:a", "default"), ("fake:b", "off"), ("fake:b", "default")]
+    text = capsys.readouterr().out
+    assert "Compare" in text and "Fastest:" in text and text.count("fake:a") >= 2
+    data = json.loads(out_file.read_text(encoding="utf-8"))
+    assert [(r["model"], r["reasoning"]) for r in data["runs"]] == [
+        ("fake:a", "off"), ("fake:a", "default"), ("fake:b", "off"), ("fake:b", "default")]

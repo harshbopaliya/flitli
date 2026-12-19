@@ -189,6 +189,10 @@ class Config:
     stay_connected: bool = False  # in flitli live, one voice session stays open for the whole task (#48)
     session_idle_s: float = 120.0  # with stay_connected: close the session after this long with nobody speaking
     show_in_recordings: bool = False  # let the live overlay appear in screen recordings; off by default
+    reasoning: str = "off"  # how much every model thinks before answering: off, low, medium, high or default
+    # who translates: "" (Sarvam, as always), gemini, openai or sarvam (vendor or vendor:model),
+    # or "no" (--no-translate: you speak English, nothing is translated either way)
+    translate: str = ""
 
     def vendor(self, name: str) -> Vendor:
         name = ALIASES.get(name, name)
@@ -314,8 +318,14 @@ class Config:
 FIELDS = (
     "provider", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
     "private_apps", "screen_debug", "screenshot_format", "barge_in", "stay_connected", "session_idle_s",
-    "show_in_recordings", "voice_layer", "language", "data_dir", "max_turns",
+    "show_in_recordings", "voice_layer", "language", "data_dir", "max_turns", "reasoning", "translate",
 )
+
+REASONING_LEVELS = ("off", "low", "medium", "high", "default")  # how much a model thinks: llm/base.py
+_REASONING_ALIASES = {"none": "off", "no": "off", "false": "off", "0": "off", "disabled": "off",
+                      "on": "default", "auto": "default", "provider": "default"}
+_NO_TRANSLATION = ("no", "none", "off", "false", "0", "english")
+TRANSLATE_VENDORS = ("gemini", "openai", "sarvam")  # who may translate replies (--translate vendor:model)
 
 ENV_FILES = (Path(".env"), Path.home() / ".config" / "flitli" / ".env")
 
@@ -421,6 +431,22 @@ def load(path: str | Path | None = None, **overrides) -> Config:
         raise ConfigError("session_idle_s must be a number of seconds") from None
     if not 5 <= cfg.session_idle_s <= 3600:
         raise ConfigError("session_idle_s must be between 5 and 3600 seconds")
+    level = str(cfg.reasoning or "off").strip().lower()
+    cfg.reasoning = _REASONING_ALIASES.get(level, level)
+    if cfg.reasoning not in REASONING_LEVELS:
+        raise ConfigError(f"reasoning must be one of {', '.join(REASONING_LEVELS)}")
+    cfg.translate = str(cfg.translate or "").strip()
+    if cfg.translate.lower() in _NO_TRANSLATION:
+        cfg.translate = "no"
+        cfg.language = "en"  # no translation: you speak English, the model answers in English
+    elif cfg.translate.lower() in ("default", "auto"):
+        cfg.translate = ""
+    elif cfg.translate:
+        vendor, model = split_spec(cfg.translate)
+        if vendor not in TRANSLATE_VENDORS:  # reported now, not mid-task
+            raise ConfigError(f"translate can use {', '.join(TRANSLATE_VENDORS)} (vendor:model, "
+                              "e.g. gemini:gemini-3.5-flash), or no for English only")
+        cfg.translate = f"{vendor}:{model}" if model else vendor
     fmt = str(cfg.screenshot_format or "jpeg").strip().lower()
     fmt = "jpeg" if fmt == "jpg" else fmt
     if fmt not in SCREENSHOT_FORMATS:

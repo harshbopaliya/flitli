@@ -19,7 +19,7 @@ Flitli is an open-source voice agent for your computer. Say what you want in Hin
 
 It is built for people who are not technical. They never see a terminal, a command or a model name. Under the hood Flitli works through the command line and the browser's text wherever it can, because that is faster and far cheaper than reading screenshots.
 
-It works with any AI model: Claude (the default, `claude-sonnet-5-5`), OpenAI, Gemini, Sarvam, DeepSeek, Kimi, Mistral, Grok, MiniMax, models on Azure or Amazon Bedrock, anything on OpenRouter, or a free model on your own computer with Ollama.
+It works with any AI model: Claude (the default, `claude-haiku-5-5`, the fastest Claude), OpenAI, Gemini, Sarvam, DeepSeek, Kimi, Mistral, Grok, MiniMax, models on Azure or Amazon Bedrock, anything on OpenRouter, or a free model on your own computer with Ollama.
 
 > **Status: early preview.** Flitli is young and changes quickly. Please [open an issue](https://github.com/harshbopaliya/flitli/issues) when something breaks.
 
@@ -95,7 +95,20 @@ To let it use websites, install [agent-browser](https://github.com/vercel-labs/a
 
 No key yet? `flitli do --provider fake "hi"` runs a scripted demo with no network.
 
-Want to benchmark step latency offline? Run `flitli bench --dry-run` (or save JSON with `--output run1.json` and compare two runs with `flitli bench --compare run1.json run2.json`).
+## Speed and cost
+
+Every model answers with its thinking turned off by default (`reasoning = "off"`): a model that thinks first makes every step wait seconds before its first word, and the thinking is billed as output. Flitli sends each provider its own "no thinking" setting (OpenAI `reasoning_effort: "none"`, Gemini `thinkingLevel: "minimal"`, Claude thinking off and effort `low`, Sarvam, DeepSeek, OpenRouter, Ollama and vLLM their own), and steps down by itself when a model refuses one. A hard task may want more: `--reasoning low`, `medium` or `high`, or `default` to send nothing and let the provider decide (`reasoning = "..."` in `config.toml`, or `FLITLI_REASONING`).
+
+Measure it on your own connection:
+
+```bash
+flitli doctor --speed                                     # one short call: first word, total, tokens, cost
+flitli doctor --speed --runs 3 --provider anthropic:claude-haiku-5-5 --provider gemini:gemini-3.5-flash
+flitli doctor --speed --provider openai:gpt-6.1-terra --reasoning off --reasoning default   # thinking on vs off
+flitli bench --provider anthropic:claude-haiku-5-5 --provider anthropic:claude-sonnet-5-5   # whole tasks
+```
+
+`flitli bench` runs a set of real tasks in a temporary folder (risky steps are declined) and shows, per task, the total time, model calls, time to the first word, tokens and cost in rupees, then one line per model and reasoning setting to compare. `--tasks my_tasks.json` uses your own tasks, `--output run.json` saves the numbers, and `flitli bench --compare run1.json run2.json` compares two saved runs. `flitli bench --dry-run` runs the same tasks offline with a scripted model, no key needed.
 
 ## Search local files offline
 
@@ -172,14 +185,16 @@ The model writes one action per line (`run`, `app`, `browser`, `find`, `tree`, `
 |---|---|---|
 | Understanding your voice | All 22 scheduled languages (Assamese, Bengali, Bodo, Dogri, Gujarati, Hindi, Kannada, Kashmiri, Konkani, Maithili, Malayalam, Manipuri, Marathi, Nepali, Odia, Punjabi, Sanskrit, Santali, Sindhi, Tamil, Telugu, Urdu), English and mixed speech such as Hinglish | Sarvam `saaras:v4`, up to 30 seconds per task; or Gemini Live `gemini-transcribe-live-1` (no Tamil or Urdu yet); or OpenAI live `gpt-4o-transcribe` |
 | Typing | Any language the model reads; the script you type in sets the reply language | the model |
-| Writing the reply | All 22 scheduled languages and English | The model itself; for Bodo, Dogri, Kashmiri, Konkani, Maithili, Manipuri, Sanskrit, Santali and Sindhi it replies in English and Sarvam `sarvam-translate:v1` translates it (needs `SARVAM_API_KEY`) |
+| Writing the reply | All 22 scheduled languages and English | The model itself; for Bodo, Dogri, Kashmiri, Konkani, Maithili, Manipuri, Sanskrit, Santali and Sindhi it replies in English and Sarvam `sarvam-translate:v1` translates it (needs `SARVAM_API_KEY`), or Gemini or OpenAI if you pick one with `--translate` |
 | Speaking the reply (`--speak`) | Bengali, English, Gujarati, Hindi, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, Telugu | Sarvam Bulbul, or Gemini Live `gemini-4-live` / OpenAI live `gpt-realtime` (also Urdu, not Odia); other languages are printed |
+
+**Choosing the translator.** `--translate vendor:model` (or `translate = "..."` in `config.toml`, `FLITLI_TRANSLATE`) picks who translates the replies, from three vendors: Gemini, OpenAI or Sarvam, for example `--translate gemini:gemini-3.5-flash`, `--translate openai:gpt-6-luna` or `--translate sarvam:sarvam-translate:v1`. A vendor name alone means its default translate model, and Gemini or OpenAI needs no Sarvam key. Left out, nothing changes: Sarvam turns your speech into English and translates the replies for the 9 languages above. File names, paths and links stay exactly as they are, and a model's tokens are counted in the task's cost. `--no-translate` is for English speakers: your speech is written down in English, goes straight to the model, and its English reply is shown and spoken, with no translation step either way (`translate = "no"` in `config.toml`).
 
 `flitli languages` lists them. `--language ta` fixes the language instead of detecting it. Sarvam turns speech into English text for the model, and the reply still comes back in the language you spoke. `FLITLI_SARVAM_MODE=transcribe` keeps your own words instead, for example to dictate a note in Gujarati (also `codemix` for Hinglish, `translit`, `verbatim`). `FLITLI_SARVAM_SPEAKER` picks the voice.
 
 ## Models
 
-Flitli splits the work. **The voice layer only listens and speaks**; it never does the task. Pick it with `--voice-layer` or `voice_layer = "..."`: `sarvam` (the default when `SARVAM_API_KEY` is set), `gemini-live` (Gemini Live, used when `GEMINI_API_KEY` is set and Sarvam's is not) or `openai-live` (OpenAI Realtime, used when only `OPENAI_API_KEY` is set). **The brain is any model you like**: one `vendor:model` string picks it, with `--provider`, `FLITLI_PROVIDER` or `provider = "..."` in `~/.config/flitli/config.toml`. With none set, Flitli thinks with the first of Claude (`claude-sonnet-5-5`), Gemini or Sarvam whose key it finds; any other model, OpenAI included, is one `--provider` away. All default models, for the brain, the voice and translation, are in one file: [`src/flitli/constants.py`](src/flitli/constants.py).
+Flitli splits the work. **The voice layer only listens and speaks**; it never does the task. Pick it with `--voice-layer` or `voice_layer = "..."`: `sarvam` (the default when `SARVAM_API_KEY` is set), `gemini-live` (Gemini Live, used when `GEMINI_API_KEY` is set and Sarvam's is not) or `openai-live` (OpenAI Realtime, used when only `OPENAI_API_KEY` is set). **The brain is any model you like**: one `vendor:model` string picks it, with `--provider`, `FLITLI_PROVIDER` or `provider = "..."` in `~/.config/flitli/config.toml`. With none set, Flitli thinks with the first of Claude (`claude-haiku-5-5`, chosen for speed: it answers several times faster than Sonnet), Gemini or Sarvam whose key it finds; any other model, OpenAI included, is one `--provider` away. All default models, for the brain, the voice and translation, are in one file: [`src/flitli/constants.py`](src/flitli/constants.py).
 
 The screen agent (for apps with no command line) uses `--screen` or `FLITLI_SCREEN`, else Claude or Gemini when their key is set. It mostly reads a text list of the app's controls, so a fast model works well, for example `--screen gemini:gemini-3.5-flash`. `flitli doctor` shows which model does what. Keys are read from environment variables (or a `.env` file) and never written anywhere.
 
@@ -187,7 +202,7 @@ The screen agent (for apps with no command line) uses `--screen` or `FLITLI_SCRE
 |---|---|---|
 | Sarvam | `sarvam:sarvam-105b` | `SARVAM_API_KEY` |
 | Google Gemini | `gemini:gemini-3.5-flash` | `GEMINI_API_KEY` |
-| Anthropic Claude | `anthropic:claude-sonnet-5-5` | `ANTHROPIC_API_KEY` |
+| Anthropic Claude | `anthropic:claude-haiku-5-5` (or `claude-sonnet-5-5` for harder tasks) | `ANTHROPIC_API_KEY` |
 | OpenAI | `openai:<model>` | `OPENAI_API_KEY` |
 | Azure OpenAI / AI Foundry | `azure:<deployment>` | `AZURE_OPENAI_API_KEY` and `FLITLI_AZURE_BASE_URL` |
 | Amazon Bedrock | `bedrock:<model id>` | `AWS_BEARER_TOKEN_BEDROCK` (region: `FLITLI_BEDROCK_BASE_URL`) |
@@ -251,14 +266,14 @@ Comment on the matching [GitHub issue](https://github.com/harshbopaliya/flitli/i
 - [x] Screen agent for any Windows app: UI Automation controls list, click by number, live screen watcher, steps run while the model writes
 - [x] See what it does: pointer, butterfly, click ripples, typing bubble, captions, edge glow, and `flitli live --demo`
 - [x] Instant commands without a model call, and a careful-helper rule set (reuse open apps, ask before opening, never close your work)
-- [x] Any model as the brain (Claude Sonnet 5.5 by default), and a choice of voice layer (Sarvam, Gemini Live or OpenAI live)
-- [x] Sarvam turns speech into English for the model, and replies come back in your language, with translation for 9 weaker ones
+- [x] Any model as the brain (Claude Haiku 5.5 by default), with thinking off unless you ask for it, and a choice of voice layer (Sarvam, Gemini Live or OpenAI live)
+- [x] Sarvam turns speech into English for the model, and replies come back in your language, with translation for 9 weaker ones by Sarvam, Gemini or OpenAI, and `--no-translate` for English only
 - [x] Offline file search, a folder index that updates itself, and searches by type and date
 - [x] Your signed-in browser (opt-in), and more apps: Office, Tally, OBS, Photoshop, Zoom
 - [x] A second risk check for screen steps, and a dry-run mode that only shows the plan
 - [x] Password fields blacked out and private apps hidden before a screenshot is sent
 - [x] Another model takes over when one fails, and short tasks use a fast model (when no model is fixed)
-- [x] Task cost in rupees (main model), `flitli bench`, `flitli models`, and automatic tests on Windows, macOS and Linux
+- [x] Task cost in rupees (model, listening, speaking, translating), `flitli bench` and `flitli doctor --speed` that compare models on time and cost, `flitli models`, and automatic tests on Windows, macOS and Linux
 - [x] v0.3: a fresh, lean codebase written for Flitli (about 2,000 lines, one runtime dependency)
 
 ## Contributing
