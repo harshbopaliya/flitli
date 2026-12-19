@@ -134,6 +134,22 @@ def pretty_step(raw: str) -> str:
     return target[:70]
 
 
+
+def _with_text(heard):
+    """A talker that answered or called a tool understood the person, even when
+    its transcript of their words did not come (#166): name the task by the
+    brief it wrote, or its reply, so the turn is done and not "not caught"."""
+    if heard is None or (heard.text or "").strip():
+        return heard
+    for call in heard.calls or []:
+        words = (call.args or {}).get("brief") or (call.args or {}).get("text")
+        if isinstance(words, str) and words.strip():
+            heard.text = words.strip()
+            return heard
+    if (heard.reply or "").strip() and heard.calls:
+        heard.text = heard.reply.strip()
+    return heard
+
 class Live:
     """Runs one task at a time on a worker thread and posts what happens."""
 
@@ -213,6 +229,7 @@ class Live:
             self.stay = True  # the talker's session stays open, and hears the person mid-task
         self._lanes = None  # a lanes.Lanes while lanes are on
         self._heard_turn = None  # the talker's answer to the spoken task (reply and tool calls)
+        self.by_ear = False  # the task being heard came from the always-on microphone (#166)
         self._line_lock = threading.Lock()  # one spoken line at a time
         self._lane = self._first_lane() if self.lanes_on else None  # gemini-live, openai-live or sarvam (#126)
         self._empty = 0  # spoken tasks in a row the live talker heard nothing in
@@ -228,7 +245,12 @@ class Live:
         return self._thread is not None and self._thread.is_alive()
 
     # ------------------------------------------------------------ controls
-    def start_audio(self, pcm: bytes, rate: int) -> None:
+    def start_audio(self, pcm: bytes, rate: int, by_ear: bool = False) -> None:
+        """Hear `pcm` and do it. by_ear: the always-on microphone caught it (no
+        click), so a sound that held no words is let go quietly (#166)."""
+        if self.busy:
+            return
+        self.by_ear = by_ear
         self._start(lambda: self.work(pcm=pcm, rate=rate))
 
     def start_text(self, text: str) -> None:
@@ -446,8 +468,10 @@ class Live:
             if self.stay:  # through the session that stays open for the task
                 heard = self._link_for_task().hear_now(pcm, rate)
                 if self.lanes_on:  # the talker already answered it: keep its reply and calls
+                    heard = _with_text(heard)
                     self._heard_turn = heard
-                    self._count_empty(heard)
+                    if not self.by_ear:  # the always-on microphone also catches noise: no switch for that
+                        self._count_empty(heard)
             else:
                 heard = self._early_text(pcm, rate)
                 turn.early = heard is not None
@@ -457,6 +481,9 @@ class Live:
         turn.text = time.perf_counter()
         text = (text or "").strip()
         if not text:
+            if pcm is not None and self.by_ear:  # a sound with no words: back to listening, no error
+                self.post(("state", "done", "", "nothing heard"))
+                return
             self.post(("state", "error", "I didn't catch that", "Click the mic and try again"))
             return
         self.post(("heard", text))

@@ -72,6 +72,55 @@ async def _messages(ws):
             return
 
 
+# Google's reference: the input transcription "is sent independently of the other
+# server messages and there is no guaranteed ordering", so it can come after the
+# turn ended (turnComplete, or a toolCall). When none came, wait this long for it,
+# and once a piece came, this long for more of it.
+GRACE_S = 2.0
+TAIL_S = 0.3
+
+
+async def late_transcript(ws, wait_s: float | None = None, tail_s: float | None = None) -> tuple[list[str], str, bool]:
+    """Read on after a turn ended without its input transcription: (pieces,
+    language code, goAway seen). Other messages read here are the ended turn's."""
+    wait_s = GRACE_S if wait_s is None else wait_s
+    tail_s = TAIL_S if tail_s is None else tail_s
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + wait_s
+    pieces, code, expired = [], "", False
+    while True:
+        left = deadline - loop.time()
+        if left <= 0:
+            break
+        try:
+            msg = json.loads(await asyncio.wait_for(ws.recv(), left))
+        except Exception:  # nothing more came, or the socket closed: the next send says so
+            break
+        if "goAway" in msg:
+            expired = True
+            continue
+        part = (msg.get("serverContent") or {}).get("inputTranscription") or {}
+        if part.get("text"):
+            pieces.append(part["text"])
+            code = part.get("languageCode") or code
+            deadline = min(deadline, loop.time() + tail_s)
+    return pieces, code, expired
+
+
+async def drain(ws, quiet_s: float = 0.02) -> bool:
+    """Drop what is left of earlier turns (a transcription that came too late)
+    before a new turn starts, so it is not read as the new one. True when a
+    goAway was among them."""
+    expired = False
+    while True:
+        try:
+            msg = json.loads(await asyncio.wait_for(ws.recv(), quiet_s))
+        except Exception:  # nothing waiting, or the socket closed: the next send says so
+            return expired
+        if "goAway" in msg:
+            expired = True
+
+
 def reply_text(content: dict) -> list[str]:
     """The words of the model's reply in one server message: its audio's
     transcript (outputTranscription), or text parts from a text model."""
@@ -181,6 +230,7 @@ class GeminiLiveSession:
         ws = self._socket()
         if rate != RATE:
             pcm = resample(pcm, rate, RATE)
+        self.expired = await drain(ws) or self.expired
         await ws.send(json.dumps({"realtimeInput": {"activityStart": {}}}))
         for i in range(0, len(pcm), CHUNK):
             audio = {"data": base64.b64encode(pcm[i:i + CHUNK]).decode(), "mimeType": f"audio/pcm;rate={RATE}"}
@@ -204,6 +254,9 @@ class GeminiLiveSession:
             reply.extend(reply_text(content))
             if content.get("turnComplete"):
                 break
+        if not text:  # the transcription can come after the turn ended
+            text, heard, expired = await late_transcript(ws)
+            self.expired = self.expired or expired
         language = languages.normalize(heard) or languages.normalize(self.language)
         return Heard("".join(text).strip(), language, "".join(reply).strip())
 

@@ -13,14 +13,48 @@ from flitli.voice import gemini_live, tts
 from flitli.voice.stt import make_stt
 
 
+def _starts_turn(msg: dict) -> bool:
+    """A message after which a real server answers: setup, spoken audio's start or
+    end, a text turn that is complete, or tool results. Notes (turnComplete false)
+    and audio chunks get no answer."""
+    rt = msg.get("realtimeInput") or {}
+    cc = msg.get("clientContent") or {}
+    return ("setup" in msg or "toolResponse" in msg or "activityStart" in rt or "audioStreamEnd" in rt
+            or bool(cc.get("turnComplete")))
+
+
+def _ends_batch(reply: dict) -> bool:
+    content = reply.get("serverContent") or {}
+    return "setupComplete" in reply or "toolCall" in reply or bool(content.get("turnComplete"))
+
+
 class FakeSocket:
+    """Like a Gemini Live server: each answer is sent only after the request it
+    answers (up to its turnComplete, toolCall or setupComplete), so a client that
+    reads ahead finds nothing, as on a real connection. Unless `late` is given,
+    `replies` are released batch by batch as turns start."""
+
     def __init__(self, replies):
-        self.sent, self.replies = [], [json.dumps(r) for r in replies]
+        self.sent, self.pending = [], [json.dumps(r) for r in replies]
+        self.replies = []  # what the server has sent and the client not read yet
+        # OpenAI Realtime fakes (events with a "type") get every reply at once, as before
+        self.gated = not any(isinstance(r, dict) and "type" in r for r in replies)
+        if not self.gated:
+            self.replies, self.pending = self.pending, []
 
     async def send(self, raw):
-        self.sent.append(json.loads(raw))
+        msg = json.loads(raw)
+        self.sent.append(msg)
+        if self.gated and _starts_turn(msg):
+            while self.pending:
+                reply = self.pending.pop(0)
+                self.replies.append(reply)
+                if _ends_batch(json.loads(reply)):
+                    break
 
     async def recv(self):
+        if self.gated and not self.replies:
+            raise TimeoutError("nothing sent by the server yet")
         return self.replies.pop(0)
 
     async def __aenter__(self):
