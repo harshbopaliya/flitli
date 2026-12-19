@@ -250,7 +250,9 @@ class Live:
     def work(self, pcm: bytes | None = None, rate: int = 16000, text: str | None = None) -> None:
         """Hear (if audio), then do the task. Runs on the worker thread; tests call it directly."""
         from .cli import friendly
+        from .voice import usage as voice_usage
 
+        voice_usage.reset()  # start the per-task listening/speaking/translating tally
         turn = self.turn = Turn(time.perf_counter())
         if pcm:
             turn.speech_end = turn.start - mic.trailing_silence(pcm, rate)
@@ -389,6 +391,9 @@ class Live:
         finally:
             self._loop = self._task = None
             loop.close()
+        from .voice import usage as voice_usage
+
+        outcome.add_voice_usage(voice_usage.read())
         if self._stopped.is_set():
             self.post(("state", "idle", "Stopped", "Nothing more will run"))
         elif outcome.done:
@@ -396,7 +401,9 @@ class Live:
 
             detail = f"{len(outcome.steps)} steps"
             if outcome.cost_inr is not None and outcome.cost_inr > 0:
-                detail += f" · {format_inr(outcome.cost_inr)}"
+                detail += f" · {format_inr(outcome.cost_inr)} (est.)"
+            if outcome.cost_missing:
+                detail += f" · {', '.join(outcome.cost_missing)} price unknown"
             self.post(("state", "done", replies.text(outcome.summary), detail))
         else:
             self.post(("state", "error", "Couldn't finish", outcome.summary))

@@ -75,7 +75,9 @@ def interactive(args, cfg: Config) -> int:
 def run_task(args, cfg: Config, task: str) -> int:
     from .hands.agent import DoAgent, Hooks
     from .llm import get_task_model
+    from .voice import usage as voice_usage
 
+    voice_usage.reset()  # start the per-task listening/speaking/translating tally
     language = languages.normalize(cfg.language)
     if args.voice or args.voice_file:
         try:
@@ -136,13 +138,15 @@ def run_task(args, cfg: Config, task: str) -> int:
     except Exception as exc:  # a failed request ends the task with a plain message, not a traceback
         print(f"error: {friendly(exc)}", file=sys.stderr)
         return 1
+    outcome.add_voice_usage(voice_usage.read())
     if not args.quiet:
-        from .llm.pricing import format_inr
+        from .llm.pricing import cost_breakdown
 
         tokens = f", {outcome.input_tokens:,} tokens in / {outcome.output_tokens:,} out" if outcome.input_tokens else ""
         print(f"({len(outcome.steps)} steps in {outcome.turns} turns{tokens})")
-        if outcome.cost_inr is not None:
-            print(f"Cost: {format_inr(outcome.cost_inr)}")
+        line = cost_breakdown(outcome)
+        if line:
+            print(line)
     if not outcome.done:
         print(outcome.summary)
         return 1

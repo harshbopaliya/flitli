@@ -20,6 +20,7 @@ from .. import languages
 from ..config import Config, ConfigError, split_spec
 from ..constants import SARVAM_STT_MODE, SARVAM_STT_MODEL, SARVAM_STT_MODES
 from ..llm.base import USER_AGENT, error_message
+from . import usage
 from .audio import RATE, seconds, to_wav
 
 SARVAM_MAX_SECONDS = 30.0
@@ -76,6 +77,7 @@ class SarvamSTT:
                 await client.aclose()
         if resp.status_code >= 400:
             raise STTError(error_message(resp.status_code, resp.content))
+        usage.add_stt_seconds(seconds(pcm, rate), "sarvam")
         body = resp.json()
         heard = languages.from_sarvam(body.get("language_code")) or languages.normalize(self.language)
         return Transcript((body.get("transcript") or "").strip(), heard)
@@ -117,6 +119,7 @@ class OpenAISTT:
                 await client.aclose()
         if resp.status_code >= 400:
             raise STTError(error_message(resp.status_code, resp.content))
+        usage.add_stt_seconds(seconds(pcm, rate), self.vendor)
         return Transcript((resp.json().get("text") or "").strip(), iso)
 
 
@@ -130,6 +133,7 @@ class FakeSTT:
         return "fake"
 
     async def transcribe(self, pcm: bytes, rate: int = RATE) -> Transcript:
+        usage.add_stt_seconds(seconds(pcm, rate), "fake")
         return Transcript(self.text, languages.normalize(self.language) or languages.guess(self.text))
 
 
