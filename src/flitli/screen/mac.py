@@ -232,7 +232,7 @@ class Mac(Hands):  # pragma: no cover - drives the real mouse and keyboard
         self._post(q.CGEventCreateScrollWheelEvent(None, q.kCGScrollEventUnitLine, 1, int(amount) * 3))
 
     def open_app(self, name: str) -> None:
-        done = subprocess.run(["open", "-a", name], capture_output=True, text=True, timeout=20)
+        done = subprocess.run(["open", "-a", name], capture_output=True, text=True, timeout=20, check=False)
         if done.returncode:
             raise RuntimeError(f"there is no app called {name!r} on this Mac")
         time.sleep(1.2)

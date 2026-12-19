@@ -13,12 +13,21 @@ from .guard import RiskGuard
 from .redact import DEFAULT_PRIVATE_APPS
 
 
+def missing() -> str:
+    """System libraries this computer lacks for the screen agent, with how to
+    install them, or "". Only Linux uses system libraries directly."""
+    from .elements import _system
+
+    other = _system()
+    return other.missing() if other and hasattr(other, "missing") else ""
+
+
 def problem() -> str:
     """Why the screen agent can't run on this computer, or "" (for `flitli doctor`)."""
     from .elements import _system
 
     other = _system()
-    return other.problem() if other else ""
+    return (other.problem() if other else "") or missing()
 
 
 def screen_model(cfg: Config):
@@ -55,6 +64,9 @@ def make_gui(cfg: Config, language: str, confirm: Callable[[str], bool],
         from .elements import foreground_title, make_reader
         from .watch import Watcher
 
+        why = missing()
+        if why:  # say how to install them, rather than fail later with no list of controls
+            return unavailable(why)
         model = screen_model(cfg)
         guard_model = get_model(cfg.screen_guard_model, cfg) if (cfg.screen_guard and cfg.screen_guard_model) else None
         guard = RiskGuard(model=guard_model, enabled=cfg.screen_guard)

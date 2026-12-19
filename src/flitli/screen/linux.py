@@ -86,13 +86,47 @@ def problem(env: dict | None = None) -> str:
     return ""
 
 
+# library -> the package that has it (Debian/Ubuntu, Fedora, Arch), for the install steps
+PACKAGES = {
+    "libX11.so.6": ("libx11-6", "libX11", "libx11"),
+    "libXtst.so.6": ("libxtst6", "libXtst", "libxtst"),
+    "libatspi.so.0": ("at-spi2-core", "at-spi2-core", "at-spi2-core"),
+}
+NEEDED = ("libX11.so.6", "libXtst.so.6", "libatspi.so.0")
+
+
+def install_hint(libs) -> str:
+    """The command that installs these libraries, for the common package managers."""
+    pick_ = [PACKAGES[lib] for lib in libs if lib in PACKAGES]
+    apt, dnf, pacman = (" ".join(sorted({p[i] for p in pick_})) for i in range(3))
+    return f"sudo apt install {apt} (Ubuntu, Debian), sudo dnf install {dnf} (Fedora) or sudo pacman -S {pacman} (Arch)"
+
+
+def _loads(name: str) -> bool:
+    try:
+        ct.CDLL(name)
+        return True
+    except OSError:
+        return False
+
+
+def missing(have=_loads) -> str:
+    """Which of the system libraries Flitli needs are missing, with how to
+    install them, or "". Without AT-SPI there is no list of the app's controls,
+    and Flitli does not send pictures it can't check for passwords."""
+    gone = [lib for lib in NEEDED if not have(lib)]
+    if not gone:
+        return ""
+    return f"the system {'libraries' if len(gone) > 1 else 'library'} {', '.join(gone)} {'are' if len(gone) > 1 else 'is'} missing. Install with: {install_hint(gone)}"
+
+
 def _lib(*names: str):
     for name in names:
         try:
             return ct.CDLL(name)
         except OSError:
             continue
-    raise RuntimeError(f"the system library {names[0]} is missing")
+    raise RuntimeError(f"the system library {names[0]} is missing. Install with: {install_hint(names[:1])}")
 
 
 # ------------------------------------------------------------------------ X11
@@ -140,7 +174,8 @@ class XDesk:  # pragma: no cover - needs an X server
             ("XKeysymToKeycode", ct.c_ubyte, [P, W]), ("XDisplayKeycodes", N, [P, to(N), to(N)]),
             ("XGetKeyboardMapping", to(W), [P, ct.c_ubyte, N, to(N)]),
             ("XChangeKeyboardMapping", N, [P, N, N, to(W), N]), ("XkbGetIndicatorState", N, [P, U, to(U)]),
-            ("XSetErrorHandler", P, [P]),
+            ("XSetErrorHandler", P, [P]), ("XkbKeycodeToKeysym", W, [P, ct.c_ubyte, N, N]),
+            ("XGetGeometry", N, [P, W, to(W), to(N), to(N), to(U), to(U), to(U), to(U)]),
         ):
             fn = getattr(x, name)
             fn.restype, fn.argtypes = res, args
@@ -198,6 +233,24 @@ class XDesk:  # pragma: no cover - needs an X server
             self.x.XTranslateCoordinates(self.d, window, self.root, 0, 0, ct.byref(x), ct.byref(y), ct.byref(child))
         return x.value, y.value
 
+    def size(self, window: int) -> tuple[int, int]:
+        root, x, y = ct.c_ulong(), ct.c_int(), ct.c_int()
+        w, h, border, depth = ct.c_uint(), ct.c_uint(), ct.c_uint(), ct.c_uint()
+        with self.lock:
+            if not self.x.XGetGeometry(self.d, window, ct.byref(root), ct.byref(x), ct.byref(y), ct.byref(w),
+                                       ct.byref(h), ct.byref(border), ct.byref(depth)):
+                return 0, 0
+        return w.value, h.value
+
+    def box(self, window: int) -> tuple[int, int, int, int]:
+        """(left, top, width, height) of the window on the screen, without a GTK window's invisible shadow."""
+        return frame_box(self.origin(window), self.size(window), self.prop(window, "_GTK_FRAME_EXTENTS"))
+
+    def shifted(self, sym: int, code: int) -> bool:
+        """Whether this key gives `sym` only with Shift ("+" on the "=" key)."""
+        with self.lock:
+            return self.x.XkbKeycodeToKeysym(self.d, code, 0, 0) != sym and self.x.XkbKeycodeToKeysym(self.d, code, 0, 1) == sym
+
     def activate(self, window: int) -> None:
         ev = _Event()
         ev.client.type, ev.client.window = 33, window  # ClientMessage
@@ -224,6 +277,16 @@ class XDesk:  # pragma: no cover - needs an X server
         return all(c and state[c // 8] >> (c % 8) & 1 for c in codes)
 
 
+def frame_box(origin: tuple[int, int], size: tuple[int, int], frame) -> tuple[int, int, int, int]:
+    """A window's box from its origin, its size and its _GTK_FRAME_EXTENTS
+    (left, right, top, bottom: the invisible shadow drawn around a GTK window)."""
+    (x, y), (w, h) = origin, size
+    if frame and len(frame) == 4:
+        left, right, top, bottom = (int(v) for v in frame)
+        x, y, w, h = x + left, y + top, w - left - right, h - top - bottom
+    return x, y, max(0, w), max(0, h)
+
+
 _desk: XDesk | None = None
 _desk_lock = threading.Lock()
 
@@ -243,6 +306,14 @@ def foreground() -> int:  # pragma: no cover - needs an X server
 def foreground_title() -> str:  # pragma: no cover - needs an X server
     window = desk().front()
     return desk().title(window) if window else ""
+
+
+def foreground_rect() -> tuple[int, int, int, int] | None:  # pragma: no cover - needs an X server
+    window = desk().front()
+    if not window or desk().pid(window) == os.getpid():
+        return None
+    box = desk().box(window)
+    return box if box[2] > 0 and box[3] > 0 else None
 
 
 def open_windows() -> list[tuple[int, str]]:  # pragma: no cover - needs an X server
@@ -417,9 +488,13 @@ class Linux(Hands):  # pragma: no cover - drives the real mouse and keyboard
 
     def press(self, combo: str) -> None:
         with self.desk.lock:
-            codes = [self.desk.x.XKeysymToKeycode(self.desk.d, s) for s in combo_syms(combo)]
+            syms = combo_syms(combo)
+            codes = [self.desk.x.XKeysymToKeycode(self.desk.d, s) for s in syms]
             if not codes or not all(codes):
                 raise ValueError(f"this keyboard layout has no key for {combo!r}")
+            shift = self.desk.x.XKeysymToKeycode(self.desk.d, SHIFT)
+            if shift not in codes and any(self.desk.shifted(s, c) for s, c in zip(syms, codes)):
+                codes.insert(0, shift)  # "ctrl+plus": "+" is Shift and "="
             for c in codes:
                 self.t.XTestFakeKeyEvent(self.desk.d, c, 1, 0)
             for c in reversed(codes):

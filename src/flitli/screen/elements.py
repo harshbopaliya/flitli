@@ -438,6 +438,8 @@ class Perception:
 
 def open_windows() -> list[tuple[int, str]]:  # pragma: no cover - needs Windows
     """Visible top-level windows with a title, front to back (Flitli's own left out)."""
+    if sys.platform != "win32":
+        return _system().open_windows()
     import ctypes
     from ctypes import wintypes
 
