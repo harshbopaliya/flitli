@@ -278,14 +278,36 @@ def lookup(name: str) -> AppCLI | None:
     return None
 
 
-def installed() -> dict[str, str]:
+# installed() looks for every catalog app on PATH and in the usual install folders:
+# on Windows that is thousands of file checks, a second or more, and it ran at the
+# start of every task (#170). The answer is kept a while; a new PATH, a new list of
+# apps or a new FLITLI_APPS_DIR looks again.
+INSTALLED_TTL_S = 300.0
+_installed: dict = {}
+
+
+def installed(fresh: bool = False) -> dict[str, str]:
     """name -> path of every catalog app found on this computer."""
+    import time
+
+    apps = catalog()
+    key = (tuple(a.name for a in apps), os.environ.get("PATH", ""), os.environ.get("FLITLI_APPS_DIR", ""),
+           locate, shutil.which)
+    hit = _installed.get("value")
+    if not fresh and hit is not None and hit[0] == key and time.monotonic() - hit[1] < INSTALLED_TTL_S:
+        return dict(hit[2])
     out: dict[str, str] = {}
-    for app in catalog():
+    for app in apps:
         path = locate(app)
         if path:
             out[app.name] = path
+    _installed["value"] = (key, time.monotonic(), dict(out))
     return out
+
+
+def forget_installed() -> None:
+    """Look again next time (tests, or after installing an app)."""
+    _installed.clear()
 
 
 def describe(found: dict[str, str]) -> str:

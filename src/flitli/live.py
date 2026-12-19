@@ -78,6 +78,23 @@ class Turn:
     end: float = 0.0
     early: bool = False  # the transcript came from early_hear
     what: str = ""  # "reflex" or "agent"
+    setup_ms: float = 0.0  # from the task reaching the doer to its first model call (#170)
+    doer: object = None  # the doer's Outcome: model and action times (#170)
+
+    def doer_part(self) -> str:
+        """Where the doer's time went: "doer: setup 40 ms, 3 model calls 5200 ms (first 2100 ms),
+        acting 900 ms (screen 600 ms)"."""
+        out = self.doer
+        if out is None:
+            return ""
+        part = f"doer: setup {self.setup_ms:.0f} ms, {out.model_calls} model call{'s' if out.model_calls != 1 else ''} " \
+               f"{out.model_ms:.0f} ms"
+        if out.model_calls > 1:
+            part += f" (first {out.first_model_ms:.0f} ms)"
+        part += f", acting {out.act_ms:.0f} ms"
+        if out.screen_ms:
+            part += f" (screen {out.screen_ms:.0f} ms)"
+        return part
 
     def line(self) -> str:
         zero = self.speech_end or self.start
@@ -91,6 +108,8 @@ class Turn:
             parts.append(f"transcript {ms(self.text)}" + (" (early)" if self.early else ""))
         parts.append(f"first step {ms(self.first)}" + (f" ({self.what})" if self.what else ""))
         parts.append(f"total {ms(self.end)}")
+        if self.doer is not None:
+            parts.append(self.doer_part())
         prefix = "flitli timing: from end of speech: " if self.speech_end else "flitli timing: "
         return prefix + ", ".join(parts)
 
@@ -327,6 +346,25 @@ class Live:
             return self.front_folder() or ""
         except Exception:  # no window to read: the usual place
             return ""
+
+    def warm_start(self) -> threading.Thread:
+        """At start, in the background: load what the first task would otherwise
+        load while the person waits (#170): the list of apps on this computer,
+        the doer and screen modules, the model's connection."""
+        def warm() -> None:
+            from .hands import apps, browser
+            from .hands import agent  # noqa: F401
+
+            apps.installed()
+            browser.available()
+            if self.screen:
+                self._quietly(lambda: __import__("flitli.screen.setup"))
+            self._warm()
+
+        t = threading.Thread(target=self._quietly, args=(warm,), daemon=True)
+        self._warming = t
+        t.start()
+        return t
 
     def _note_pointer(self) -> None:
         self._pointed = self.pointer()
@@ -584,6 +622,7 @@ class Live:
         the microphone and Esc; a background task (#131, started while another
         ran) only shows its steps, waits for the screen lock, and its finish is
         said by the talker in one line."""
+        began = time.perf_counter()
         from .hands.agent import DoAgent, Hooks
         from .llm import get_task_model
 
@@ -698,9 +737,14 @@ class Live:
             threading.Thread(target=self._quietly, args=(lambda: follow(link.feed, until),), daemon=True).start()
         loop = asyncio.new_event_loop()
         self._loop = loop
+        turn = self.turn
+        if turn is not None:
+            turn.setup_ms = (time.perf_counter() - began) * 1000
         try:
             self._task = loop.create_task(agent.run(self._with_cut(task)))
             outcome = loop.run_until_complete(self._task)
+            if turn is not None:
+                turn.doer = outcome
         except asyncio.CancelledError:
             if lanes is not None:
                 self._quietly(lambda: lanes.finished("stopped by the user", False, task_id))

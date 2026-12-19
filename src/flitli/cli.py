@@ -269,9 +269,13 @@ def cmd_live(args) -> int:
 
     # with no --cwd, new folders and documents go on the real Desktop, where they are seen (#86)
     cwd = args.cwd or str(user_folders().get("Desktop") or os.path.expanduser("~"))
-    return overlay.run(lambda post, listen: Live(cfg, post, speak=not args.mute, cwd=cwd, listen=listen,
-                                                 screen=not args.no_screen, dry_run=bool(getattr(args, "dry_run", False)),
-                                                 lanes=cfg.lanes))
+    def make(post, listen):
+        live = Live(cfg, post, speak=not args.mute, cwd=cwd, listen=listen, screen=not args.no_screen,
+                    dry_run=bool(getattr(args, "dry_run", False)), lanes=cfg.lanes)
+        live.warm_start()  # the first task should not wait for setup (#170)
+        return live
+
+    return overlay.run(make)
 
 
 def undo_last(cfg: Config, yes: bool = False, ask=None) -> int:

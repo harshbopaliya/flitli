@@ -208,6 +208,13 @@ class Outcome:
     session_cost_inr: float | None = None
     cost_missing: list[str] = field(default_factory=list)  # parts that ran but have no price
     cost_inr: float | None = None  # total of the known parts, None when none is known
+    # where the time went (#170), in milliseconds: the model's replies (and the first
+    # one alone), the actions, and of those the screen agent's gui steps
+    model_ms: float = 0.0
+    first_model_ms: float = 0.0
+    model_calls: int = 0
+    act_ms: float = 0.0
+    screen_ms: float = 0.0
 
     def recompute_cost(self) -> None:
         """Set cost_inr (sum of known parts) and cost_missing (parts that ran
@@ -693,8 +700,14 @@ class DoAgent:
                 usage.input_tokens = usage.output_tokens = 0
                 if hasattr(usage, "cached_tokens"):
                     usage.cached_tokens = 0
+            asked = time.perf_counter()
             async for chunk in self.provider.stream(compact(messages), max_tokens=MAX_REPLY_TOKENS):
                 reply += chunk
+            took = (time.perf_counter() - asked) * 1000
+            out.model_ms += took
+            out.model_calls += 1
+            if out.model_calls == 1:
+                out.first_model_ms = took
             for m in messages:  # a webcam frame is sent once, then dropped (#129)
                 m.images = []
             usage = getattr(self.provider, "usage", None)
@@ -747,7 +760,12 @@ class DoAgent:
                     self.journal.ready()  # the folders are listed before anything changes
                 if cp is not None and action.verb != "done":
                     cp.start(action.raw)
+                acted = time.perf_counter()
                 result = self.execute(action)
+                took = (time.perf_counter() - acted) * 1000
+                out.act_ms += took
+                if action.verb == "gui":
+                    out.screen_ms += took
                 if cp is not None and action.verb != "done":
                     cp.finish(action.raw)
                 if result is None:
