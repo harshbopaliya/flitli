@@ -274,6 +274,7 @@ class ScreenAgent:
     dry_run: bool = False  # plan and highlight steps without moving the mouse or typing
     printer: Callable[[str], None] = print  # where the dry-run plan is printed
     drag_pause_s: float = control_mod.DRAG_PAUSE_S  # between a drag's small moves (drag_pause_ms)
+    instructions: str = ""  # the person's standing instructions (#132)
     guard: object | None = None  # RiskGuard; defaults to offline rules-only check
     private_apps: tuple[str, ...] = DEFAULT_PRIVATE_APPS
     screen_debug: bool = False  # never write screenshots to disk unless debug mode is on
@@ -603,7 +604,10 @@ class ScreenAgent:
         if hidden:
             seen += " Not shown: " + ", ".join(f"monitor {m}" for m in hidden) + " (a private app is open there)."
         controls = snap.to_text(to_picture) if snap else "(no control list for this window)"
-        system = Message("system", PROMPT.format(goal=goal, language=self.language, batch=MAX_BATCH))
+        from ..instructions import block
+
+        system = Message("system", PROMPT.format(goal=goal, language=self.language, batch=MAX_BATCH)
+                         + block(self.instructions))
         convo, told = self._convo, self._told
         self._told = len(self.done_steps)
         if self.delta and convo and before is not None and not picture:

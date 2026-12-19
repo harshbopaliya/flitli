@@ -600,7 +600,8 @@ class Live:
                         self.cfg.data_dir,
                         language=replies.model_language, cwd=self.cwd, max_turns=self.cfg.max_turns,
                         camera=self.camera,
-                        own_words=(lambda: lanes.own_words(task_id)) if lanes is not None else None)
+                        own_words=(lambda: lanes.own_words(task_id)) if lanes is not None else None,
+                        instructions=self._standing())
         if background:
             self._background_run(agent, task, lanes, task_id)
             return
@@ -761,6 +762,16 @@ class Live:
                 self._speak_plain(text, lang)
 
         threading.Thread(target=self._quietly, args=(speak,), daemon=True).start()
+
+    def _standing(self) -> str:
+        """Your standing instructions (#132), read for each task so an edit counts at once."""
+        standing = getattr(self.cfg, "standing", None)
+        if standing is None:
+            return ""
+        try:
+            return standing().text
+        except Exception:  # an unreadable file was reported at start; the task goes on without it
+            return ""
 
     def _lock_held(self) -> bool:
         """True while the person is talking (the onset lock is held)."""

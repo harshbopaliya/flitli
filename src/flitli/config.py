@@ -192,6 +192,8 @@ class Config:
     show_in_recordings: bool = False  # let the live overlay appear in screen recordings; off by default
     camera: bool = False  # one webcam frame when the person asks (#129); off by default, never saved
     drag_pause_ms: int = 20  # between a screen drag's small moves (#94): raise it for apps that miss fast drags
+    instructions: str = ""  # your standing instructions for every task (#132): the text, or a path to a file
+    instructions_file: str = ""  # --instructions-file; else ~/.config/flitli/instructions.md when it exists
     reasoning: str = "off"  # how much every model thinks before answering: off, low, medium, high or default
     # who translates: "" (Sarvam, as always), gemini, openai or sarvam (vendor or vendor:model),
     # or "no" (--no-translate: you speak English, nothing is translated either way)
@@ -200,6 +202,12 @@ class Config:
     speed: str = field(default_factory=lambda: constants.SPEED)  # fast, balanced or smart (#130): see SPEED_TABLE
     prompt_cache: bool = True  # ask providers to reuse the repeated start of each prompt; off to measure the gain
     hand_set: frozenset = field(default_factory=frozenset, repr=False, compare=False)  # set by hand: wins over speed
+
+    def standing(self):
+        """Your standing instructions (instructions.Standing), read now."""
+        from . import instructions
+
+        return instructions.load(str(self.instructions or ""), self.instructions_file or None)
 
     def speed_settings(self) -> "Speed":
         """What the speed setting sets (balanced for an unknown value)."""
@@ -357,7 +365,7 @@ class Config:
 FIELDS = (
     "provider", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
     "private_apps", "screen_debug", "screenshot_format", "barge_in", "stay_connected", "session_idle_s", "lanes", "talker", "speed", "prompt_cache",
-    "show_in_recordings", "camera", "drag_pause_ms", "voice_layer", "language", "data_dir", "max_turns", "reasoning", "translate",
+    "show_in_recordings", "camera", "drag_pause_ms", "instructions", "instructions_file", "voice_layer", "language", "data_dir", "max_turns", "reasoning", "translate",
 )
 
 REASONING_LEVELS = ("off", "low", "medium", "high", "default")
