@@ -39,6 +39,7 @@ from . import languages
 
 PROGRESS_GAP_S = 6.0  # at most one spoken progress line this often
 HISTORY = 3  # earlier tasks added to each brief
+TRANSCRIPT = 12  # lines of the conversation a new talker is told when the language changes
 MAX_ROUNDS = 4  # talker replies with tool calls in a row before it must just talk
 STATUS_STEPS = 5
 
@@ -151,6 +152,7 @@ class Lanes:
         self.language, self.clock, self.progress_gap_s = language, clock, progress_gap_s
         self.instant = instant
         self.history: deque[tuple[str, str]] = deque(maxlen=HISTORY)
+        self.said_lines: deque[str] = deque(maxlen=TRANSCRIPT)  # the conversation, for a new talker (#126)
         self.task: Task | None = None
         self._started: str | None = None
         self._last_line = -1e9
@@ -170,6 +172,9 @@ class Lanes:
             self.language = language
         with self._lock:
             self._started = None
+        said = (getattr(heard, "text", "") or "").strip()
+        if said and not said.startswith("["):
+            self.said_lines.append(f"user: {said}")
         rounds = 0
         while heard is not None:
             self._say(getattr(heard, "reply", ""))
@@ -188,8 +193,15 @@ class Lanes:
         if not text or text.strip(".! ").upper() == "OK":
             return
         self._last_line = self.clock()
+        self.said_lines.append(f"flitli: {text}")
         self.post(("state", "speaking", text, ""))
         self.speak(text, self.language)
+
+    def transcript(self) -> list[str]:
+        """The conversation so far, as notes for a new talker (a language switch keeps it)."""
+        lines = [f"[conversation] {line}" for line in self.said_lines]
+        lines += [f"[done] {b} -> {s}" for b, s in self.history]
+        return lines
 
     # ------------------------------------------------------------ the talker's tools
     def run(self, call: Call) -> str:

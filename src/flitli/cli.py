@@ -18,6 +18,7 @@ import sys
 
 from . import __version__, languages
 from .config import REASONING_LEVELS, SPEEDS, VENDORS, VOICE_LAYERS, Config, ConfigError, load
+from .constants import TALKERS
 
 SPEED_HELP = ("one setting for speed: fast (quickest replies and screen steps), balanced (default) or smart "
               "(a stronger model that thinks first); --provider, --screen and --reasoning still win")
@@ -206,6 +207,7 @@ def cmd_live(args) -> int:
     cfg = load(args.config, provider=args.provider, stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
                screen=args.screen, barge_in=getattr(args, "barge_in", None),
                stay_connected=getattr(args, "stay_connected", None), lanes=getattr(args, "lanes", None),
+               talker=getattr(args, "talker", None),
                show_in_recordings=args.show_in_recordings, reasoning=args.reasoning, speed=args.speed,
                translate=_translate(args))
     cfg.model_spec()  # a missing key is reported here, before the window opens
@@ -465,6 +467,8 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--stay-connected", dest="stay_connected", action="store_true", default=None,
                     help="keep one Gemini Live or OpenAI Realtime session open for the whole task, so you can "
                          "ask what it is doing or say ruko/stop mid-task")
+    lv.add_argument("--talker", choices=TALKERS,
+                    help="who talks with you: gemini-live, openai-live or sarvam (default: picked by your language)")
     lv.add_argument("--no-lanes", dest="lanes", action="store_false", default=None,
                     help="one agent does everything, as before: no live talker answering in front while it works")
     lv.add_argument("--screen", help="model that looks at the screen, e.g. anthropic:claude-haiku-5-5 (default: Claude or Gemini)")

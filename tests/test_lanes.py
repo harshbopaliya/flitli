@@ -348,7 +348,7 @@ def laned(tmp_path, monkeypatch, model, script, said_mid_task=None):
     monkeypatch.setattr(tts, "say", lambda text, language, config, stop=None, echo=None: spoken.append(text))
     made: list[FakeTalker] = []
 
-    def make():
+    def make(lane=None):
         made.append(FakeTalker(script))
         return made[-1]
 

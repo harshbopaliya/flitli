@@ -99,6 +99,32 @@ OPENAI_LIVE_STT_MODEL = "gpt-4o-transcribe"
 OPENAI_LIVE_TTS_MODEL = "gpt-realtime"
 OPENAI_STT_MODEL = "gpt-4o-mini-transcribe"  # used without a voice layer key
 
+# ------------------------------------------------------------------ the talker
+# Who talks with you in flitli live (lanes, #125), per language (#126):
+#   gemini-live   Gemini Live hears and answers directly (fastest)
+#   openai-live   OpenAI Realtime, the same way
+#   sarvam        Sarvam's streaming speech-to-text, a small fast model as the
+#                 talker, and Sarvam Bulbul speaking: all 22 languages
+# Checked on 19 December 2026 against each provider's documented languages:
+#   Gemini Live (firebase.google.com/docs/ai-logic/live-api/limits-and-specs):
+#     every audio model: Hindi, Bengali, Marathi, Tamil, Telugu, English (India);
+#     3.x audio models also: Gujarati, Kannada, Malayalam, Punjabi, Urdu, Odia,
+#     Nepali, Konkani, Maithili, Sindhi. Assamese is not listed.
+#   OpenAI Realtime (developers.openai.com speech-to-text guide): names no
+#     Indian language, so none goes to it first; it is a fallback.
+#   Sarvam saaras:v4 (docs.sarvam.ai streaming speech-to-text): all 22.
+# Tamil and Urdu go to Sarvam although Gemini lists them: #50 found Gemini
+# Live's transcription of both weak. --talker (or talker = "...") overrides it.
+TALKERS = ("gemini-live", "openai-live", "sarvam")
+TALKER_BY_LANGUAGE = {
+    "en": "gemini-live", "hi": "gemini-live", "bn": "gemini-live", "mr": "gemini-live", "te": "gemini-live",
+    "gu": "gemini-live", "kn": "gemini-live", "ml": "gemini-live", "pa": "gemini-live", "or": "gemini-live",
+    "ne": "gemini-live", "kok": "gemini-live", "mai": "gemini-live", "sd": "gemini-live",
+    "ta": "sarvam", "ur": "sarvam", "as": "sarvam", "brx": "sarvam", "doi": "sarvam", "ks": "sarvam",
+    "mni": "sarvam", "sa": "sarvam", "sat": "sarvam",
+}
+SARVAM_STREAM_URL = "wss://api.sarvam.ai/speech-to-text/ws"  # Sarvam streaming speech-to-text
+
 # The session that stays open for a whole task (stay_connected): it hears
 # each thing you say mid-task and answers "what are you doing now?".
 GEMINI_LIVE_SESSION_MODEL = "gemini-4-live"
