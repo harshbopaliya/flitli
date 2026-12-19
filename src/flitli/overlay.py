@@ -27,14 +27,14 @@ import time
 import tkinter as tk
 from importlib import resources
 
+from .screen import capture
 from .ui import effects as fx
 from .ui.caption import Caption
 from .ui.glow import EdgeGlow
 from .ui.pointer import PINK, AgentPointer
-from .ui.stage import Stage
+from .ui.stage import Stage, mac_ghost, see_through
 from .voice.audio import RATE
 
-KEY = "#010203"  # painted, then made see-through (Windows)
 ICON = 64
 PAD = 10
 FRAMES = 8  # wing-beat frames in data/beat-<size>-<n>.png
@@ -63,11 +63,17 @@ PARK_EVERY_S = 0.4  # how often the resting arrow checks which window is in fron
 POINT_HOLD_S = 2.0  # after the agent points somewhere, leave the arrow there this long
 
 
-def ghost(win: tk.Misc, click_through: bool) -> None:  # pragma: no cover - Windows only
+def ghost(win: tk.Misc, click_through: bool) -> None:  # pragma: no cover - needs a desktop
     """Hide a window from screenshots (so the model never sees Flitli itself)
     and, for the flying pointer, let clicks pass through to the app below."""
-    if sys.platform != "win32":
+    if sys.platform == "darwin":
+        try:
+            mac_ghost(win, "Flitli", click_through)
+        except Exception:  # pyobjc is missing: the icon works all the same
+            pass
         return
+    if sys.platform != "win32":
+        return  # Linux: capture.own_windows paints over it instead
     import ctypes
 
     user32 = ctypes.windll.user32
@@ -79,30 +85,55 @@ def ghost(win: tk.Misc, click_through: bool) -> None:  # pragma: no cover - Wind
     user32.SetWindowDisplayAffinity(hwnd, 0x11)  # exclude from capture (Windows 10 2004 and later)
 
 
-def key_down(code: int) -> bool:  # pragma: no cover - Windows only
-    if sys.platform != "win32":
+VK = {"ctrl": 0x11, "alt": 0x12, "o": 0x4F, "esc": 0x1B}
+_no_keys = False  # this desktop doesn't tell which keys are held (Wayland, or a missing library)
+
+
+def keys_down(*names: str) -> bool:  # pragma: no cover - needs a desktop
+    """These keys are held right now, whatever app is in front. Polled from
+    Tk's thread, so no extra thread or global hook is needed."""
+    global _no_keys
+    if _no_keys:
         return False
-    import ctypes
+    try:
+        if sys.platform == "win32":
+            import ctypes
 
-    return bool(ctypes.windll.user32.GetAsyncKeyState(code) & 0x8000)
+            return all(ctypes.windll.user32.GetAsyncKeyState(VK[n]) & 0x8000 for n in names)
+        if sys.platform == "darwin":
+            from .screen import mac as system
+        else:
+            from .screen import linux as system
 
-
-def shortcut_down() -> bool:  # pragma: no cover - Windows only
-    """Ctrl+Alt+O held right now, whatever app is in front. Polled from Tk's
-    thread, so no extra thread or global hook is needed."""
-    if sys.platform != "win32":
+            if system.problem():
+                raise RuntimeError(system.problem())
+        return system.keys_down(*names)
+    except Exception as exc:
+        _no_keys = True
+        print(f"flitli: Ctrl+Alt+O and Esc don't work here, click the icon instead ({exc})", file=sys.stderr)
         return False
-    import ctypes
-
-    state = ctypes.windll.user32.GetAsyncKeyState
-    return all(state(key) & 0x8000 for key in (0x11, 0x12, 0x4F))  # Ctrl, Alt, O
 
 
-def foreground_rect() -> tuple[int, int, int, int] | None:  # pragma: no cover - Windows only
+def shortcut_down() -> bool:  # pragma: no cover - needs a desktop
+    """Ctrl+Alt+O (Control+Option+O on a Mac)."""
+    return keys_down("ctrl", "alt", "o")
+
+
+def foreground_rect() -> tuple[int, int, int, int] | None:  # pragma: no cover - needs a desktop
     """(left, top, width, height) of the window in front, unless it is one of
-    Flitli's own or minimised; None elsewhere."""
+    Flitli's own or minimised; None when unknown."""
     if sys.platform != "win32":
-        return None
+        try:
+            if sys.platform == "darwin":
+                from .screen import mac as system
+            else:
+                from .screen import linux as system
+
+                if system.problem():
+                    return None
+            return system.foreground_rect()
+        except Exception:
+            return None
     import ctypes
     from ctypes import wintypes
 
@@ -133,10 +164,9 @@ class Overlay:  # pragma: no cover - a window
         self.root.title("Flitli")
         self.root.overrideredirect(True)  # no frame, no taskbar button
         self.root.attributes("-topmost", True)
-        self.root.configure(bg=KEY)
-        if sys.platform == "win32":
-            self.root.attributes("-transparentcolor", KEY)
-        self.canvas = tk.Canvas(self.root, width=SIZE, height=SIZE, bg=KEY, highlightthickness=0, bd=0)
+        empty = see_through(self.root)
+        self.root.configure(bg=empty)
+        self.canvas = tk.Canvas(self.root, width=SIZE, height=SIZE, bg=empty, highlightthickness=0, bd=0)
         self.canvas.pack()
         data = resources.files("flitli") / "data"
         self.frames = [tk.PhotoImage(file=str(data / f"beat-{ICON}-{i}.png")) for i in range(FRAMES)]
@@ -164,7 +194,8 @@ class Overlay:  # pragma: no cover - a window
         self.canvas.bind("<ButtonPress-1>", self._on_press)
         self.canvas.bind("<B1-Motion>", self._on_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_release)
-        self.canvas.bind("<Button-3>", lambda e: self.menu.tk_popup(e.x_root, e.y_root))
+        for right in ("<Button-2>", "<Control-Button-1>") if sys.platform == "darwin" else ("<Button-3>",):
+            self.canvas.bind(right, lambda e: self.menu.tk_popup(e.x_root, e.y_root))  # a Mac calls it button 2
         self.esc_was_down = False  # Esc is read from the keyboard state in _tick, in any app
         self.stage = self.pointer = self.caption = self.glow = None
         try:
@@ -547,7 +578,7 @@ class Overlay:  # pragma: no cover - a window
         if down and not self.shortcut_was_down:
             self._activate()
         self.shortcut_was_down = down
-        esc = key_down(0x1B)  # Esc twice in any app stops a running task, like Skydive
+        esc = keys_down("esc")  # Esc twice in any app stops a running task, like Skydive
         if esc and not self.esc_was_down and (self.live.busy or self.recorder is not None):
             self._on_escape()
         self.esc_was_down = esc
@@ -561,6 +592,8 @@ class Overlay:  # pragma: no cover - a window
         if self.flash_until and time.monotonic() > self.flash_until:
             self._set("idle")
         self._draw()
+        if sys.platform != "win32":  # Windows leaves the icon out of screenshots by itself
+            capture.own_windows[:] = [(self.root.winfo_x(), self.root.winfo_y(), SIZE, SIZE)]
         self.root.after(TICK_MS, self._tick)
 
     def run(self) -> None:

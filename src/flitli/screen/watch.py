@@ -18,7 +18,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
-from .capture import MAX_WIDTH, Shot
+from .capture import MAX_WIDTH, Shot, grab
 
 FPS = 8
 SIG_SIZE = (64, 40)  # fingerprint: 64x40 grey pixels
@@ -47,22 +47,10 @@ class Frame:
     at: float
 
 
-def grab_screen():  # pragma: no cover - needs a screen
-    """(PIL image of the main screen, left, top)."""
-    import mss
-    from PIL import Image
-
-    grabber = getattr(mss, "MSS", None) or mss.mss
-    with grabber() as m:
-        mon = m.monitors[1]
-        raw = m.grab(mon)
-        return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX"), mon["left"], mon["top"]
-
-
 class Watcher:
     """Grabs the screen `fps` times a second while open."""
 
-    def __init__(self, grab: Callable = grab_screen, fps: float = FPS, max_width: int = MAX_WIDTH):
+    def __init__(self, grab: Callable = grab, fps: float = FPS, max_width: int = MAX_WIDTH):
         self.grab, self.period, self.max_width = grab, 1.0 / fps, max_width
         self._frame: Frame | None = None
         self._changed_at = 0.0

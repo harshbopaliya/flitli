@@ -1,5 +1,6 @@
-"""Mouse and keyboard, the way a person uses them (Windows, through
-SendInput). Coordinates are screen pixels."""
+"""Mouse and keyboard, the way a person uses them. Windows (through SendInput)
+is here; mac.py and linux.py have the same methods. Coordinates are screen
+pixels (on a Mac points, which can be two pixels each)."""
 
 from __future__ import annotations
 
@@ -43,10 +44,64 @@ def dpi_aware() -> None:  # pragma: no cover - Windows only
         pass
 
 
-class Windows:  # pragma: no cover - drives the real mouse and keyboard
+class Hands:
+    """What is the same on every system. Each system adds move, click, scroll,
+    press, _type_char, cursor, human_input and open_app."""
+
+    def focus(self, name: str) -> str | None:
+        """Bring the window whose title contains `name` to the front."""
+        from .elements import bring_to_front
+
+        title = bring_to_front(name)
+        time.sleep(0.2)
+        return title
+
+    def type_text(self, text: str, on_progress=None, cps: float = 45.0, stopped=None) -> None:
+        """Type visibly: one character at a time (1/cps apart); long text goes
+        in chunks so it still takes under about 2.5 s. on_progress(n) gets the
+        count of characters typed after each chunk; `stopped()` ends it early."""
+        chars = list(text)
+        total = len(chars)
+        chunk = 1 if total <= 80 else -(-total // max(1, int(2.5 * cps)))
+        delay = 1.0 / cps if total <= 80 else 2.5 / (-(-total // chunk))
+        done = 0
+        while done < total:
+            if stopped is not None and stopped():
+                return
+            for ch in chars[done:done + chunk]:
+                self._type_char(ch)
+            done = min(total, done + chunk)
+            if on_progress:
+                on_progress(done)
+            time.sleep(delay)
+
+    def caret(self) -> tuple[int, int] | None:
+        return None
+
+    @staticmethod
+    def shortcut(combo: str) -> str:
+        """A shortcut the person said ("ctrl s"), as this system's own keys."""
+        return combo
+
+
+def make_control() -> Hands:
+    """The mouse and keyboard of this computer. Raises RuntimeError with a
+    plain reason when they can't be used."""
+    if sys.platform == "win32":
+        return Windows()
+    if sys.platform == "darwin":
+        from .mac import Mac
+
+        return Mac()
+    if sys.platform.startswith("linux"):
+        from .linux import Linux
+
+        return Linux()
+    raise RuntimeError(f"it does not work on {sys.platform} yet")
+
+
+class Windows(Hands):  # pragma: no cover - drives the real mouse and keyboard
     def __init__(self) -> None:
-        if sys.platform != "win32":
-            raise RuntimeError("the screen agent works on Windows for now")
         import ctypes
         from ctypes import wintypes
 
@@ -111,14 +166,6 @@ class Windows:  # pragma: no cover - drives the real mouse and keyboard
         os.startfile(name)
         time.sleep(1.2)
 
-    def focus(self, name: str) -> str | None:
-        """Bring the window whose title contains `name` to the front."""
-        from .elements import bring_to_front
-
-        title = bring_to_front(name)
-        time.sleep(0.2)
-        return title
-
     def cursor(self) -> tuple[int, int]:
         from ctypes import wintypes
 
@@ -137,25 +184,6 @@ class Windows:  # pragma: no cover - drives the real mouse and keyboard
     def scroll(self, x: int, y: int, amount: int) -> None:
         self.move(x, y)
         self._send(self._mouse(0x0800, (amount * 120) & 0xFFFFFFFF))
-
-    def type_text(self, text: str, on_progress=None, cps: float = 45.0, stopped=None) -> None:
-        """Type visibly: one character at a time (1/cps apart); long text goes
-        in chunks so it still takes under about 2.5 s. on_progress(n) gets the
-        count of characters typed after each chunk; `stopped()` ends it early."""
-        chars = list(text)
-        total = len(chars)
-        chunk = 1 if total <= 80 else -(-total // max(1, int(2.5 * cps)))
-        delay = 1.0 / cps if total <= 80 else 2.5 / (-(-total // chunk))
-        done = 0
-        while done < total:
-            if stopped is not None and stopped():
-                return
-            for ch in chars[done:done + chunk]:
-                self._type_char(ch)
-            done = min(total, done + chunk)
-            if on_progress:
-                on_progress(done)
-            time.sleep(delay)
 
     def _type_char(self, ch: str) -> None:
         if ch == "\n":

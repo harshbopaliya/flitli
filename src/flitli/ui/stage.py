@@ -10,10 +10,41 @@ import tkinter as tk
 KEY = "#010203"  # painted, then made see-through (Windows)
 
 
-def _ghost(win: tk.Misc) -> None:  # pragma: no cover - Windows only
-    """Click-through, no focus, and excluded from screenshots."""
-    if sys.platform != "win32":
+def see_through(win: tk.Misc) -> str:  # pragma: no cover - a window
+    """Make the window's empty parts transparent; returns the colour to paint them."""
+    if sys.platform == "win32":
+        win.attributes("-transparentcolor", KEY)
+    elif sys.platform == "darwin":
+        win.attributes("-transparent", True)
+        return "systemTransparent"
+    return KEY
+
+
+def mac_ghost(win: tk.Misc, title: str, click_through: bool) -> bool:  # pragma: no cover - needs a Mac
+    """The same as _ghost on a Mac. False when the window was not found."""
+    from AppKit import NSApplication
+
+    win.title(title)
+    win.update_idletasks()
+    for one in NSApplication.sharedApplication().windows():
+        if str(one.title()) == title:
+            one.setIgnoresMouseEvents_(click_through)
+            one.setSharingType_(0)  # left out of screenshots, where macOS still honours it
+            one.setCollectionBehavior_(1 | 256)  # on every Space, and over full-screen apps
+            return True
+    return False
+
+
+def _ghost(win: tk.Misc) -> None:  # pragma: no cover - needs a desktop
+    """Click-through, no focus, and excluded from screenshots. The stage covers
+    the whole screen, so without this it would swallow every click: then it
+    raises, and Flitli works without the flying pointer."""
+    if sys.platform == "darwin":
+        if not mac_ghost(win, "Flitli stage", True):
+            raise RuntimeError("macOS did not let clicks through it")
         return
+    if sys.platform != "win32":
+        raise RuntimeError("it is not made for Linux yet; watch the real mouse pointer instead")
     import ctypes
 
     user32 = ctypes.windll.user32
@@ -46,15 +77,18 @@ class Stage:  # pragma: no cover - a window
         win.withdraw()
         win.overrideredirect(True)
         win.attributes("-topmost", True)
-        win.configure(bg=KEY)
-        if sys.platform == "win32":
-            win.attributes("-transparentcolor", KEY)
+        empty = see_through(win)
+        win.configure(bg=empty)
         win.geometry(f"{self.width}x{self.height}{self.left:+d}{self.top:+d}")
-        self.canvas = tk.Canvas(win, width=self.width, height=self.height, bg=KEY, highlightthickness=0, bd=0)
+        self.canvas = tk.Canvas(win, width=self.width, height=self.height, bg=empty, highlightthickness=0, bd=0)
         self.canvas.pack(fill="both", expand=True)
         self.win = win
         self._visible = False
-        _ghost(win)
+        try:
+            _ghost(win)
+        except Exception:
+            win.destroy()
+            raise
 
     @property
     def visible(self) -> bool:

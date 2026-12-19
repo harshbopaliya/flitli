@@ -29,13 +29,19 @@ It works with any AI model: Claude (the default, `claude-sonnet-5-5`), OpenAI, G
 |---|---|
 | `flitli do`: type or speak a task; it is done with shell commands, app CLIs and the browser | preview |
 | Speech in all 22 scheduled Indian languages, Hinglish and English (Sarvam) | preview |
-| Spoken replies in 11 Indian languages and English (Sarvam) | preview |
+| Spoken replies in 10 Indian languages and English (Sarvam) | preview |
 | 20 model providers, cloud and local | works |
 | Local index of your folders for fast "find my resume" lookups | works |
 | Screen agent in any Windows app: reads the app's buttons and fields, clicks by number, screenshots only when needed | preview |
+| Screen agent on macOS (Accessibility) and Linux X11 desktops (AT-SPI), the same way | preview, [setup below](#screen-agent-on-macos-and-linux) |
 | See what it does: pink arrow with a flying butterfly, sparkles and click ripples, letter-by-letter typing, step captions, glowing screen edge | preview |
 | Instant commands with no model call ("scroll down", "ctrl s dabao") | preview |
 | Choice of voice layer: Sarvam, Gemini Live or OpenAI live | preview |
+| Keyboard shortcut Ctrl+Alt+O to talk from any app (Windows, Linux X11; Control+Option+O on a Mac) | preview |
+| Offline file search by name, type and date (`flitli search`) | works |
+| Safer screen steps: a second risk check, passwords blacked out, private apps hidden, `--dry-run` to only show the plan | preview |
+| Switches to another model when one fails, and uses a fast model for short tasks (when no model is fixed) | preview |
+| Task cost in rupees (main model only, speech not included yet) | preview |
 | A one-click app with a mic button | [on the roadmap](https://github.com/harshbopaliya/flitli/issues/23) |
 
 ## Quick start
@@ -83,9 +89,26 @@ Or keep Flitli on screen and just talk to it:
 flitli live
 ```
 
+### Screen agent on macOS and Linux
+
+Install the screen extra once: `pip install -e ".[voice,screen]"`. Then `flitli doctor` says whether the screen agent can run, and what is missing if not.
+
+- **macOS:** the first time, macOS asks to let your terminal (or the app you start Flitli from) control the computer. Allow it in System Settings > Privacy & Security > **Accessibility** (to click, type and read the app's buttons) and **Screen Recording** (for screenshots), then start Flitli again. Shortcuts the model presses use Cmd, and "ctrl s dabao" becomes Cmd+S. Not tried on a real Mac yet: if you have one, [docs/testing-on-macos.md](docs/testing-on-macos.md) has the steps to test it.
+- **Linux:** it needs an X11 session. Wayland does not let one app click or type in another, so on the login screen pick "Ubuntu on Xorg" (or your desktop's "X11" session). It reads apps' controls through AT-SPI, which GNOME, KDE and Xfce already run; if `flitli doctor` says a library is missing, it gives the install command (for example `sudo apt install at-spi2-core libxtst6`). Qt apps may show no controls unless `QT_ACCESSIBILITY=1` is set; for those, Flitli works from screenshots. On Linux the flying pointer is not shown yet; watch the real mouse pointer instead.
+
 Want to see it first, with no keys? `flitli live --demo` plays a scripted tour of the pointer: nothing is clicked or typed.
 
-Only the Flitli icon appears, small, above every app in the bottom-right corner. Click it (or press Ctrl+Alt+O from any app) and speak; it stops listening when you pause, does the task, and answers aloud. A thin ring around the icon shows that it is listening, working or speaking. When it needs your OK it asks aloud; say "haan" or "nahi" (or click the icon for yes). While it works on screen you see everything: an orange arrow with the butterfly flies to each spot, a ripple shows each click, a bubble shows the text as it is typed, a caption says the current step, and the screen edge glows. It reuses an app that is already open, asks once before opening one, types into a new tab instead of your open work, and never closes what you had open without asking. Move the mouse, click the icon, or press Esc twice to stop. Right-click it to type a task or quit.
+Only the Flitli icon appears, small, above every app in the bottom-right corner. Click it (or press Ctrl+Alt+O from any app; Control+Option+O on a Mac) and speak; it stops listening when you pause, does the task, and answers aloud. A thin ring around the icon shows that it is listening, working or speaking. When it needs your OK it asks aloud; say "haan" or "nahi" (or click the icon for yes). While it works on screen you see everything: a pink arrow with the butterfly flies to each spot, a ripple shows each click, a bubble shows the text as it is typed, a caption says the current step, and the screen edge glows. It reuses an app that is already open, asks once before opening one, types into a new tab instead of your open work, and never closes what you had open without asking. Move the mouse, click the icon, or press Esc twice to stop. Right-click it to type a task or quit.
+
+| Key or action | What it does | Where |
+|---|---|---|
+| Click the icon | Start talking. Click again to send, to say yes to a question, or to stop a running task | Windows, macOS, Linux |
+| Ctrl+Alt+O | The same as clicking the icon, from any app | Windows, Linux X11, macOS (Control+Option+O, not tested on a Mac yet) |
+| Esc twice | Stop the running task | Any app: Windows, Linux X11, macOS (not tested on a Mac yet) |
+| Move the mouse | Stop the screen steps and take control back | Windows, Linux X11, macOS (not tested on a Mac yet) |
+| Right-click the icon | Type a task, or quit | Windows, Linux (not tested on macOS) |
+
+The shortcut is the same for everyone and cannot be changed yet.
 
 To let it use websites, install [agent-browser](https://github.com/vercel-labs/agent-browser) once: `npm install -g agent-browser && agent-browser install`. To act on a site where you are already signed in, opt in with `flitli do --browser-profile "..."` (or `--browser-cdp 9222`): Flitli asks permission first, tells you what the model can see, and never enters passwords.
 
@@ -154,7 +177,7 @@ The model writes one action per line (`run`, `app`, `browser`, `find`, `tree`, `
 1. **Shell commands** (PowerShell on Windows, sh on macOS and Linux) for files, folders, settings and code.
 2. **An app's own command line.** `src/flitli/hands/apps.py` finds LibreOffice, Microsoft Office, Tally, Godot, Blender, VS Code, Inkscape, GIMP, Photoshop, ffmpeg, ImageMagick, pandoc, 7-Zip, VLC, OBS, OBS WebSocket, Zoom, WhatsApp, curl, yt-dlp, Tesseract, Calibre, HandBrake, git, Python, Node, winget and Homebrew when they are installed.
 3. **The browser** through [agent-browser](https://github.com/vercel-labs/agent-browser): the page comes back as text with a reference for each element, so the model clicks `@e3` instead of reading a screenshot.
-4. **The screen**, only for what none of the above can reach. Flitli reads the front window's buttons and fields from Windows UI Automation (about 50 ms) and the model answers "click #12", so most steps need no screenshot; a picture is sent only when the list is not enough. Plain commands such as "scroll down" or "ctrl s dabao" run at once with no model call. Pass `--dry-run` to `flitli do` or `flitli live` to plan and highlight screen steps without clicking or typing. Flitli also watches the screen live (several frames a second, compared in a few milliseconds), shows the model the newest frame once the screen settles, and runs each step the moment the model has written it, even mid-answer. The butterfly flies to each spot first; risky steps ask you; moving the mouse or pressing Esc twice stops it.
+4. **The screen**, only for what none of the above can reach. Flitli reads the front window's buttons and fields from Windows UI Automation (about 50 ms), the macOS Accessibility API or AT-SPI on Linux and the model answers "click #12", so most steps need no screenshot; a picture is sent only when the list is not enough. Plain commands such as "scroll down" or "ctrl s dabao" run at once with no model call. Pass `--dry-run` to `flitli do` or `flitli live` to plan and highlight screen steps without clicking or typing. Flitli also watches the screen live (several frames a second, compared in a few milliseconds), shows the model the newest frame once the screen settles, and runs each step the moment the model has written it, even mid-answer. The butterfly flies to each spot first; risky steps ask you; moving the mouse or pressing Esc twice stops it.
 
 **It knows your folders.** An index of your Desktop, Documents, Downloads and other common folders is saved in `~/.flitli/filetree.json` with file sizes, types and modification times, and updated incrementally when folders change or after an hour, so "my resume" or "photos from yesterday" is one lookup. The index stays on your computer; only matching paths go to the model.
 
@@ -240,11 +263,12 @@ Comment on the matching [GitHub issue](https://github.com/harshbopaliya/flitli/i
 
 ### Done
 - [x] `flitli do`: shell commands, app CLIs and the browser (agent-browser), with the screen as the last step
-- [x] Speech in all 22 scheduled Indian languages with Sarvam, and spoken replies in 11
+- [x] Speech in all 22 scheduled Indian languages with Sarvam, and spoken replies in 10 of them and English
 - [x] 20 model providers, cloud and local, in one small adapter layer
 - [x] Local JSON index of the user's folders
 - [x] Confirmation before risky shell commands
 - [x] Screen agent for any Windows app: UI Automation controls list, click by number, live screen watcher, steps run while the model writes
+- [x] Screen agent on macOS (Accessibility) and Linux X11 (AT-SPI): same controls list and click by number ([#57](https://github.com/harshbopaliya/flitli/issues/57), [#58](https://github.com/harshbopaliya/flitli/issues/58))
 - [x] See what it does: pointer, butterfly, click ripples, typing bubble, captions, edge glow, and `flitli live --demo`
 - [x] Instant commands without a model call, and a careful-helper rule set (reuse open apps, ask before opening, never close your work)
 - [x] Any model as the brain (Claude Sonnet 5.5 by default), and a choice of voice layer (Sarvam, Gemini Live or OpenAI live)

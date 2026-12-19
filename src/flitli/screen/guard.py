@@ -21,6 +21,8 @@ RANK: dict[str, int] = {"allow": 0, "ask": 1, "block": 2}
 # Patterns that must never run without explicit refusal (high-danger / secrets).
 _BLOCK_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bshift\+(del|delete)\b", re.I), "permanent delete shortcut"),
+    (re.compile(r"\b(cmd|command)\+(shift|alt|option|opt)\+(.*\+)?(backspace|delete|del)\b", re.I),
+     "permanent delete shortcut"),  # a Mac: empty the Bin, or delete without it
     (re.compile(r"\b(permanently\s+delete|empty\s+(the\s+)?(recycle\s+bin|trash)|format\s+drive|erase\s+disk)\b", re.I),
      "permanent deletion or disk erase"),
     (re.compile(r"\b(password|passcode|cvv|card\s+number|bank\s+account|one[- ]time\s+code|otp)\b", re.I),
@@ -38,8 +40,8 @@ _ASK_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 _RISKY_KEYS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"^(alt\+f4|ctrl\+w|ctrl\+shift\+del(ete)?)$", re.I), "closes or clears data"),
-    (re.compile(r"^(del|delete)$", re.I), "presses Delete"),
+    (re.compile(r"^(alt\+f4|(ctrl|cmd|command)\+[wq]|ctrl\+shift\+del(ete)?)$", re.I), "closes or clears data"),
+    (re.compile(r"^((cmd|command)\+)?(del|delete)$|^(cmd|command)\+backspace$", re.I), "presses Delete"),
 )
 
 _GUARD_PROMPT = (

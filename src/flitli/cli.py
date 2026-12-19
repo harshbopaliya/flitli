@@ -293,7 +293,10 @@ def cmd_doctor(args) -> int:
         import mss  # noqa: F401
         import PIL  # noqa: F401
 
-        print("Screen agent support: yes")
+        from .screen.setup import problem
+
+        why = problem()
+        print("Screen agent support: " + (f"not yet: {why}" if why else "yes"))
     except ImportError:
         print('Screen agent support: no (pip install -e ".[screen]")')
     try:
