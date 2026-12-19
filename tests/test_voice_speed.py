@@ -41,9 +41,11 @@ def test_silence_wait_is_configurable(monkeypatch):
 
 def test_vad_reports_start_and_one_early_look_per_pause():
     vad = mic.Vad(early_s=0.3, early_max=2)
-    events = [vad.feed(lvl, t) for lvl, t in [(0.0, 0.0), (0.5, 0.1), (0.5, 0.2), (0.0, 0.3), (0.0, 0.6),
-                                              (0.0, 0.7), (0.5, 0.8), (0.0, 1.2), (0.5, 1.3), (0.0, 2.0)]]
-    assert events == ["", "start", "", "", "pause", "", "", "pause", "", ""]  # at most two looks
+    audio = quiet(0.3) + tone(0.4) + quiet(0.5) + tone(0.3) + quiet(0.5) + tone(0.3) + quiet(0.5)
+    block = RATE // 20 * 2  # 50 ms, as the microphone sends it
+    events = [vad.feed(audio[i : i + block]) for i in range(0, len(audio), block)]
+    assert [e for e in events if e] == ["start", "pause", "pause"]  # at most two looks
+    assert events.index("pause") == 19  # the block ending at 1.0 s: 0.3 s after the speech ended at 0.7 s
 
 
 def test_trailing_silence_and_speech():
