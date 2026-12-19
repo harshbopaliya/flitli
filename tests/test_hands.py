@@ -142,11 +142,21 @@ def _dated(path, day):
     return str(path)
 
 
+_TICKS = iter(range(1, 1_000_000))
+
+
 def _tick(folder):
+    """Move a folder's modified time forward so the index sees a change.
+
+    Each call moves further than the last (3 s, 6 s, 9 s, ...) and uses whole
+    nanoseconds. Windows records file times in steps of about 15 ms, so a rename
+    right after a tick can give the folder the same base time as before; a fixed
+    +3 s would then repeat the previous stamp and the index would skip the rescan.
+    """
     import os
 
-    t = folder.stat().st_mtime + 3
-    os.utime(folder, (t, t))
+    t = folder.stat().st_mtime_ns + next(_TICKS) * 3_000_000_000
+    os.utime(folder, ns=(t, t))
 
 
 def test_filetree_find_date_and_type_filters(tmp_path):
