@@ -409,7 +409,12 @@ class Live:
             language = "en" if self.cfg.translate == "no" else language or languages.guess(text)
             self._do(text, language)
         except Exception as exc:  # the bar shows a plain line, never a traceback
-            self.post(("state", "error", "Something went wrong", friendly(exc)))
+            detail = friendly(exc)
+            from .hands.checkpoint import latest
+
+            if latest(self.cfg.data_dir) is not None:
+                detail += " Progress is saved: say \"continue\" to pick it up."
+            self.post(("state", "error", "Something went wrong", detail))
         finally:
             self.post = post
             turn.end = time.perf_counter()
@@ -462,6 +467,15 @@ class Live:
                 self.turn.what = "reflex"
             return
         said, pointed, self._pointed = task, self._pointed, None
+        from .hands.checkpoint import is_continue, latest
+
+        if is_continue(task):  # "continue": the task a dropped connection stopped (#90)
+            saved = latest(self.cfg.data_dir)
+            if saved is not None:
+                if self.turn is not None:
+                    self.turn.what = "agent"
+                self._run_doer(saved.task, language, None, checkpoint=saved)
+                return
         lanes = None
         if self.lanes_on:
             lanes = self._lanes_for(language)
@@ -487,7 +501,8 @@ class Live:
         task = with_pointed(task, pointed, said)  # "isko PDF bana do": what the pointer was on (#3)
         self._run_doer(task, language, lanes, lanes.started_id if lanes is not None else "")
 
-    def _run_doer(self, task: str, language: str, lanes, task_id: str = "", background: bool = False) -> None:
+    def _run_doer(self, task: str, language: str, lanes, task_id: str = "", background: bool = False,
+                  checkpoint=None) -> None:
         """Run Flitli's agent on `task`. In the foreground it owns the reply,
         the microphone and Esc; a background task (#131, started while another
         ran) only shows its steps, waits for the screen lock, and its finish is
@@ -601,7 +616,7 @@ class Live:
                         language=replies.model_language, cwd=self.cwd, max_turns=self.cfg.max_turns,
                         camera=self.camera,
                         own_words=(lambda: lanes.own_words(task_id)) if lanes is not None else None,
-                        instructions=self._standing())
+                        instructions=self._standing(), checkpoint=checkpoint or self._new_checkpoint())
         if background:
             self._background_run(agent, task, lanes, task_id)
             return
@@ -762,6 +777,11 @@ class Live:
                 self._speak_plain(text, lang)
 
         threading.Thread(target=self._quietly, args=(speak,), daemon=True).start()
+
+    def _new_checkpoint(self):
+        from .hands.checkpoint import Checkpoint
+
+        return Checkpoint.new(self.cfg.data_dir)
 
     def _standing(self) -> str:
         """Your standing instructions (#132), read for each task so an edit counts at once."""
