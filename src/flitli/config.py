@@ -26,7 +26,7 @@ from __future__ import annotations
 import ipaddress
 import os
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -194,6 +194,40 @@ class Config:
     # who translates: "" (Sarvam, as always), gemini, openai or sarvam (vendor or vendor:model),
     # or "no" (--no-translate: you speak English, nothing is translated either way)
     translate: str = ""
+    speed: str = field(default_factory=lambda: constants.SPEED)  # fast, balanced or smart (#130): see SPEED_TABLE
+    prompt_cache: bool = True  # ask providers to reuse the repeated start of each prompt; off to measure the gain
+    hand_set: frozenset = field(default_factory=frozenset, repr=False, compare=False)  # set by hand: wins over speed
+
+    def speed_settings(self) -> "Speed":
+        """What the speed setting sets (balanced for an unknown value)."""
+        return SPEED_TABLE.get(str(self.speed or "").strip().lower(), SPEED_TABLE["balanced"])
+
+    def speed_model(self, vendor: str) -> str:
+        """The brain (and screen reader) for `vendor` at this speed."""
+        return self.speed_settings().models.get(vendor) or VENDORS[vendor].default_model
+
+    def screen_fast_spec(self) -> str:
+        """The small model for routine screen steps: set by hand, else the
+        speed's (fast only, and only when it is smaller than the screen model)."""
+        if self.screen_fast or "screen_fast" in self.hand_set:
+            return self.screen_fast
+        if not self.speed_settings().screen_fast:
+            return ""
+        try:
+            vendor, model = split_spec(self.screen_spec())
+        except ConfigError:
+            return ""
+        fast = constants.SCREEN_FAST_MODELS.get(vendor, "")
+        return f"{vendor}:{fast}" if fast and fast != model else ""
+
+    def with_speed(self, speed: str) -> "Config":
+        """A copy at another speed; what was set by hand stays."""
+        if speed not in SPEED_TABLE:
+            raise ConfigError(f"speed must be one of {', '.join(SPEEDS)}")
+        out = replace(self, speed=speed)
+        if "reasoning" not in self.hand_set:
+            out.reasoning = SPEED_TABLE[speed].reasoning
+        return out
 
     def vendor(self, name: str) -> Vendor:
         name = ALIASES.get(name, name)
@@ -226,7 +260,7 @@ class Config:
             return self.provider
         for name in BRAIN_ORDER:
             if self.api_key(name):
-                return f"{name}:{VENDORS[name].default_model}"
+                return f"{name}:{self.speed_model(name)}"
         raise ConfigError(
             "no model chosen: pass --provider (for example gemini:gemini-3.5-flash or ollama:qwen3), "
             "or set a key such as SARVAM_API_KEY, ANTHROPIC_API_KEY or GEMINI_API_KEY"
@@ -245,10 +279,11 @@ class Config:
             if not self.api_key(name):
                 continue
             v = VENDORS[name]
-            if short and v.fast_model and v.fast_model != v.default_model:
+            model = self.speed_model(name)
+            if short and v.fast_model and v.fast_model != model:
                 specs.append(f"{name}:{v.fast_model}")
-            if v.default_model:
-                specs.append(f"{name}:{v.default_model}")
+            if model:
+                specs.append(f"{name}:{model}")
         if not specs:
             return [self.model_spec()]
         return specs
@@ -261,7 +296,7 @@ class Config:
             return self.screen
         for name in SCREEN_ORDER:
             if self.api_key(name):
-                return f"{name}:{VENDORS[name].default_model}"
+                return f"{name}:{self.speed_model(name)}"
         main = self.model_spec()
         vendor, _ = split_spec(main)
         if self.vendor(vendor).kind in SEEING_KINDS:
@@ -318,11 +353,32 @@ class Config:
 
 FIELDS = (
     "provider", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
-    "private_apps", "screen_debug", "screenshot_format", "barge_in", "stay_connected", "session_idle_s", "lanes",
+    "private_apps", "screen_debug", "screenshot_format", "barge_in", "stay_connected", "session_idle_s", "lanes", "speed", "prompt_cache",
     "show_in_recordings", "voice_layer", "language", "data_dir", "max_turns", "reasoning", "translate",
 )
 
-REASONING_LEVELS = ("off", "low", "medium", "high", "default")  # how much a model thinks: llm/base.py
+REASONING_LEVELS = ("off", "low", "medium", "high", "default")
+
+
+@dataclass(frozen=True)
+class Speed:
+    """What one speed setting sets (#130). Settings given by hand win."""
+
+    name: str
+    models: dict  # vendor -> brain and screen model (constants.SPEED_MODELS); others keep their default
+    reasoning: str  # how much every model thinks first
+    screen_fast: bool  # routine screen steps go to a small model (constants.SCREEN_FAST_MODELS)
+    settle_s: float  # wait after a screen step before the next look
+    quiet_s: float  # the screen counts as settled after this long without change
+    flight: float  # the pointer's flight time, times the usual
+
+
+SPEEDS = ("fast", "balanced", "smart")
+SPEED_TABLE = {
+    "fast": Speed("fast", constants.SPEED_MODELS.get("fast", {}), "off", True, 0.4, 0.2, 0.6),
+    "balanced": Speed("balanced", constants.SPEED_MODELS.get("balanced", {}), "off", False, 0.7, 0.35, 1.0),
+    "smart": Speed("smart", constants.SPEED_MODELS.get("smart", {}), "medium", False, 0.9, 0.5, 1.0),
+}  # how much a model thinks: llm/base.py
 _REASONING_ALIASES = {"none": "off", "no": "off", "false": "off", "0": "off", "disabled": "off",
                       "on": "default", "auto": "default", "provider": "default"}
 _NO_TRANSLATION = ("no", "none", "off", "false", "0", "english")
@@ -371,6 +427,7 @@ def load(path: str | Path | None = None, **overrides) -> Config:
     """Defaults, then the config file, then FLITLI_<FIELD> variables, then
     `overrides` (command-line flags; None means not given)."""
     cfg = Config()
+    hand: set[str] = set()  # settings given by hand win over the speed setting
     file = Path(path or os.environ.get("FLITLI_CONFIG") or DEFAULT_PATH).expanduser()
     if file.is_file():
         try:
@@ -380,6 +437,7 @@ def load(path: str | Path | None = None, **overrides) -> Config:
         for key in FIELDS:
             if key in data:
                 setattr(cfg, key, data[key])
+                hand.add(key)
         urls = data.get("base_urls", {})
         if not isinstance(urls, dict):
             raise ConfigError(f"{file}: base_urls must be a table")
@@ -391,9 +449,24 @@ def load(path: str | Path | None = None, **overrides) -> Config:
         env = os.environ.get(f"FLITLI_{key.upper()}")
         if env:
             setattr(cfg, key, env)
+            hand.add(key)
     for key, value in overrides.items():
         if value is not None:
             setattr(cfg, key, value)
+            hand.add(key)
+    cfg.hand_set = frozenset(hand)
+    cfg.speed = str(cfg.speed or "balanced").strip().lower()
+    if cfg.speed not in SPEED_TABLE:
+        raise ConfigError(f"speed must be one of {', '.join(SPEEDS)}")
+    if "reasoning" not in hand:
+        cfg.reasoning = SPEED_TABLE[cfg.speed].reasoning
+    if isinstance(cfg.prompt_cache, str):
+        low = cfg.prompt_cache.strip().lower()
+        if low not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            raise ConfigError("prompt_cache must be true or false")
+        cfg.prompt_cache = low in {"1", "true", "yes", "on"}
+    else:
+        cfg.prompt_cache = bool(cfg.prompt_cache)
     if isinstance(cfg.screen_guard, str):
         low = cfg.screen_guard.strip().lower()
         if low in {"1", "true", "yes", "on"}:

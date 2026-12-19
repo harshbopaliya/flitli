@@ -16,13 +16,14 @@ from .redact import DEFAULT_PRIVATE_APPS
 
 
 def screen_model(cfg: Config):
-    """The screen agent's model. With `screen_fast` set, a Router: routine
+    """The screen agent's model. With `screen_fast` set (or speed fast), a Router: routine
     steps go to that small fast model, hard ones (screenshots, a bad answer)
     to the screen model."""
     from ..llm import Router, get_model
 
     strong = get_model(cfg.screen_spec(), cfg)
-    fast = get_model(cfg.screen_fast, cfg) if cfg.screen_fast else None
+    fast_spec = cfg.screen_fast_spec()
+    fast = get_model(fast_spec, cfg) if fast_spec else None
     return Router(fast=fast, strong=strong) if fast else strong
 
 
@@ -60,13 +61,14 @@ def make_gui(cfg: Config, language: str, confirm: Callable[[str], bool],
         return unavailable(str(exc))
     except (ImportError, RuntimeError) as exc:
         return unavailable(f'{exc}. Install it with: pip install -e ".[screen]"')
+    pace = cfg.speed_settings()
     agent = ScreenAgent(model, partial(capture.take, fmt=cfg.screenshot_format), control,
                         ScreenHooks(point=point, confirm=confirm, log=log, stopped=stopped, show=show, hold=hold),
                         language=languages.name(language) if language else "English",
-                        watcher=Watcher(fmt=cfg.screenshot_format), reader_factory=Reader, dry_run=dry_run, guard=guard,
+                        watcher=Watcher(fmt=cfg.screenshot_format, quiet_s=pace.quiet_s), reader_factory=Reader, dry_run=dry_run, guard=guard,
                         private_apps=cfg.private_apps or DEFAULT_PRIVATE_APPS,
                         screen_debug=cfg.screen_debug,
                         debug_dir=f"{cfg.data_dir}/debug" if cfg.screen_debug else "",
                         front_title=foreground_title,
-                        hide_overlay=hide_overlay)
+                        hide_overlay=hide_overlay, settle_s=pace.settle_s)
     return agent.run

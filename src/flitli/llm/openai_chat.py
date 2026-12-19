@@ -74,7 +74,7 @@ class OpenAIChat(HTTPModel):
             "stream": True,
             "stream_options": {"include_usage": True},
         }
-        if self.vendor == "openai" and self.base_url.startswith("https://api.openai.com/"):
+        if self.prompt_cache and self.vendor == "openai" and self.base_url.startswith("https://api.openai.com/"):
             # OpenAI caches a repeated prompt start by itself (system prompt first,
             # byte-identical); the key sends calls with the same start to the same cache.
             system = "".join(m.content for m in messages if m.role == "system")

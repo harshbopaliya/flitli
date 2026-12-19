@@ -16,7 +16,7 @@ import json
 import sys
 import tempfile
 import time
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from importlib import resources
 from pathlib import Path
 from statistics import median
@@ -216,11 +216,19 @@ def as_json(rows: list[Row], model_name: str = "", check: ModelCheck | None = No
     return json.dumps(data, ensure_ascii=False)
 
 
-def combos(cfg: Config, providers: list[str] | None, reasonings: list[str] | None) -> list[Config]:
-    """One config per (provider, reasoning) pair to compare."""
-    specs = providers or [cfg.model_spec()]
-    levels = reasonings or [cfg.reasoning]
-    return [replace(cfg, provider=spec, reasoning=level) for spec in specs for level in levels]
+def combos(cfg: Config, providers: list[str] | None, reasonings: list[str] | None,
+           speeds: list[str] | None = None, fill: bool = True) -> list[Config]:
+    """One config per (speed, provider, reasoning) to compare. A speed sets
+    the model and reasoning (config.SPEED_TABLE) unless a provider or
+    reasoning is given too. With `fill`, each config names its model."""
+    out = []
+    for speed in speeds or [None]:
+        base = cfg.with_speed(speed) if speed else cfg
+        for spec in providers or [None]:
+            for level in reasonings or [None]:
+                c = replace(base, provider=spec or (base.model_spec() if fill else base.provider))
+                out.append(replace(c, reasoning=level) if level else c)
+    return out
 
 
 def compare_report(checks: list[ModelCheck], local: list[Row]) -> str:
@@ -306,6 +314,8 @@ class TaskTiming:
     cached_tokens: int = 0
     cost_inr: float | None = 0.0  # None when the model's price is not known
     done: bool = False
+    models: dict = field(default_factory=dict)  # model name -> replies it gave (a router answers with two)
+    cache_hits: int = 0  # replies whose prompt start came from the provider's cache
 
 
 def summarize_tasks(tasks: list[TaskTiming]) -> dict:
@@ -326,7 +336,17 @@ def summarize_tasks(tasks: list[TaskTiming]) -> dict:
         "cached_tokens": sum(t.cached_tokens for t in tasks),
         "cost_inr": round(cost, 6) if cost is not None else None,
         "cost_per_task_inr": round(cost / n, 6) if cost is not None else None,
+        "cache_hits": sum(t.cache_hits for t in tasks),
+        "models": _count_models(tasks),
     }
+
+
+def _count_models(tasks: list[TaskTiming]) -> dict:
+    out: dict = {}
+    for t in tasks:
+        for name, n in t.models.items():
+            out[name] = out.get(name, 0) + n
+    return out
 
 
 def load_tasks(path: str | Path | None = None) -> list[dict]:
@@ -378,6 +398,7 @@ class _TimedProvider:
         self.inner = inner
         self.last_model_s: float = 0.0
         self.calls: list[tuple[float, float]] = []  # (first word s, whole reply s) per call
+        self.answers: list[tuple[str, int]] = []  # (model that answered, cached input tokens) per call
 
     @property
     def name(self) -> str:
@@ -398,6 +419,9 @@ class _TimedProvider:
         finally:
             self.last_model_s = time.perf_counter() - start
             self.calls.append((self.last_model_s if first is None else first, self.last_model_s))
+            active = getattr(self.inner, "last", None) or self.inner  # a router or fallback names who answered
+            usage = getattr(self.inner, "usage", None)
+            self.answers.append((str(getattr(active, "name", "unknown")), int(getattr(usage, "cached_tokens", 0) or 0)))
 
 
 def run_suite(
@@ -542,17 +566,27 @@ def run_suite(
                 cached_tokens=outcome.cached_tokens,
                 cost_inr=outcome.model_cost_inr if (outcome.input_tokens or outcome.output_tokens) else 0.0,
                 done=outcome.done,
+                models=_tally(timed_provider.answers),
+                cache_hits=sum(1 for _, cached in timed_provider.answers if cached > 0),
             ))
 
     return {
         "model": scrub(model_label),
         "reasoning": cfg.reasoning,
+        "speed": cfg.speed,
         "dry_run": dry_run,
         "summary": {**summarize_steps(recorded), **summarize_tasks(task_times)},
         "tasks": [asdict(t) for t in task_times],
         "declined_prompts": declined_prompts,
         "steps": [asdict(s) for s in recorded],
     }
+
+
+def _tally(answers: list[tuple[str, int]]) -> dict:
+    out: dict = {}
+    for name, _ in answers:
+        out[name] = out.get(name, 0) + 1
+    return out
 
 
 def format_bench_table(results: dict) -> str:
@@ -588,18 +622,24 @@ def format_bench_table(results: dict) -> str:
                   f"Tokens: {summary['input_tokens']:,} in / {summary['output_tokens']:,} out  |  "
                   f"Cost: {money(summary['cost_inr'])}" + (f" ({money(summary['cost_per_task_inr'])} per task)"
                                                           if summary['cost_inr'] is not None else "")]
+        if summary.get("models"):
+            lines.append("Answered by: " + ", ".join(f"{name} x{n}" for name, n in summary["models"].items())
+                         + f"  |  Prompt cache hits: {summary.get('cache_hits', 0)} of {summary['model_calls']} replies")
     return "\n".join(lines)
 
 
 def compare_many(runs: list[dict]) -> str:
     """One line per model and reasoning setting, so whole-task speed and cost read side by side."""
-    lines = ["Compare", "", f"  {'Model':<36} {'Reasoning':<9} {'s/task':>8} {'1st word':>9} {'calls':>6} {'tokens/task':>12}  Cost/task"]
+    lines = ["Compare", "", f"  {'Speed':<8} {'Model':<32} {'Reasoning':<9} {'s/task':>8} {'1st word':>9} {'calls':>6} "
+                            f"{'done':>7} {'tokens/task':>12}  Cost/task"]
     for r in runs:
         s_ = r["summary"]
         n = s_.get("tasks") or 1
         tokens = (s_.get("input_tokens", 0) + s_.get("output_tokens", 0)) / n
-        lines.append(f"  {str(r.get('model', ''))[:36]:<36} {r.get('reasoning', ''):<9} {s_.get('median_task_s', 0.0):>7.2f}s "
-                     f"{s_.get('avg_first_word_s', 0.0):>8.2f}s {s_.get('model_calls_per_task', 0):>6g} {tokens:>12,.0f}  "
+        done = f"{s_.get('done', 0)}/{s_.get('tasks', 0)}"
+        lines.append(f"  {r.get('speed', ''):<8} {str(r.get('model', ''))[:32]:<32} {r.get('reasoning', ''):<9} "
+                     f"{s_.get('median_task_s', 0.0):>7.2f}s {s_.get('avg_first_word_s', 0.0):>8.2f}s "
+                     f"{s_.get('model_calls_per_task', 0):>6g} {done:>7} {tokens:>12,.0f}  "
                      f"{money(s_.get('cost_per_task_inr'))}")
     ok = [r for r in runs if r["summary"].get("tasks")]
     if ok:
@@ -636,6 +676,7 @@ def bench_main(
     compare_paths: list[str] | None = None,
     providers: list[str] | None = None,
     reasonings: list[str] | None = None,
+    speeds: list[str] | None = None,
 ) -> int:
     if compare_paths:
         before = json.loads(Path(compare_paths[0]).read_text(encoding="utf-8"))
@@ -643,7 +684,10 @@ def bench_main(
         print(compare_runs(before, after))
         return 0
     tasks = load_tasks(tasks_path)
-    configs = [cfg] if dry_run and not (providers or reasonings) else combos(cfg, providers, reasonings)
+    if dry_run and not (providers or reasonings or speeds):
+        configs = [cfg]
+    else:
+        configs = combos(cfg, providers, reasonings, speeds, fill=not dry_run)
     runs = [run_suite(c, tasks, dry_run=dry_run) for c in configs]
     results: dict = runs[0] if len(runs) == 1 else {"runs": runs}
     if output_path:

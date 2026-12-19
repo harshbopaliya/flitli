@@ -102,6 +102,18 @@ No key yet? `flitli do --provider fake "hi"` runs a scripted demo with no networ
 
 ## Speed and cost
 
+**One speed setting.** `--speed fast`, `balanced` (the default) or `smart` (`speed = "..."` in `config.toml`, or `FLITLI_SPEED`) sets several things at once:
+
+| | fast | balanced | smart |
+|---|---|---|---|
+| Brain and screen model | the vendor's usual one | the vendor's usual one | Claude Sonnet with a Claude key, else the usual one |
+| Thinking first (`reasoning`) | off | off | medium |
+| Routine screen steps | a small model (Gemini 2.5 Flash when Gemini reads the screen) | the screen model | the screen model |
+| Wait after a screen step, screen quiet time | 0.4 s, 0.2 s | 0.7 s, 0.35 s | 0.9 s, 0.5 s |
+| Pointer flight | quicker | normal | normal |
+
+Anything you set by hand (`--provider`, `--screen`, `--reasoning`, `screen_fast`) wins over the speed. The models per vendor are in `SPEED_MODELS` in `src/flitli/constants.py`. `flitli doctor` shows the speed in use, and `flitli bench --speed fast --speed balanced --speed smart` runs the same tasks at each speed and prints time, cost and how many finished, with which model answered each reply and how often the prompt cache was hit. `prompt_cache = false` (or `FLITLI_PROMPT_CACHE=off`) stops asking Claude and OpenAI to reuse the repeated start of each prompt, to measure what the cache saves; Gemini caches by itself either way.
+
 Every model answers with its thinking turned off by default (`reasoning = "off"`): a model that thinks first makes every step wait seconds before its first word, and the thinking is billed as output. Flitli sends each provider its own "no thinking" setting (OpenAI `reasoning_effort: "none"`, Gemini `thinkingLevel: "minimal"`, Claude thinking off and effort `low`, Sarvam, DeepSeek, OpenRouter, Ollama and vLLM their own), and steps down by itself when a model refuses one. A hard task may want more: `--reasoning low`, `medium` or `high`, or `default` to send nothing and let the provider decide (`reasoning = "..."` in `config.toml`, or `FLITLI_REASONING`).
 
 Measure it on your own connection:
@@ -111,6 +123,7 @@ flitli doctor --speed                                     # one short call: firs
 flitli doctor --speed --runs 3 --provider anthropic:claude-haiku-5-5 --provider gemini:gemini-3.5-flash
 flitli doctor --speed --provider openai:gpt-6.1-terra --reasoning off --reasoning default   # thinking on vs off
 flitli bench --provider anthropic:claude-haiku-5-5 --provider anthropic:claude-sonnet-5-5   # whole tasks
+flitli bench --speed fast --speed balanced --speed smart                                  # the three speeds
 ```
 
 `flitli bench` runs a set of real tasks in a temporary folder (risky steps are declined) and shows, per task, the total time, model calls, time to the first word, tokens and cost in rupees, then one line per model and reasoning setting to compare. `--tasks my_tasks.json` uses your own tasks, `--output run.json` saves the numbers, and `flitli bench --compare run1.json run2.json` compares two saved runs. `flitli bench --dry-run` runs the same tasks offline with a scripted model, no key needed.

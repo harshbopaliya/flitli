@@ -215,6 +215,7 @@ class HTTPModel:
     client: httpx.AsyncClient | None = None
     usage: Usage = field(default_factory=Usage)
     reasoning: str = "off"  # one of config.REASONING_LEVELS
+    prompt_cache: bool = True  # ask the provider to reuse the repeated start of the prompt (config prompt_cache)
 
     def __post_init__(self) -> None:
         """Hook for adapters that adjust their URL or model after creation."""

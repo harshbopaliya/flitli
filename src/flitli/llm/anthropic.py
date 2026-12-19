@@ -70,7 +70,7 @@ class Anthropic(HTTPModel):
         if system:
             body["system"] = system
         size = len(system) + sum(len(json.dumps(t["content"])) for t in turns[:-1])
-        if size >= CACHE_MIN_CHARS:
+        if self.prompt_cache and size >= CACHE_MIN_CHARS:
             if system:
                 body["system"] = [{"type": "text", "text": system, "cache_control": CACHE}]
             if len(turns) >= 3:  # the history before the newest turn stays the same next call

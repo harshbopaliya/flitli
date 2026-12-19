@@ -17,8 +17,10 @@ import os
 import sys
 
 from . import __version__, languages
-from .config import REASONING_LEVELS, VENDORS, VOICE_LAYERS, Config, ConfigError, load
+from .config import REASONING_LEVELS, SPEEDS, VENDORS, VOICE_LAYERS, Config, ConfigError, load
 
+SPEED_HELP = ("one setting for speed: fast (quickest replies and screen steps), balanced (default) or smart "
+              "(a stronger model that thinks first); --provider, --screen and --reasoning still win")
 REASONING_HELP = ("how much every model thinks before it answers: off (default: fastest and cheapest), "
                   "low, medium, high, or default (whatever the provider does)")
 TRANSLATE_HELP = ("who translates replies instead of Sarvam: gemini, openai or sarvam, as vendor:model, "
@@ -66,7 +68,7 @@ def _hear(args, cfg: Config) -> tuple[str, str]:
 
 def cmd_do(args) -> int:
     cfg = load(args.config, provider=args.provider, stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
-               screen=args.screen, reasoning=args.reasoning, translate=_translate(args))
+               screen=args.screen, reasoning=args.reasoning, translate=_translate(args), speed=args.speed)
     task = " ".join(args.task).strip()
     if not task and not (args.voice or args.voice_file) and sys.stdin.isatty():
         return interactive(args, cfg)
@@ -204,13 +206,15 @@ def cmd_live(args) -> int:
     cfg = load(args.config, provider=args.provider, stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
                screen=args.screen, barge_in=getattr(args, "barge_in", None),
                stay_connected=getattr(args, "stay_connected", None), lanes=getattr(args, "lanes", None),
-               show_in_recordings=args.show_in_recordings, reasoning=args.reasoning,
+               show_in_recordings=args.show_in_recordings, reasoning=args.reasoning, speed=args.speed,
                translate=_translate(args))
     cfg.model_spec()  # a missing key is reported here, before the window opens
     if cfg.stay_connected:
         cfg.session_layer()  # and a voice layer that can't stay connected
     from .screen.control import dpi_aware
+    from .ui import effects
 
+    effects.FLIGHT_SCALE = cfg.speed_settings().flight  # the pointer's pace at this speed
     dpi_aware()  # before any window: Flitli's windows, screenshots and clicks then share one pixel grid
     cwd = args.cwd or os.path.expanduser("~")
     return overlay.run(lambda post, listen: Live(cfg, post, speak=not args.mute, cwd=cwd, listen=listen,
@@ -312,7 +316,13 @@ def cmd_doctor(args) -> int:
             print(f"\n{label}: {pick()}")
         except ConfigError as exc:
             print(f"\n{label}: not set. {exc}")
-    print(f"\nReasoning (thinking before each answer): {cfg.reasoning}")
+    pace = cfg.speed_settings()
+    fast = cfg.screen_fast_spec() if cfg.speed == "fast" or cfg.screen_fast else ""
+    print(f"\nSpeed: {cfg.speed} (brain and screen as above, reasoning {cfg.reasoning}, "
+          f"small screen model {fast or 'off'}, settle {pace.settle_s:g} s, quiet {pace.quiet_s:g} s, "
+          f"pointer x{pace.flight:g}; change it with --speed fast|balanced|smart)")
+    print(f"Prompt cache: {'on' if cfg.prompt_cache else 'off'}")
+    print(f"Reasoning (thinking before each answer): {cfg.reasoning}")
     print("Translating: " + {"": "Sarvam (speech into English, replies for 9 languages)",
                              "no": "no (English only: nothing is translated)"}.get(
         cfg.translate, f"{cfg.translate} (replies for 9 languages)"))
@@ -377,8 +387,9 @@ def cmd_bench(args) -> int:
 
     providers = args.provider or []
     levels = args.reasoning or []
+    speeds = args.speed or []
     cfg = load(args.config, provider=providers[0] if len(providers) == 1 else None,
-               reasoning=levels[0] if len(levels) == 1 else None)
+               reasoning=levels[0] if len(levels) == 1 else None, speed=speeds[0] if len(speeds) == 1 else None)
     try:
         return bench.bench_main(
             cfg,
@@ -389,6 +400,7 @@ def cmd_bench(args) -> int:
             compare_paths=args.compare,
             providers=providers if len(providers) > 1 else None,
             reasonings=levels if len(levels) > 1 else None,
+            speeds=speeds if len(speeds) > 1 else None,
         )
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -421,6 +433,7 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--speak", action="store_true", help="say replies aloud with the voice layer")
     d.add_argument("--screen", help="model that looks at the screen for gui steps, e.g. anthropic:claude-haiku-5-5")
     d.add_argument("--reasoning", choices=REASONING_LEVELS, help=REASONING_HELP)
+    d.add_argument("--speed", choices=SPEEDS, help=SPEED_HELP)
     d_tr = d.add_mutually_exclusive_group()
     d_tr.add_argument("--translate", help=TRANSLATE_HELP)
     d_tr.add_argument("--no-translate", action="store_true", help=NO_TRANSLATE_HELP)
@@ -437,6 +450,7 @@ def build_parser() -> argparse.ArgumentParser:
     lv = sub.add_parser("live", help="the Flitli icon floats above every app: click it, speak, it does the task")
     lv.add_argument("--provider", help="vendor:model, e.g. anthropic:claude-haiku-5-5")
     lv.add_argument("--reasoning", choices=REASONING_LEVELS, help=REASONING_HELP)
+    lv.add_argument("--speed", choices=SPEEDS, help=SPEED_HELP)
     lv_tr = lv.add_mutually_exclusive_group()
     lv_tr.add_argument("--translate", help=TRANSLATE_HELP)
     lv_tr.add_argument("--no-translate", action="store_true", help=NO_TRANSLATE_HELP)
@@ -501,6 +515,8 @@ def build_parser() -> argparse.ArgumentParser:
     bn.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"), help="compare two saved benchmark JSON files")
     bn.add_argument("--provider", action="append",
                     help="model to benchmark, e.g. anthropic:claude-haiku-5-5; repeat it to compare models on the same tasks")
+    bn.add_argument("--speed", action="append", choices=SPEEDS,
+                    help="fast, balanced or smart; repeat it to compare, e.g. --speed fast --speed balanced --speed smart")
     bn.add_argument("--reasoning", action="append", choices=REASONING_LEVELS,
                     help="how much the model thinks (default off); repeat it to compare, e.g. --reasoning off --reasoning default")
     bn.add_argument("--config", help="config file (default ~/.config/flitli/config.toml)")
