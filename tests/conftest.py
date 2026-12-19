@@ -46,5 +46,7 @@ def clean_env(monkeypatch, tmp_path):
     monkeypatch.delenv("FLITLI_ALWAYS_LISTEN", raising=False)
     # Which thinking step each model accepted is remembered per process; tests start fresh.
     from flitli.llm.base import reset_reasoning_cache
+    from flitli.llm.openai_chat import reset_learned
 
     reset_reasoning_cache()
+    reset_learned()  # and which request fields a server refused (#80)
