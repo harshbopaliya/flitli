@@ -261,13 +261,28 @@ def test_watcher_spots_change_and_settles():
 
 def test_a_step_that_changed_nothing_is_noted():
     c = FakeControl()
+    # done after a no-change step is refused once, so a second done is needed to finish
     model = Fake(replies=[json.dumps({"action": "click", "x": 1, "y": 1, "why": "try"}),
+                          json.dumps({"action": "done", "summary": "ok"}),
                           json.dumps({"action": "done", "summary": "ok"})])
     w = Watcher(frames("black"), fps=50)
     a = ScreenAgent(model, shot, c, ScreenHooks(), watcher=w)
     a.watcher.settle = lambda: True  # the screen is already still
     assert a.run("x") == "ok"
     assert "(the screen did not change)" in model.seen[1][1].content
+
+
+def test_done_on_an_unchanged_screen_is_refused_once():
+    c = FakeControl()
+    model = Fake(replies=[json.dumps({"action": "click", "x": 1, "y": 1, "why": "try"}),
+                          json.dumps({"action": "done", "summary": "ok"}),   # refused: screen unchanged
+                          json.dumps({"action": "done", "summary": "ok"})])  # accepted on the retry
+    w = Watcher(frames("black"), fps=50)  # black, and it stays black: nothing changes
+    a = ScreenAgent(model, shot, c, ScreenHooks(), watcher=w)
+    a.watcher.settle = lambda: True
+    assert a.run("x") == "ok"
+    assert len(model.seen) == 3  # the first done was refused, adding one confirm turn
+    assert any("done not accepted" in m.content for m in model.seen[2])  # the model was told why
 
 
 # ------------------------------------------------------------ show events

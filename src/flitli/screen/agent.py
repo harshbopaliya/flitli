@@ -302,6 +302,11 @@ class ScreenAgent:
     def _signature(self) -> bytes | None:
         return self.watcher.signature() if self.watcher else None
 
+    def _last_step_changed_nothing(self) -> bool:
+        """The cheap hint for the done check: the most recent step left the screen
+        unchanged (the note _step appends when nothing moved)."""
+        return bool(self.done_steps) and self.done_steps[-1].endswith("(the screen did not change)")
+
     def run(self, goal: str) -> str:
         """Work towards `goal`; returns a short result for the main agent.
 
@@ -343,6 +348,7 @@ class ScreenAgent:
         self._want_look = False  # True: send a screenshot next turn (asked for, or a step missed)
         self._asked_open: set[str] = set()  # apps the person was already asked about
         self._gen = 0  # steps done; any step means the controls must be read again
+        self._done_confirmed = False  # done refused once already when the last step changed nothing
         self._numbers = Numbering()  # #numbers that stay the same while the window does
         self._convo: list[Message] | None = None  # the running prompt delta turns add to
         self._told = 0  # how many of done_steps the model has been told about
@@ -410,6 +416,15 @@ class ScreenAgent:
                             if act.action in ("done", "fail") and ran:
                                 break  # finish only after seeing the screen again
                             if act.action == "done":
+                                # Cheap check: if the last step changed nothing, the task may not
+                                # really be finished. Take one fresh look and confirm, once at most.
+                                if not self._done_confirmed and self._last_step_changed_nothing():
+                                    self._done_confirmed = True
+                                    self._want_look = looked = True  # fresh screenshot next turn
+                                    self.done_steps.append("(done not accepted yet: the last step changed nothing; "
+                                                           "look again and confirm the task is really finished)")
+                                    taken.append(data)
+                                    break
                                 if self.dry_run:
                                     return self._finish_dry_run(act.summary or "done")
                                 return act.summary or "done"
