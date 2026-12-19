@@ -73,5 +73,6 @@ def make_gui(cfg: Config, language: str, confirm: Callable[[str], bool],
                         front_title=foreground_title,
                         hide_overlay=hide_overlay, settle_s=pace.settle_s,
                         stream=Stream(fmt=cfg.screenshot_format), front_monitor=front_monitor,
-                        monitor_windows=windows_by_monitor)
+                        monitor_windows=windows_by_monitor,
+                        drag_pause_s=max(0, int(getattr(cfg, "drag_pause_ms", 20))) / 1000)
     return agent.run
