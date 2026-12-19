@@ -93,7 +93,7 @@ flitli live
 
 Install the screen extra once: `pip install -e ".[voice,screen]"`. Then `flitli doctor` says whether the screen agent can run, and what is missing if not.
 
-- **macOS:** the first time, macOS asks to let your terminal (or the app you start Flitli from) control the computer. Allow it in System Settings > Privacy & Security > **Accessibility** (to click, type and read the app's buttons) and **Screen Recording** (for screenshots), then start Flitli again. Shortcuts the model presses use Cmd, and "ctrl s dabao" becomes Cmd+S.
+- **macOS:** the first time, macOS asks to let your terminal (or the app you start Flitli from) control the computer. Allow it in System Settings > Privacy & Security > **Accessibility** (to click, type and read the app's buttons) and **Screen Recording** (for screenshots), then start Flitli again. Shortcuts the model presses use Cmd, and "ctrl s dabao" becomes Cmd+S. Not tried on a real Mac yet: if you have one, [docs/testing-on-macos.md](docs/testing-on-macos.md) has the steps to test it.
 - **Linux:** it needs an X11 session. Wayland does not let one app click or type in another, so on the login screen pick "Ubuntu on Xorg" (or your desktop's "X11" session). It reads apps' controls through AT-SPI, which GNOME, KDE and Xfce already run; if `flitli doctor` says a library is missing, it gives the install command (for example `sudo apt install at-spi2-core libxtst6`). Qt apps may show no controls unless `QT_ACCESSIBILITY=1` is set; for those, Flitli works from screenshots. On Linux the flying pointer is not shown yet; watch the real mouse pointer instead.
 
 Want to see it first, with no keys? `flitli live --demo` plays a scripted tour of the pointer: nothing is clicked or typed.
