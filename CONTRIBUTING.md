@@ -146,6 +146,21 @@ Before you open a PR, run `python -m pytest` and make sure every test passes. Gi
 
 Add an `AppCLI` entry to `CATALOG` in `src/flitli/hands/apps.py`: the name, one line on what its command line is good for, one example, the command names on PATH and the usual install paths per OS. Add its name to `test_app_catalog_lookup` in `tests/test_hands.py`.
 
+To add an app only on your own computer, or to share one as a single file, you don't need to change Flitli at all: put a TOML file with the same fields in `~/.flitli/apps/` (`FLITLI_APPS_DIR` changes the folder), for example `~/.flitli/apps/audacity.toml`:
+
+```toml
+name = "audacity"
+what = "Audio editing: record, cut and export audio"
+example = '--help'
+commands = ["audacity"]
+windows = ['%ProgramFiles%\Audacity\Audacity.exe']
+mac = ["/Applications/Audacity.app/Contents/MacOS/Audacity"]
+linux = ["/usr/bin/audacity"]
+aliases = ["audio-editor"]
+```
+
+`name`, `what`, `example` and either `commands` or an install path are needed. Install paths may use `%VARIABLES%` (Windows), `$HOME` and `~`. A file with a problem is skipped with a message that names it, and a plugin can't replace a built-in app. `flitli doctor` lists your plugin apps.
+
 ## Adding a language feature
 
 Language codes live in `src/flitli/languages.py`. Inside Flitli use ISO codes (`hi`, `ta`, `kok`); convert at the edge (`to_sarvam`, `from_sarvam`). Test with real text in the script of each language you touch.

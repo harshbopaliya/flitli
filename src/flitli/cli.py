@@ -472,6 +472,12 @@ def cmd_doctor(args) -> int:
     print("\nBrowser (agent-browser): " + ("found" if browser.available() else f"not installed. {browser.INSTALL_HINT}"))
     have = apps.installed()
     print("App CLIs found: " + (", ".join(sorted(have)) if have else "none"))
+    plugins, problems = apps.load_plugins()
+    if plugins or problems:  # your own apps (#103)
+        names = [a.name + ("" if a.name in have else " (not found on this computer)") for a in plugins]
+        print(f"App plugins in {apps.plugin_dir()}: " + (", ".join(names) if names else "none loaded"))
+        for problem in problems:
+            print(f"  {problem}")
     try:
         import mss  # noqa: F401
         import PIL  # noqa: F401
