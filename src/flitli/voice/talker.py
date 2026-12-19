@@ -26,7 +26,7 @@ from .. import languages
 from .audio import RATE, resample, seconds
 from .gemini_live import CHUNK as GEMINI_CHUNK
 from .gemini_live import WAIT_S as GEMINI_WAIT_S
-from .gemini_live import GeminiLiveSession, reply_text
+from .gemini_live import GeminiLiveSession, drain, late_transcript, reply_text
 from .openai_live import CHUNK as OPENAI_CHUNK
 from .openai_live import LIVE_RATE
 from .openai_live import WAIT_S as OPENAI_WAIT_S
@@ -93,6 +93,9 @@ class GeminiLiveTalker(GeminiLiveSession):
             reply.extend(reply_text(content))  # the transcript of its spoken reply (#157)
             if content.get("turnComplete"):
                 break
+        if text is None and not heard_text:  # spoken: its transcription can come after the turn (or call)
+            heard_text, code, expired = await late_transcript(ws)
+            self.expired = self.expired or expired
         said = text if text is not None else "".join(heard_text).strip()
         language = languages.normalize(code) or languages.normalize(self.language) or languages.guess(said)
         return Heard(said, language, "".join(reply).strip(), calls)
@@ -101,6 +104,7 @@ class GeminiLiveTalker(GeminiLiveSession):
         ws = self._socket()
         if rate != RATE:
             pcm = resample(pcm, rate, RATE)
+        self.expired = await drain(ws) or self.expired  # a late transcription of an earlier turn
         await ws.send(json.dumps({"realtimeInput": {"activityStart": {}}}))
         for i in range(0, len(pcm), GEMINI_CHUNK):
             audio = {"data": base64.b64encode(pcm[i:i + GEMINI_CHUNK]).decode(), "mimeType": f"audio/pcm;rate={RATE}"}
@@ -110,12 +114,15 @@ class GeminiLiveTalker(GeminiLiveSession):
         return await self._collect()
 
     async def say(self, text: str):
+        ws = self._socket()
+        self.expired = await drain(ws) or self.expired
         turn = {"turns": [{"role": "user", "parts": [{"text": text}]}], "turnComplete": True}
-        await self._socket().send(json.dumps({"clientContent": turn}))
+        await ws.send(json.dumps({"clientContent": turn}))
         return await self._collect(text)
 
     async def results(self, pairs, images=()):
         ws = self._socket()
+        self.expired = await drain(ws) or self.expired
         if images:  # the webcam frame goes in first, so the model sees it when it answers the call
             parts = [{"inlineData": {"mimeType": _jpeg(img), "data": base64.b64encode(img).decode()}} for img in images]
             parts.append({"text": "[camera] the webcam picture the user asked you to look at"})

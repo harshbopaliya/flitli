@@ -63,7 +63,7 @@ class DemoLive:
     def busy(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
-    def start_audio(self, pcm: bytes, rate: int) -> None:
+    def start_audio(self, pcm: bytes, rate: int, by_ear: bool = False) -> None:
         self._start()
 
     def start_text(self, text: str) -> None:

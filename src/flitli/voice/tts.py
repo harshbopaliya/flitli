@@ -181,7 +181,11 @@ def say(text: str, language: str, config, stop: threading.Event | None = None, e
 
     With `stop`, it stops within one short chunk once `stop` is set, even
     mid-sentence, and makes no more audio. `echo` (a barge.Echo) is told what
-    is played, so the microphone can tell the person from the reply."""
+    is played, so the microphone can tell the person from the reply.
+    A full path is said by its short name (#166); the screen keeps the path."""
+    from .spoken_paths import speakable
+
+    text = speakable(text)
     parts = sentences(text)
     heard: list[str] = []
     if not parts:

@@ -569,7 +569,7 @@ class Overlay:  # pragma: no cover - a window
         """A spoken task from the always-on microphone: the same as a click, then a pause."""
         if self.live.busy or self.recorder is not None or not self.always_listen:
             return  # something else started meanwhile
-        self.live.start_audio(pcm, RATE)
+        self.live.start_audio(pcm, RATE, by_ear=True)
         self.last_work = time.monotonic()
         self._set("hearing")
 
