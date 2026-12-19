@@ -118,6 +118,10 @@ def run_task(args, cfg: Config, task: str) -> int:
         language = heard or language
         print(f"You said: {task}")
     language = "en" if cfg.translate == "no" else language or languages.guess(task)
+    from .hands.journal import is_undo
+
+    if is_undo(task):  # "undo", "wapas karo": the last task's file changes (#15)
+        return undo_last(cfg)
     if getattr(args, "pointed", None) is not None:
         from .screen.pointing import with_pointed
 
@@ -159,6 +163,7 @@ def run_task(args, cfg: Config, task: str) -> int:
     browser_profile = bool(getattr(args, "browser_profile", False)) or os.environ.get("FLITLI_BROWSER_PROFILE", "") == "1"
     browser_cdp = (getattr(args, "browser_cdp", None) or os.environ.get("FLITLI_BROWSER_CDP", "") or "").strip()
     from .hands.checkpoint import Checkpoint, is_continue, latest
+    from .hands.journal import Journal
 
     checkpoint = latest(cfg.data_dir) if is_continue(task) else None
     if checkpoint is not None:  # "continue": the task a dropped connection stopped (#90)
@@ -170,7 +175,8 @@ def run_task(args, cfg: Config, task: str) -> int:
     agent = DoAgent(model, Hooks(confirm=confirm, say=say, log=log, gui=gui), cfg.data_dir, language=replies.model_language,
                     cwd=args.cwd or os.getcwd(), max_turns=cfg.max_turns,
                     browser_profile=browser_profile, browser_cdp=browser_cdp, camera=make_camera(cfg),
-                    instructions=standing.text, checkpoint=checkpoint or Checkpoint.new(cfg.data_dir))
+                    instructions=standing.text, checkpoint=checkpoint or Checkpoint.new(cfg.data_dir),
+                    journal=Journal(cfg.data_dir))
     print(f"Model: {model.name}" + (f"  |  Language: {languages.name(language)}" if language else ""), flush=True)
     try:
         outcome = asyncio.run(agent.run(task))
@@ -261,6 +267,37 @@ def cmd_live(args) -> int:
     return overlay.run(lambda post, listen: Live(cfg, post, speak=not args.mute, cwd=cwd, listen=listen,
                                                  screen=not args.no_screen, dry_run=bool(getattr(args, "dry_run", False)),
                                                  lanes=cfg.lanes))
+
+
+def undo_last(cfg: Config, yes: bool = False, ask=None) -> int:
+    """flitli undo (#15): put back what the last task changed in your folders."""
+    from .hands import journal
+
+    j = journal.last(cfg.data_dir)
+    if j is None:
+        print("Nothing to undo: no task has changed your files since the last undo.")
+        return 0
+    print(f"The last task: {j.task.splitlines()[0][:100] if j.task else '(no text)'}")
+    for c in j.changes:
+        print(f"  - {journal.describe(c)}")
+    if not yes:
+        ask = ask or (lambda q: languages.is_yes(input(f"? {q} [y/N] ")))
+        try:
+            if not ask(f"Undo these {len(j.changes)} changes?"):
+                print("Nothing was changed.")
+                return 1
+        except EOFError:
+            print("Nothing was changed.")
+            return 1
+    print("Undoing, newest first:")
+    for c, what, why in journal.undo(j):
+        print(f"  {what}: {journal.describe(c)}" + (f" ({why})" if why else ""))
+    print(f"New files and anything replaced are kept in Flitli's bin for 30 days: {j.folder / 'bin'}")
+    return 0
+
+
+def cmd_undo(args) -> int:
+    return undo_last(load(args.config), yes=args.yes)
 
 
 def cmd_audit(args) -> int:
@@ -562,6 +599,11 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--demo", action="store_true", help="show the pointer on a scripted tour: no model, no keys, nothing is clicked or typed")
     lv.add_argument("--config", help="config file (default ~/.config/flitli/config.toml)")
     lv.set_defaults(func=cmd_live)
+
+    und = sub.add_parser("undo", help="put back the files the last task created, moved, renamed, replaced or deleted")
+    und.add_argument("--yes", action="store_true", help="don't ask first")
+    und.add_argument("--config")
+    und.set_defaults(func=cmd_undo)
 
     aud = sub.add_parser("audit", help="list the last task's screen steps; --undo reverses what it can")
     aud.add_argument("--undo", action="store_true", help="reverse the reversible steps, newest first, and say what stayed")

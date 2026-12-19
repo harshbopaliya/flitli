@@ -12,6 +12,7 @@ back to the model next turn, until it writes `done`. Actions, cheapest first:
     gui "goal"               a step only the screen can do: the screen agent looks and clicks
     camera "what to look at" one webcam frame, when the camera is on and the person asked (#129)
     wait "what for"          the next step needs a slow app: wait for its window to change (#131)
+    trash "path"             delete a file or folder into Flitli's bin, so flitli undo can bring it back (#15)
     ask "question"           ask the user yes/no before anything irreversible
     say "text"               tell the user something, in their language
     done "summary"           finish, with a short summary in the user's language
@@ -33,7 +34,7 @@ from ..llm.pricing import cost_inr, stt_cost_inr, translate_cost_inr, tts_cost_i
 from . import apps, browser, shell
 from .filetree import FileTree, user_folders
 
-VERBS = ("run", "write", "app", "browser", "find", "tree", "gui", "camera", "wait", "ask", "say", "done")
+VERBS = ("run", "write", "app", "browser", "find", "tree", "gui", "camera", "wait", "trash", "ask", "say", "done")
 MAX_TURNS = 15
 MAX_ACTIONS_PER_TURN = 8
 # Room for a whole program in one reply (a small game is ~3,000 tokens).
@@ -321,6 +322,8 @@ Write actions, one per line, and nothing else. Use the first one that can do the
                            browser open URL | browser snapshot -i | browser click @e1 | browser fill @e2 "text"
                            | browser press Enter | browser get url | browser get text @e3 | browser close
                            After open or click, take a new snapshot before using refs again.
+  trash "path"             delete a file or folder: it goes to Flitli's bin, so the user can undo it. Use this,
+                           never rm, del or Remove-Item, and ask first as for any delete.
   find "words or *.ext"    search by name, or use "photos from yesterday" or "PDFs from last week".
   tree "folder"            list a folder from the index.
   gui "goal"               {GUI_ON if has_screen else GUI_OFF}
@@ -357,7 +360,8 @@ class DoAgent:
     def __init__(self, provider, hooks: Hooks, data_dir: str, language: str = "", cwd: str | None = None,
                  max_turns: int = MAX_TURNS, tree: FileTree | None = None,
                  browser_profile: bool = False, browser_cdp: str = "", camera=None,
-                 own_words: Callable[[], str] | None = None, instructions: str = "", checkpoint=None):
+                 own_words: Callable[[], str] | None = None, instructions: str = "", checkpoint=None,
+                 journal=None):
         self.provider = provider
         self.hooks = hooks
         self.language = language
@@ -376,6 +380,9 @@ class DoAgent:
         self.instructions = instructions  # the person's standing instructions (#132), never a safety switch
         # a checkpoint.Checkpoint: progress saved after each turn, so a dropped connection can resume (#90)
         self.checkpoint = checkpoint
+        # a journal.Journal: what the task created, moved, replaced or binned, for flitli undo (#15)
+        self.journal = journal
+        self.data_dir = data_dir
         self._frames: list[bytes] = []  # webcam frames for the next results message, sent once
 
     def execute(self, action: Action) -> str | None:
@@ -423,6 +430,8 @@ class DoAgent:
             return result
         if verb == "camera":
             return self.look(arg)
+        if verb == "trash":
+            return self.trash(arg)
         if verb == "wait":
             if self.hooks.wait is None:
                 return "nothing to wait with here; take the next step, or tell the user to come back later."
@@ -460,6 +469,26 @@ class DoAgent:
         return (f"one webcam picture is attached to these results ({len(frame) // 1024} KB), to look for: "
                 f"{what or 'what the user asked'}. You see it this once; answer from it.")
 
+    def trash(self, path: str) -> str:
+        """Delete into Flitli's bin (kept 30 days) after the person's yes."""
+        from .journal import Journal
+
+        if not path:
+            return 'trash needs a path: trash "folder/file.txt"'
+        target = Path(path).expanduser()
+        if not target.is_absolute():
+            target = Path(self.cwd) / target
+        if not target.exists():
+            return f"{target} does not exist"
+        if not self.hooks.confirm(f"Delete {target}? It goes to Flitli's bin, so you can undo it."):
+            return "the user said no; nothing was deleted."
+        if self.journal is None:
+            self.journal = Journal(self.data_dir)
+        try:
+            return self.journal.trash(target)
+        except OSError as exc:
+            return f"could not move {target} to the bin: {exc}"
+
     def write(self, path: str, content: str) -> str:
         if not path:
             return 'write needs a path: write "folder/file.py" <<EOF'
@@ -471,6 +500,8 @@ class DoAgent:
         if target.exists() and not self.hooks.confirm(f"Replace the file {target}?"):
             return "the user said no; the file was not changed."
         try:
+            if self.journal is not None and target.exists():
+                self.journal.before_overwrite(target)  # flitli undo puts the old one back (#15)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8", newline="")
         except OSError as exc:
@@ -497,12 +528,20 @@ class DoAgent:
         import asyncio
 
         cp = self.checkpoint
+        if self.journal is not None:
+            self.journal.begin(task, self.cwd)  # lists the folders while the model plans the first step
         try:
             out = await self._run(task)
         except asyncio.CancelledError:  # stopped by the person
             if cp is not None:
                 cp.delete()
             raise
+        finally:
+            if self.journal is not None:  # what changed, for flitli undo, however the task ended
+                try:
+                    await asyncio.to_thread(self.journal.finish)
+                except Exception:
+                    pass
         if cp is not None:
             cp.delete()
         return out
@@ -610,6 +649,8 @@ class DoAgent:
                 self.hooks.progress(len(out.steps) + 1, len(out.steps) + len(actions) - i + 1)
                 self.hooks.log(action.raw)
                 out.steps.append(action.raw)
+                if self.journal is not None:
+                    self.journal.ready()  # the folders are listed before anything changes
                 if cp is not None and action.verb != "done":
                     cp.start(action.raw)
                 result = self.execute(action)
