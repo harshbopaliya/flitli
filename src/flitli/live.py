@@ -461,7 +461,8 @@ class Live:
 
             gui = make_gui(self.cfg, replies.model_language, confirm, log=screen_log, point=self._point,
                            stopped=self._stopped.is_set, show=lambda e: self.post(("show", e)),
-                           dry_run=self.dry_run, hold=self._hold if link is not None else (lambda: False))
+                           dry_run=self.dry_run, hold=self._hold if link is not None else (lambda: False),
+                           hide_overlay=self._hide_overlay if self.cfg.show_in_recordings else None)
         hooks = Hooks(confirm=confirm, say=say, log=log, gui=gui, stopped=self._stopped.is_set)
         if link is not None:
             hooks.interject, hooks.note = self._interject, link.note
@@ -589,6 +590,14 @@ class Live:
             pass
         finally:
             self._hush = None
+
+    def _hide_overlay(self, hidden: bool) -> None:
+        """Ask the overlay to withdraw (or restore) its windows around the
+        model's screenshot, so it stays out of that shot even when
+        show_in_recordings keeps it visible to screen recorders."""
+        done = threading.Event()
+        self.post(("hide_overlay", hidden, done))
+        done.wait(1.0)
 
     def _point(self, x: int, y: int, why: str) -> None:
         """Show the next spot on screen (the window flies the butterfly there)

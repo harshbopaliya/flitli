@@ -188,6 +188,7 @@ class Config:
     barge_in: bool = True  # in flitli live, talking over a spoken reply stops it and starts a new task
     stay_connected: bool = False  # in flitli live, one voice session stays open for the whole task (#48)
     session_idle_s: float = 120.0  # with stay_connected: close the session after this long with nobody speaking
+    show_in_recordings: bool = False  # let the live overlay appear in screen recordings; off by default
 
     def vendor(self, name: str) -> Vendor:
         name = ALIASES.get(name, name)
@@ -313,7 +314,7 @@ class Config:
 FIELDS = (
     "provider", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
     "private_apps", "screen_debug", "screenshot_format", "barge_in", "stay_connected", "session_idle_s",
-    "voice_layer", "language", "data_dir", "max_turns",
+    "show_in_recordings", "voice_layer", "language", "data_dir", "max_turns",
 )
 
 ENV_FILES = (Path(".env"), Path.home() / ".config" / "flitli" / ".env")
@@ -425,6 +426,10 @@ def load(path: str | Path | None = None, **overrides) -> Config:
     if fmt not in SCREENSHOT_FORMATS:
         raise ConfigError("screenshot_format must be jpeg or png")
     cfg.screenshot_format = fmt
+    if isinstance(cfg.show_in_recordings, str):
+        cfg.show_in_recordings = cfg.show_in_recordings.strip().lower() in {"1", "true", "yes", "on"}
+    else:
+        cfg.show_in_recordings = bool(cfg.show_in_recordings)
     try:
         cfg.max_turns = int(cfg.max_turns)
     except (TypeError, ValueError):

@@ -31,7 +31,8 @@ def make_gui(cfg: Config, language: str, confirm: Callable[[str], bool],
              point: Callable[[int, int, str], None] = lambda x, y, why: None,
              stopped: Callable[[], bool] = lambda: False,
              show: Callable[[dict], None] = lambda e: None,
-             dry_run: bool = False, hold: Callable[[], bool] = lambda: False) -> Callable[[str], str]:
+             dry_run: bool = False, hold: Callable[[], bool] = lambda: False,
+             hide_overlay: Callable[[bool], None] | None = None) -> Callable[[str], str]:
     """A function goal -> result text, for Hooks.gui. It never raises: when
     the screen agent can't run, the result says why, so the main agent can
     tell the person (in their language) or find another way."""
@@ -66,5 +67,6 @@ def make_gui(cfg: Config, language: str, confirm: Callable[[str], bool],
                         private_apps=cfg.private_apps or DEFAULT_PRIVATE_APPS,
                         screen_debug=cfg.screen_debug,
                         debug_dir=f"{cfg.data_dir}/debug" if cfg.screen_debug else "",
-                        front_title=foreground_title)
+                        front_title=foreground_title,
+                        hide_overlay=hide_overlay)
     return agent.run

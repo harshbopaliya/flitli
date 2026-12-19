@@ -43,6 +43,7 @@ MAX_STEPS = 25
 TIMING = os.environ.get("FLITLI_TIMING") == "1"  # print where each screen turn's time goes
 MAX_BATCH = 6  # most steps run from one answer before looking again
 SETTLE_S = 0.7  # let the app redraw before the next look
+OVERLAY_HIDE_SETTLE_S = 0.08  # after hiding the overlay (show_in_recordings), let the screen repaint before the shot
 TAKEOVER_PX = 40  # the pointer moved this far from where the agent left it: the person took over
 ACTIONS = ("click", "double_click", "right_click", "type", "key", "scroll", "wait", "look", "focus", "open", "done", "fail")
 POINTED = ("click", "double_click", "right_click", "scroll")
@@ -230,6 +231,7 @@ class ScreenAgent:
     screen_input_tokens: int = 0  # the screen model's tokens over all gui calls in one task
     screen_output_tokens: int = 0
     screen_model_name: str = ""  # vendor:model last used by the screen model, for pricing
+    hide_overlay: Callable[[bool], None] | None = None  # withdraw the overlay around each model screenshot (show_in_recordings)
 
     def _tally_screen_usage(self) -> None:
         """Add this turn's screen-model tokens to the task totals. The adapters
@@ -270,12 +272,23 @@ class ScreenAgent:
 
     def _look(self, picture: bool = True, redact_boxes: list | None = None):
         try:
-            if self.watcher:
-                # no encode when no picture is sent; password boxes are blacked out before encoding
-                shot = (self.watcher.look(encode=picture, redact_boxes=redact_boxes) if redact_boxes
-                        else self.watcher.look(encode=picture))
-            else:
-                shot = self.take_shot() if picture else Shot(b"", 0, 0, 1.0)
+            # With show_in_recordings on, the overlay is visible to capture; hide
+            # it just for the model's own screenshot so the model never sees it.
+            hide = self.hide_overlay if (picture and self.hide_overlay is not None) else None
+            if hide is not None:
+                hide(True)
+                time.sleep(OVERLAY_HIDE_SETTLE_S)  # let the screen repaint where the overlay was
+            try:
+                if self.watcher:
+                    # When the overlay was just hidden, grab a fresh frame: the watcher's
+                    # background thread holds a frame captured before the hide, which still
+                    # has the overlay in it. password boxes are blacked out before encoding.
+                    shot = self.watcher.look(encode=picture, redact_boxes=redact_boxes, fresh=hide is not None)
+                else:
+                    shot = self.take_shot() if picture else Shot(b"", 0, 0, 1.0)
+            finally:
+                if hide is not None:
+                    hide(False)
             return shot if shot is not None else Shot(b"", 0, 0, 1.0)
         except Exception:
             return Shot(b"", 0, 0, 1.0)

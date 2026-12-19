@@ -188,7 +188,8 @@ def cmd_live(args) -> int:
 
     cfg = load(args.config, provider=args.provider, stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
                screen=args.screen, barge_in=getattr(args, "barge_in", None),
-               stay_connected=getattr(args, "stay_connected", None))
+               stay_connected=getattr(args, "stay_connected", None),
+               show_in_recordings=args.show_in_recordings)
     cfg.model_spec()  # a missing key is reported here, before the window opens
     if cfg.stay_connected:
         cfg.session_layer()  # and a voice layer that can't stay connected
@@ -413,6 +414,7 @@ def build_parser() -> argparse.ArgumentParser:
                          "ask what it is doing or say ruko/stop mid-task")
     lv.add_argument("--screen", help="model that looks at the screen, e.g. anthropic:claude-sonnet-5-5 (default: Claude or Gemini)")
     lv.add_argument("--no-screen", action="store_true", help="never use the mouse and keyboard; commands and browser only")
+    lv.add_argument("--show-in-recordings", action="store_true", default=None, help="let the Flitli overlay appear in screen recordings; it stays out of the model's own screenshots")
     lv.add_argument("--dry-run", action="store_true", help="plan and highlight screen steps without clicking or typing")
     lv.add_argument("--demo", action="store_true", help="show the pointer on a scripted tour: no model, no keys, nothing is clicked or typed")
     lv.add_argument("--config", help="config file (default ~/.config/flitli/config.toml)")
