@@ -36,7 +36,8 @@ It works with any AI model: Claude (the default, `claude-haiku-5-5`, the fastest
 | See what it does: pink arrow with a flying butterfly, sparkles and click ripples, letter-by-letter typing, step captions, glowing screen edge | preview |
 | Instant commands with no model call ("scroll down", "ctrl s dabao") | preview |
 | Choice of voice layer: Sarvam, Gemini Live or OpenAI live | preview |
-| A one-click app with a mic button | [on the roadmap](https://github.com/harshbopaliya/flitli/issues/23) |
+| Always listening, answers within a second while it works (Skydive speed) | [on the roadmap](ROADMAP.md) |
+| A one-click installer | [on the roadmap](https://github.com/harshbopaliya/flitli/issues/5) |
 
 ## Quick start
 
@@ -244,16 +245,17 @@ tests/            offline tests: python -m pytest
 
 ## Roadmap and open issues
 
-The full plan, with the state of each issue and what "finished" means, is in **[ROADMAP.md](ROADMAP.md)**. In short:
+The full plan, with how each moment of OpenAI's Skydive demo maps to Flitli and what "finished" means, is in **[ROADMAP.md](ROADMAP.md)**. In short:
 
-| Stage | What you get |
+| Phase | What you get |
 |---|---|
-| 0. Finish what is open | Open pull requests and known bugs |
-| 1. Fast and dependable (v0.4) | First step in under 2 seconds, and a real-world test suite |
-| 2. Talk to it like a person (v0.5) | Interrupt, correct and question Flitli while it works |
-| 3. Safe enough to trust (v0.6) | Pause and stop, a list of steps, undo, full cost |
-| 4. Anyone can install it (v0.7) | One-click installer, setup in your language, voice-only use |
-| 5. More places, more skills | macOS, Linux, Android, offline speech, guide mode |
+| 0. Finish what is open | Open pull requests reviewed and merged |
+| 1. Answer in a second, act at once | A fast talker in front, the agent working behind it, instant window moves on every monitor |
+| 2. Every language, always listening | Talk in any of the 22 languages and hear the answer in it |
+| 3. See every screen without asking | Changed-frame screen stream, drag and drop, webcam on request |
+| 4. One place to set speed and preferences | Fast, balanced or smart, and your own standing instructions |
+| 5. Long tasks that stay safe | Checks, two tasks at once, resume, stop bar, undo |
+| 6. Any model, any computer | More providers, macOS, Linux, installers |
 
 Comment on the matching [GitHub issue](https://github.com/harshbopaliya/flitli/issues) before you start, so two people do not build the same thing.
 
