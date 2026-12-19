@@ -50,3 +50,6 @@ def clean_env(monkeypatch, tmp_path):
 
     reset_reasoning_cache()
     reset_learned()  # and which request fields a server refused (#80)
+    from flitli.hands.apps import forget_installed
+
+    forget_installed()  # and the apps found on this computer (#170)
