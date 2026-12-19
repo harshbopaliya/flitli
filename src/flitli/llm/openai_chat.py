@@ -7,9 +7,48 @@ Bedrock's OpenAI endpoint, and local servers such as Ollama and LM Studio."""
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import AsyncIterator
 
 from .base import HTTPModel, Message, ModelError, b64, image_mime, origin
+
+# What a server refused in a request (#80), so the next calls send what it takes:
+# (vendor, base_url, model) -> {"tokens": "max_tokens" | "max_completion_tokens", "temperature": False}
+_learned: dict[tuple, dict] = {}
+TOKEN_FIELDS = ("max_tokens", "max_completion_tokens")
+
+
+_REFUSED = ("unsupported", "not supported", "does not support", "unrecognized", "unknown",
+            "not permitted", "extra inputs", "only the default")
+
+
+def learn(key: tuple, error: str) -> bool:
+    """Read a refused request (HTTP 400/422) and remember what to send instead:
+    OpenAI's "Unsupported parameter: 'max_tokens' ... Use 'max_completion_tokens'
+    instead", a server that knows only max_tokens, or a model that takes only
+    its default temperature. True when something new was learned."""
+    if not error.startswith(("HTTP 400", "HTTP 422")):
+        return False
+    low = error.lower()
+    if not any(word in low for word in _REFUSED):
+        return False  # a value too large, say: sending another name won't help
+    fix = _learned.setdefault(key, {})
+    found = [(m.start(), name) for name in TOKEN_FIELDS for m in [re.search(rf"\b{name}\b", low)] if m]
+    if found:
+        if "tokens" in fix:  # already switched once: this server takes neither name
+            return False
+        refused = min(found)[1]  # the field the message names first is the refused one
+        fix["tokens"] = TOKEN_FIELDS[1 - TOKEN_FIELDS.index(refused)]
+        return True
+    if "temperature" in low and fix.get("temperature", True):
+        fix["temperature"] = False
+        return True
+    return False
+
+
+def reset_learned() -> None:
+    _learned.clear()
+
 
 # OpenAI models that never think: they refuse a reasoning_effort field, so none is sent.
 NO_REASONING_PREFIXES = ("gpt-3", "gpt-4", "chatgpt-4o", "o1-mini", "o1-preview")
@@ -66,14 +105,20 @@ class OpenAIChat(HTTPModel):
         return [{"reasoning_effort": "none"}, {"reasoning_effort": "low"}, {}]
 
     def payload(self, messages: list[Message], max_tokens: int, step: int | None = None) -> dict:
+        fix = _learned.get(self._learn_key(), {})
+        # OpenAI's own API (and Azure's) name the limit max_completion_tokens; newer models
+        # refuse max_tokens (#80). Other servers on this format know only max_tokens.
+        tokens = fix.get("tokens") or ("max_completion_tokens" if self.vendor in ("openai", "azure") else "max_tokens")
         body = {
             "model": self.model,
             "messages": [{"role": m.role, "content": _content(m)} for m in messages],
-            "max_tokens": max_tokens,
+            tokens: max_tokens,
             "temperature": 0.2,
             "stream": True,
             "stream_options": {"include_usage": True},
         }
+        if fix.get("temperature") is False:  # a model that only takes its default temperature
+            del body["temperature"]
         if self.prompt_cache and self.vendor == "openai" and self.base_url.startswith("https://api.openai.com/"):
             # OpenAI caches a repeated prompt start by itself (system prompt first,
             # byte-identical); the key sends calls with the same start to the same cache.
@@ -109,7 +154,26 @@ class OpenAIChat(HTTPModel):
             return [m["id"] for m in models if isinstance(m, dict) and m.get("id")]
         return None
 
+    def _learn_key(self) -> tuple:
+        return (self.vendor, self.base_url, self.model)
+
     async def stream(self, messages: list[Message], max_tokens: int = 1500) -> AsyncIterator[str]:
+        """The reply, streamed. A request field the server refuses (the token
+        limit's name, a temperature) is fixed and the call sent again, before
+        any word arrived, and remembered for the next calls (#80)."""
+        tries = 3  # at most one fix for the token limit's name and one for the temperature
+        for attempt in range(1, tries + 1):
+            started = False
+            try:
+                async for text in self._stream_once(messages, max_tokens):
+                    started = True
+                    yield text
+                return
+            except ModelError as exc:
+                if started or attempt == tries or not learn(self._learn_key(), str(exc)):
+                    raise
+
+    async def _stream_once(self, messages: list[Message], max_tokens: int) -> AsyncIterator[str]:
         if not self.base_url:
             raise ModelError(f"no URL for {self.vendor}: set FLITLI_{self.vendor.upper()}_BASE_URL")
         url = f"{self.base_url}/chat/completions"
