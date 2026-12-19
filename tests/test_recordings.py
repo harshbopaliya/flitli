@@ -112,3 +112,27 @@ def test_look_does_not_hide_when_off_or_no_picture():
                     hide_overlay=lambda hidden: hides.append(hidden))
     b._look(picture=False)
     assert hides == []
+
+
+def test_look_uses_a_fresh_frame_taken_while_overlay_hidden():
+    # The watcher grabs frames on a background thread; its latest frame was taken
+    # before the overlay was hidden, so it still has the overlay in it. _look must
+    # ask for a fresh frame (captured after the hide), not the stale background one.
+    from flitli.screen.agent import ScreenAgent
+
+    state = {"hidden": False}
+
+    class FakeWatcher:
+        def look(self, encode=True, redact_boxes=None, fresh=False):
+            if fresh:  # a frame grabbed now: clean only while the overlay is actually hidden
+                return Shot(b"clean" if state["hidden"] else b"overlay-in-fresh", 10, 10, 1.0)
+            return Shot(b"stale-background-frame", 10, 10, 1.0)  # captured before any hide
+
+    def hide(hidden):
+        state["hidden"] = hidden
+
+    agent = ScreenAgent(model=object(), take_shot=lambda: Shot(b"", 0, 0, 1.0), control=object(),
+                        watcher=FakeWatcher(), hide_overlay=hide)
+    shot = agent._look(picture=True)
+    assert shot.image == b"clean"  # a fresh frame, taken while the overlay was hidden
+    assert state["hidden"] is False  # restored afterwards

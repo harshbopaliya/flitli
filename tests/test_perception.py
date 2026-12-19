@@ -211,7 +211,7 @@ class FakeWatcher:
     def signature(self):
         return b"same"
 
-    def look(self, encode=True):  # no redact_boxes: the agent passes them only when there are some
+    def look(self, encode=True, redact_boxes=None, fresh=False):
         self.encoded.append(encode)
         return Shot(b"\x89PNG" if encode else b"", 1000, 500, 1.0)
 

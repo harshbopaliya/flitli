@@ -130,16 +130,22 @@ class Watcher:
                 with self._new:
                     self._new.wait(min(self.period * 2, end - now))
 
-    def look(self, encode: bool = True, redact_boxes: list[tuple[int, int, int, int]] | None = None) -> Shot:
+    def look(self, encode: bool = True, redact_boxes: list[tuple[int, int, int, int]] | None = None,
+             fresh: bool = False) -> Shot:
         """The newest frame, shrunk and encoded for the model (JPEG unless
         `fmt` is png). `redact_boxes` (screen pixels) are blacked out before
         encoding, so the encoded bytes never hold them. With `encode=False`
         only its size and place (image is empty): enough to map positions,
-        without an encode a text-only turn does not need."""
-        with self._lock:
-            frame = self._frame
-        if frame is None:
-            frame = self.capture()
+        without an encode a text-only turn does not need. With `fresh`, grab a
+        new frame now instead of the background thread's latest, so a caller that
+        just hid an overlay gets a frame taken after the hide, not before it."""
+        if fresh:
+            frame = self.capture()  # taken now, after any overlay was hidden
+        else:
+            with self._lock:
+                frame = self._frame
+            if frame is None:
+                frame = self.capture()
         img, scale = frame.image, 1.0
         if img.width > self.max_width:
             scale = img.width / self.max_width
