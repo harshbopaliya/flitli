@@ -209,6 +209,7 @@ flitli doctor --speed                                     # one short call: firs
 flitli doctor --speed --runs 3 --provider anthropic:claude-haiku-5-5 --provider gemini:gemini-3.5-flash
 flitli doctor --speed --provider openai:gpt-6.1-terra --reasoning off --reasoning default   # thinking on vs off
 flitli doctor --live                                      # try Gemini Live, OpenAI Realtime and Sarvam with one short turn each
+flitli doctor --hear                                      # say one sentence: what each live voice service heard
 flitli bench --provider anthropic:claude-haiku-5-5 --provider anthropic:claude-sonnet-5-5   # whole tasks
 flitli bench --speed fast --speed balanced --speed smart                                  # the three speeds
 ```
