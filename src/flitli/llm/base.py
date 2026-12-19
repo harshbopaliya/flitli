@@ -176,6 +176,33 @@ def origin(url: str) -> str:
     return f"{parts.scheme}://{parts.netloc.decode('ascii')}/"
 
 
+# How much the model may think before it answers: HTTPModel.reasoning, set from
+# config `reasoning` (config.REASONING_LEVELS). "off": as little as the model
+# allows (the default: thinking makes every step wait seconds before the first
+# word and is billed as output); "low", "medium", "high": that much; "default":
+# send nothing and let the provider decide.
+
+# Words that show a 400 is about the thinking fields we added, not the prompt.
+_REASONING_WORDS = ("reasoning", "thinking", "think", "effort", "budget", "chat_template", "output_config",
+                    "between_tools", "minimal")
+# (adapter, vendor, URL, model, level) -> the reasoning step the server accepted
+_accepted_step: dict[tuple, int] = {}
+
+
+def reset_reasoning_cache() -> None:
+    """Forget which reasoning step each model accepted (for tests)."""
+    _accepted_step.clear()
+
+
+def rejects_reasoning(error: str, step: dict) -> bool:
+    """True when `error` is a refused request (HTTP 400/422) that names the
+    thinking fields of `step`, so the next, plainer step is worth a try."""
+    if not step or not error.startswith(("HTTP 400", "HTTP 422")):
+        return False
+    low = error.lower()
+    return any(word in low for word in _REASONING_WORDS) or any(key.lower() in low for key in step)
+
+
 @dataclass
 class HTTPModel:
     """Base for adapters: holds the model name, key, URL and an HTTP client
@@ -187,6 +214,7 @@ class HTTPModel:
     vendor: str = ""
     client: httpx.AsyncClient | None = None
     usage: Usage = field(default_factory=Usage)
+    reasoning: str = "off"  # one of config.REASONING_LEVELS
 
     def __post_init__(self) -> None:
         """Hook for adapters that adjust their URL or model after creation."""
@@ -231,6 +259,45 @@ class HTTPModel:
     async def list_models(self) -> list[str] | None:
         """Model IDs the configured key can access, or None when listing is unsupported."""
         return None
+
+    # ------------------------------------------------------------ reasoning
+    def reasoning_steps(self) -> list[dict]:
+        """The fields that set thinking for `self.reasoning`, best first. When
+        a server refuses one (HTTP 400 naming it), the next is tried; the last
+        is always {} (send nothing). Adapters override this."""
+        return [{}]
+
+    def reasoning_step(self) -> int:
+        """Index of the step to send: the one this model accepted before, else the first."""
+        return min(_accepted_step.get(self._reasoning_key(), 0), len(self.reasoning_steps()) - 1)
+
+    def _reasoning_key(self) -> tuple:
+        return (type(self).__name__, self.vendor, self.base_url, self.model, self.reasoning)
+
+    def apply_reasoning(self, body: dict, step: dict) -> dict:
+        """Put a reasoning step's fields into a request body (top level by default)."""
+        body.update(step)
+        return body
+
+    async def _stream_reasoning(self, url: str, headers: dict[str, str], messages: list["Message"],
+                                max_tokens: int) -> AsyncIterator[dict]:
+        """Stream like _stream_sse, sending the reasoning step this model
+        accepts: a refused step falls back to the next one before anything was
+        said, and the step that worked is remembered for the next calls."""
+        steps = self.reasoning_steps()
+        index = self.reasoning_step()
+        while True:
+            started = False
+            try:
+                async for event in self._stream_sse(url, headers, self.payload(messages, max_tokens, index)):  # type: ignore[attr-defined]
+                    started = True
+                    yield event
+                _accepted_step[self._reasoning_key()] = index
+                return
+            except ModelError as exc:
+                if started or index >= len(steps) - 1 or not rejects_reasoning(str(exc), steps[index]):
+                    raise
+                index += 1
 
     async def _stream_sse(self, url: str, headers: dict[str, str], payload: dict) -> AsyncIterator[dict]:
         """Stream SSE events and enrich HTTP 403 errors with closest available models."""

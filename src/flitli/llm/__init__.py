@@ -5,10 +5,10 @@ from __future__ import annotations
 import asyncio
 import httpx
 
-from ..config import VENDORS, Config, ConfigError, split_spec
+from ..config import REASONING_LEVELS, VENDORS, Config, ConfigError, split_spec
 from .anthropic import Anthropic
 from .azure import Azure
-from .base import ChatModel, Message, ModelError, Usage, closest_model, scrub
+from .base import ChatModel, Message, ModelError, Usage, closest_model, reset_reasoning_cache, scrub
 from .fake import Fake
 from .gemini import Gemini
 from .openai_chat import OpenAIChat
@@ -17,7 +17,7 @@ from .router import FallbackModel, Router
 from .sarvam import Sarvam
 
 __all__ = [
-    "ChatModel", "FallbackModel", "Message", "ModelError", "Router", "Usage",
+    "REASONING_LEVELS", "ChatModel", "FallbackModel", "Message", "ModelError", "Router", "Usage", "reset_reasoning_cache",
     "closest_model", "cost_inr", "format_inr", "get_model", "get_task_model",
     "list_configured_models", "lookup_price",
 ]
@@ -34,7 +34,8 @@ def get_model(spec: str, config: Config, client: httpx.AsyncClient | None = None
     if not model:
         raise ConfigError(f"{spec!r} needs a model name, for example {vendor_name}:<model>")
     cls = ADAPTERS[vendor.kind]
-    return cls(model=model, api_key=config.api_key(vendor_name), base_url=config.base_url(vendor_name), vendor=vendor_name, client=client)
+    return cls(model=model, api_key=config.api_key(vendor_name), base_url=config.base_url(vendor_name), vendor=vendor_name, client=client,
+               reasoning=config.reasoning)
 
 
 def configured_vendors(config: Config, provider: str = "") -> list[str]:
