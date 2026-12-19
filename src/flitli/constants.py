@@ -79,6 +79,11 @@ OPENAI_LIVE_STT_MODEL = "gpt-4o-transcribe"
 OPENAI_LIVE_TTS_MODEL = "gpt-realtime"
 OPENAI_STT_MODEL = "gpt-4o-mini-transcribe"  # used without a voice layer key
 
+# The session that stays open for a whole task (stay_connected): it hears
+# each thing you say mid-task and answers "what are you doing now?".
+GEMINI_LIVE_SESSION_MODEL = "gemini-4-live"
+OPENAI_REALTIME_SESSION_MODEL = "gpt-realtime"
+
 # ---------------------------------------------------------- translated replies
 # The brain writes most languages itself. For the languages it writes poorly it
 # replies in English and Sarvam translates that (voice/translate.py).
