@@ -241,7 +241,7 @@ The screen agent (for apps with no command line) uses `--screen` or `FLITLI_SCRE
 | Anthropic Claude | `anthropic:claude-haiku-5-5` (or `claude-sonnet-5-5` for harder tasks) | `ANTHROPIC_API_KEY` |
 | OpenAI | `openai:<model>` | `OPENAI_API_KEY` |
 | Azure OpenAI / AI Foundry | `azure:<deployment>` | `AZURE_OPENAI_API_KEY` and `FLITLI_AZURE_BASE_URL` |
-| Amazon Bedrock | `bedrock:<model id>` | `AWS_BEARER_TOKEN_BEDROCK` (region: `FLITLI_BEDROCK_BASE_URL`) |
+| Amazon Bedrock (any model: Claude, Llama, Mistral, Nova...) | `bedrock:<model id>`, e.g. `bedrock:anthropic.claude-haiku-5-5-v1:0` | `AWS_BEARER_TOKEN_BEDROCK`, or your normal AWS credentials (`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` or `aws configure`, `AWS_PROFILE`); region from `AWS_REGION` or `~/.aws/config` |
 | DeepSeek | `deepseek:<model>` | `DEEPSEEK_API_KEY` |
 | Mistral | `mistral:mistral-large-latest` | `MISTRAL_API_KEY` |
 | Kimi (Moonshot) | `kimi:<model>` | `MOONSHOT_API_KEY` |

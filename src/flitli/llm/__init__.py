@@ -8,6 +8,7 @@ import httpx
 from ..config import REASONING_LEVELS, VENDORS, Config, ConfigError, split_spec
 from .anthropic import Anthropic
 from .azure import Azure
+from .bedrock import Bedrock
 from .base import ChatModel, Message, ModelError, Usage, closest_model, reset_reasoning_cache, scrub
 from .fake import Fake
 from .gemini import Gemini
@@ -22,7 +23,7 @@ __all__ = [
     "list_configured_models", "lookup_price",
 ]
 
-ADAPTERS = {"openai": OpenAIChat, "anthropic": Anthropic, "gemini": Gemini, "sarvam": Sarvam, "azure": Azure}
+ADAPTERS = {"openai": OpenAIChat, "anthropic": Anthropic, "gemini": Gemini, "sarvam": Sarvam, "azure": Azure, "bedrock": Bedrock}
 
 
 def get_model(spec: str, config: Config, client: httpx.AsyncClient | None = None) -> ChatModel:

@@ -31,6 +31,12 @@ def clean_env(monkeypatch, tmp_path):
 
     monkeypatch.setattr(instructions, "DEFAULT_FILE", tmp_path / "no-instructions.md")
     monkeypatch.setenv("FLITLI_DATA_DIR", str(tmp_path / "data"))
+    # nor their AWS keys, profile or region (bedrock, #9)
+    for var in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE",
+                "AWS_DEFAULT_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION", "FLITLI_BEDROCK_BASE_URL"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "no-aws-credentials"))
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "no-aws-config"))
     # nor their own app plugins (#103), or an always-on microphone setting (#125)
     monkeypatch.setenv("FLITLI_APPS_DIR", str(tmp_path / "no-app-plugins"))
     monkeypatch.delenv("FLITLI_ALWAYS_LISTEN", raising=False)

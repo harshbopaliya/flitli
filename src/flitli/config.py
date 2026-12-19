@@ -38,7 +38,7 @@ from .constants import BRAIN_MODELS, BRAIN_ORDER, SCREEN_ORDER, VOICE_LAYERS
 class Vendor:
     """How to reach one model provider."""
 
-    kind: str  # adapter in flitli.llm: openai, anthropic, gemini, sarvam, azure, fake
+    kind: str  # adapter in flitli.llm: openai, anthropic, gemini, sarvam, azure, bedrock, fake
     base_url: str
     key_envs: tuple[str, ...] = ()
     default_model: str = ""
@@ -55,7 +55,8 @@ VENDORS: dict[str, Vendor] = {
     "gemini": Vendor("gemini", "https://generativelanguage.googleapis.com/v1beta", ("GEMINI_API_KEY", "GOOGLE_API_KEY"), BRAIN_MODELS["gemini"]),
     "openai": Vendor("openai", "https://api.openai.com/v1", ("OPENAI_API_KEY",)),
     "azure": Vendor("azure", "", ("AZURE_OPENAI_API_KEY", "AZURE_AI_API_KEY")),
-    "bedrock": Vendor("openai", "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1", ("AWS_BEARER_TOKEN_BEDROCK",)),
+    # Converse API (#9): a Bedrock API key, else AWS credentials; region from AWS_REGION or ~/.aws/config
+    "bedrock": Vendor("bedrock", "", ("AWS_BEARER_TOKEN_BEDROCK",)),
     "deepseek": Vendor("openai", "https://api.deepseek.com/v1", ("DEEPSEEK_API_KEY",)),
     "mistral": Vendor("openai", "https://api.mistral.ai/v1", ("MISTRAL_API_KEY",)),
     "moonshot": Vendor("openai", "https://api.moonshot.ai/v1", ("MOONSHOT_API_KEY", "KIMI_API_KEY")),
@@ -75,7 +76,7 @@ VENDORS: dict[str, Vendor] = {
 ALIASES = {"claude": "anthropic", "google": "gemini", "kimi": "moonshot", "grok": "xai", "aws": "bedrock"}
 
 SCREENSHOT_FORMATS = ("jpeg", "png")  # screen.capture.FORMATS
-SEEING_KINDS = ("anthropic", "gemini", "openai", "azure", "fake")  # adapters that send images
+SEEING_KINDS = ("anthropic", "gemini", "openai", "azure", "bedrock", "fake")  # adapters that send images
 DEFAULT_PRIVATE_APPS: tuple[str, ...] = (
     "1password",
     "bitwarden",
