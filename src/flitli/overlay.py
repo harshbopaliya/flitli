@@ -325,7 +325,7 @@ class Overlay:  # pragma: no cover - a window
         self._stage_on()
         self.last_show = time.monotonic()
         kind = d.get("kind")
-        if kind in ("click", "type", "scroll"):
+        if kind in ("click", "type", "scroll", "drag", "press", "release"):
             self.last_point = self.last_show
         if kind == "step":
             self._say(f"Step {d.get('n', '')} · {d.get('why') or d.get('action', '')}".strip())
@@ -353,6 +353,13 @@ class Overlay:  # pragma: no cover - a window
         elif kind == "scroll":
             self._ui(self.pointer.scroll, d["x"], d["y"], d.get("amount", 0))
             self._say("Scrolling")
+        elif kind == "drag":  # the butterfly travels the drag's path, start to drop
+            self._ui(self.pointer.click, d["x"], d["y"], "left", 1)
+            self._ui(self.pointer.fly_to, d["x2"], d["y2"], "Dragging")
+            self._say("Dragging")
+        elif kind in ("press", "release"):
+            self._ui(self.pointer.click, d["x"], d["y"], "left", 1)
+            self._say("Holding the button" if kind == "press" else "Letting go")
         elif kind == "wait":
             self._say("Waiting")
         elif kind == "privacy":

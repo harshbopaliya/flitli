@@ -5,6 +5,10 @@ from __future__ import annotations
 
 import sys
 import time
+from typing import Callable
+
+DRAG_STEPS = 16  # moves between button down and up, so apps see the pointer travel
+DRAG_PAUSE_S = 0.02  # between those moves: some apps ignore a drag that is too fast (the drag_pause_ms setting)
 
 KEYS = {
     "enter": 0x0D, "return": 0x0D, "tab": 0x09, "esc": 0x1B, "escape": 0x1B, "space": 0x20,
@@ -29,6 +33,34 @@ def key_codes(combo: str) -> list[int]:
         else:
             raise ValueError(f"unknown key {part!r}")
     return codes
+
+
+def path(x1: float, y1: float, x2: float, y2: float, steps: int = DRAG_STEPS) -> list[tuple[int, int]]:
+    """Points from just after the start to the end, evenly spaced."""
+    steps = max(1, int(steps))
+    return [(round(x1 + (x2 - x1) * i / steps), round(y1 + (y2 - y1) * i / steps)) for i in range(1, steps + 1)]
+
+
+def drag(control, x1: int, y1: int, x2: int, y2: int, steps: int = DRAG_STEPS, pause: float = DRAG_PAUSE_S,
+         button: str = "left", sleep: Callable[[float], None] = time.sleep,
+         stopped: Callable[[], bool] = lambda: False) -> None:
+    """Press at the start, move in small steps so the app sees motion, and
+    release at the end. The button is released even if a move fails or the
+    task is stopped midway, so it is never left held down.
+
+    `control` needs glide(x, y) (a real pointer move) and button(down, which)."""
+    control.glide(x1, y1)
+    sleep(pause)
+    control.button(True, button)
+    try:
+        sleep(pause)
+        for x, y in path(x1, y1, x2, y2, steps):
+            if stopped():
+                break
+            control.glide(x, y)
+            sleep(pause)
+    finally:
+        control.button(False, button)
 
 
 def dpi_aware() -> None:  # pragma: no cover - Windows only
@@ -136,6 +168,25 @@ class Windows:  # pragma: no cover - drives the real mouse and keyboard
         for _ in range(times):
             self._send(self._mouse(down), self._mouse(up))
             time.sleep(0.06)
+
+    def glide(self, x: int, y: int) -> None:
+        """Move the pointer with a real mouse-move input (apps follow it during a drag)."""
+        left, top = self.user32.GetSystemMetrics(76), self.user32.GetSystemMetrics(77)  # the virtual desktop
+        width = max(1, self.user32.GetSystemMetrics(78) - 1)
+        height = max(1, self.user32.GetSystemMetrics(79) - 1)
+        inp = self.INPUT(type=0)
+        inp.u.mi = self.MOUSEINPUT(round((int(x) - left) * 65535 / width), round((int(y) - top) * 65535 / height),
+                                   0, 0x0001 | 0x4000 | 0x8000, 0, 0)  # move, whole desktop, absolute
+        self._send(inp)
+
+    def button(self, down: bool, which: str = "left") -> None:
+        """Press or release a mouse button where the pointer is."""
+        flags = (0x0008, 0x0010) if which == "right" else (0x0002, 0x0004)
+        self._send(self._mouse(flags[0] if down else flags[1]))
+
+    def drag(self, x1: int, y1: int, x2: int, y2: int, steps: int = DRAG_STEPS, pause: float = DRAG_PAUSE_S,
+             stopped=lambda: False) -> None:
+        drag(self, x1, y1, x2, y2, steps, pause, stopped=stopped)
 
     def scroll(self, x: int, y: int, amount: int) -> None:
         self.move(x, y)

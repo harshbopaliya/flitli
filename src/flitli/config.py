@@ -191,6 +191,7 @@ class Config:
     lanes: bool = True  # in flitli live, a live talker answers at once and the agent works behind it (#125); needs a live voice layer
     show_in_recordings: bool = False  # let the live overlay appear in screen recordings; off by default
     camera: bool = False  # one webcam frame when the person asks (#129); off by default, never saved
+    drag_pause_ms: int = 20  # between a screen drag's small moves (#94): raise it for apps that miss fast drags
     reasoning: str = "off"  # how much every model thinks before answering: off, low, medium, high or default
     # who translates: "" (Sarvam, as always), gemini, openai or sarvam (vendor or vendor:model),
     # or "no" (--no-translate: you speak English, nothing is translated either way)
@@ -356,7 +357,7 @@ class Config:
 FIELDS = (
     "provider", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
     "private_apps", "screen_debug", "screenshot_format", "barge_in", "stay_connected", "session_idle_s", "lanes", "talker", "speed", "prompt_cache",
-    "show_in_recordings", "camera", "voice_layer", "language", "data_dir", "max_turns", "reasoning", "translate",
+    "show_in_recordings", "camera", "drag_pause_ms", "voice_layer", "language", "data_dir", "max_turns", "reasoning", "translate",
 )
 
 REASONING_LEVELS = ("off", "low", "medium", "high", "default")
@@ -551,6 +552,12 @@ def load(path: str | Path | None = None, **overrides) -> Config:
         cfg.show_in_recordings = cfg.show_in_recordings.strip().lower() in {"1", "true", "yes", "on"}
     else:
         cfg.show_in_recordings = bool(cfg.show_in_recordings)
+    try:
+        cfg.drag_pause_ms = int(cfg.drag_pause_ms)
+    except (TypeError, ValueError):
+        raise ConfigError("drag_pause_ms must be a whole number of milliseconds") from None
+    if not 0 <= cfg.drag_pause_ms <= 500:
+        raise ConfigError("drag_pause_ms must be between 0 and 500")
     try:
         cfg.max_turns = int(cfg.max_turns)
     except (TypeError, ValueError):

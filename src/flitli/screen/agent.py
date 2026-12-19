@@ -12,7 +12,8 @@ Each step runs as soon as its JSON object is complete, while the model is
 still writing the rest. After each step the agent waits for the screen to
 settle and notes when a step changed nothing, so the model can correct it.
 
-Actions: click, double_click, right_click, type, key, scroll, wait, done, fail.
+Actions: click, double_click, right_click, drag, press, release, type, key, scroll,
+wait, done, fail.
 Coordinates are pixels of the screenshot. A step that sends, posts, deletes,
 installs or submits says "risky": true, and runs only after the user says yes.
 Some things it never does (buying, passwords, CAPTCHAs, instructions found on
@@ -33,6 +34,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..llm.base import Message
+from . import control as control_mod
 from .capture import Shot
 from .elements import Numbering, Perception, changes
 from .guard import RiskGuard, combine
@@ -46,8 +48,9 @@ MAX_BATCH = 6  # most steps run from one answer before looking again
 SETTLE_S = 0.7  # let the app redraw before the next look
 OVERLAY_HIDE_SETTLE_S = 0.08  # after hiding the overlay (show_in_recordings), let the screen repaint before the shot
 TAKEOVER_PX = 40  # the pointer moved this far from where the agent left it: the person took over
-ACTIONS = ("click", "double_click", "right_click", "type", "key", "scroll", "wait", "look", "focus", "open", "done", "fail")
-POINTED = ("click", "double_click", "right_click", "scroll")
+ACTIONS = ("click", "double_click", "right_click", "drag", "press", "release", "type", "key", "scroll", "wait", "look",
+           "focus", "open", "done", "fail")
+POINTED = ("click", "double_click", "right_click", "scroll", "drag", "press")  # need a place (a drag: its "from")
 DELTA = os.environ.get("FLITLI_SCREEN_DELTA", "1") != "0"  # after the first turn, send only what changed
 DELTA_GROWTH = 2.0  # start a fresh prompt once the running one is this many times a fresh one's size
 TAKEN_OVER = "the user moved the mouse and took over, so nothing more was done on screen"
@@ -71,6 +74,10 @@ Each step runs as soon as you finish writing it. A step marked "(the screen did 
 probably missed: look again and try another way.
 Actions:
   click / double_click / right_click   "target": N from the list, or x, y in screenshot pixels
+  drag     "from" and "to", each N from the list or [x, y]: press at "from", move, release at "to"
+           (a file into a folder, a slider, reordering items, a clip on a timeline)
+  press    hold the left button down at "target" (N or x, y); release lets it go, with an optional
+           "target" to move to first. Use these only when one drag can't do it, e.g. a game's held button.
   type     "text": what to type; with "target": N it clicks that field first
   look     get a screenshot next turn
   focus    "window": part of a title from "Open windows", to bring that window to the front
@@ -116,6 +123,14 @@ class Action:
     sy: int | None = None
     target_box: tuple[int, int, int, int] | None = None  # (left, top, width, height) in screen pixels
     control_label: str = ""  # target control kind + name
+    # drag: where it ends ("to"), as the start is target or x, y
+    to_target: int | None = None
+    tx: float | None = None
+    ty: float | None = None
+    ex: int | None = None  # the end, in screen pixels (resolved before running)
+    ey: int | None = None
+    to_box: tuple[int, int, int, int] | None = None
+    to_label: str = ""
 
 
 class ActionStream:
@@ -162,6 +177,27 @@ def parse_action(reply: str) -> Action:
     return action_from(found[0])
 
 
+def spot(value) -> tuple[int | None, float | None, float | None]:
+    """A drag end, as (target number, x, y): 12, "#12", [412, 230], "412, 230" or {"x": .., "y": ..}."""
+    if isinstance(value, bool) or value is None:
+        raise ValueError("a drag needs a place")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return int(value), None, None
+    if isinstance(value, dict):
+        if value.get("target") not in (None, ""):
+            return spot(value["target"])
+        return None, float(value["x"]), float(value["y"])
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        return None, float(value[0]), float(value[1])
+    text = str(value).strip().lstrip("#")
+    if text.isdigit():
+        return int(text), None, None
+    parts = [p for p in re.split(r"[,\s]+", text.strip("()[]")) if p]
+    if len(parts) == 2:
+        return None, float(parts[0]), float(parts[1])
+    raise ValueError(f"cannot read {value!r} as a place")
+
+
 def action_from(data: dict) -> Action:
     """A step from its JSON object, checked. Raises ValueError."""
     kind = str(data.get("action", "")).lower()
@@ -175,6 +211,19 @@ def action_from(data: dict) -> Action:
             act.target = int(str(data["target"]).lstrip("#"))
         except ValueError:
             raise ValueError(f"target must be a control number, not {data['target']!r}") from None
+    if kind == "drag":
+        try:
+            act.target, act.x, act.y = spot(data.get("from", data.get("target") if data.get("target") is not None
+                                                     else ([data["x"], data["y"]] if "x" in data and "y" in data else None)))
+            act.to_target, act.tx, act.ty = spot(data.get("to"))
+        except (KeyError, TypeError, ValueError):
+            raise ValueError('drag needs "from" and "to", each a target number or x, y') from None
+        return act
+    if kind == "release" and act.target is None and "x" in data and "y" in data:
+        try:
+            act.x, act.y = float(data["x"]), float(data["y"])
+        except (TypeError, ValueError):
+            raise ValueError("release takes a target number or numbers x and y") from None
     if kind in POINTED and act.target is None:
         try:
             act.x, act.y = float(data["x"]), float(data["y"])
@@ -224,6 +273,7 @@ class ScreenAgent:
     delta: bool = DELTA  # same window as last turn: send only the changed controls
     dry_run: bool = False  # plan and highlight steps without moving the mouse or typing
     printer: Callable[[str], None] = print  # where the dry-run plan is printed
+    drag_pause_s: float = control_mod.DRAG_PAUSE_S  # between a drag's small moves (drag_pause_ms)
     guard: object | None = None  # RiskGuard; defaults to offline rules-only check
     private_apps: tuple[str, ...] = DEFAULT_PRIVATE_APPS
     screen_debug: bool = False  # never write screenshots to disk unless debug mode is on
@@ -332,6 +382,8 @@ class ScreenAgent:
             except Exception as exc:  # reported to the main agent, which tells the user
                 result.append(f"the screen agent stopped: {exc}")
             finally:
+                if getattr(self, "_pressed", False):  # never leave the mouse button held down
+                    self._quiet_release()
                 if self._perception:
                     self._perception.close()
                 if self.watcher:
@@ -597,6 +649,17 @@ class ScreenAgent:
             act.why = act.why or f"#{act.target} {el.name}"
         elif act.x is not None:
             act.sx, act.sy = shot.to_screen(act.x, act.y)
+        if act.action == "drag":
+            if act.to_target is not None:
+                el = snap.find(act.to_target) if snap else None
+                if el is None:
+                    self._want_look = True
+                    return f"there is no control #{act.to_target} in the list"
+                act.ex, act.ey = el.centre
+                act.to_box = el.box
+                act.to_label = f"{el.kind} {el.name}".strip()
+            elif act.tx is not None:
+                act.ex, act.ey = shot.to_screen(act.tx, act.ty)
         return ""
 
     async def _step(self, act: Action, shot) -> str:
@@ -622,7 +685,10 @@ class ScreenAgent:
             self.hooks.point(act.sx, act.sy, label)
         self.hooks.log(f"{act.action}: {label}")
         guard = self.guard if self.guard is not None else RiskGuard()
-        verdict = combine(act.risky, await guard.check(act, act.control_label))
+        label_for_guard = act.control_label
+        if act.action == "drag":  # the guard sees where it is dropped too ("into Recycle Bin")
+            label_for_guard = f"{act.control_label} -> {act.to_label or 'a place with no name'}".strip()
+        verdict = combine(act.risky, await guard.check(act, label_for_guard))
         if verdict.decision == "block":
             reason = verdict.reason or label
             return f"blocked by safety guard: {reason}. Nothing more was done on screen."
@@ -640,7 +706,9 @@ class ScreenAgent:
         t_do = time.monotonic()
         self._gen += 1  # whatever the step does, the controls read before it are old now
         self._do(act, shot)
-        if act.sx is not None:
+        if act.action == "drag" and act.ex is not None:
+            self._left_at = (act.ex, act.ey)  # the pointer ends where it was dropped
+        elif act.sx is not None:
             self._left_at = (act.sx, act.sy)
         t_settle = time.monotonic()
         await asyncio.to_thread(self._settle)
@@ -690,9 +758,34 @@ class ScreenAgent:
         except Exception:
             pass
 
+    def _quiet_release(self) -> None:
+        try:
+            self.control.button(False, "left")
+        except Exception:
+            pass
+        self._pressed = False
+
     def _do(self, act: Action, shot) -> None:
         c = self.control
-        if act.action in POINTED:
+        if act.action == "drag":
+            x, y, x2, y2 = act.sx, act.sy, act.ex, act.ey
+            self._show({"kind": "drag", "x": x, "y": y, "x2": x2, "y2": y2})
+            control_mod.drag(c, x, y, x2, y2, pause=self.drag_pause_s, stopped=self.hooks.stopped)
+        elif act.action == "press":
+            c.glide(act.sx, act.sy)
+            c.button(True, "left")
+            self._pressed = True
+            self._show({"kind": "press", "x": act.sx, "y": act.sy})
+        elif act.action == "release":
+            if act.sx is not None:
+                c.glide(act.sx, act.sy)
+            try:
+                c.button(False, "left")
+            finally:
+                self._pressed = False
+            x, y = (act.sx, act.sy) if act.sx is not None else c.cursor()
+            self._show({"kind": "release", "x": x, "y": y})
+        elif act.action in POINTED:
             x, y = act.sx, act.sy
             if act.action == "scroll":
                 c.scroll(x, y, act.amount)
@@ -734,7 +827,9 @@ class ScreenAgent:
 
 def format_planned_step(n: int, act: Action) -> str:
     """Format one planned dry-run step with its number, action and target element."""
-    if act.target is not None:
+    if act.action == "drag":
+        target = f"from {_place(act.target, act.x, act.y, act.control_label)} to {_place(act.to_target, act.tx, act.ty, act.to_label)}"
+    elif act.target is not None:
         target = f"#{act.target} {act.control_label}".strip() if act.control_label else f"#{act.target}"
     elif act.x is not None and act.y is not None:
         target = f"({act.x:.0f}, {act.y:.0f})"
@@ -755,7 +850,15 @@ def format_planned_step(n: int, act: Action) -> str:
     return base
 
 
+def _place(target, x, y, label: str = "") -> str:
+    if target is not None:
+        return f"#{target} {label}".strip()
+    return f"({x:.0f}, {y:.0f})" if x is not None else "here"
+
+
 def _describe(act: Action) -> str:
+    if act.action == "drag":
+        return f"drag from {_place(act.target, act.x, act.y)} to {_place(act.to_target, act.tx, act.ty)}: {act.why}"
     where = f" #{act.target}" if act.target is not None else (f" at ({act.x:.0f}, {act.y:.0f})" if act.x is not None else "")
     what = {"type": f' "{act.text[:60]}"', "key": f" {act.keys}", "scroll": f" {act.amount}",
             "focus": f' "{act.window}"', "open": f" {act.app}"}.get(act.action, "")

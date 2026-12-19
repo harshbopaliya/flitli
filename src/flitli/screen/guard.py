@@ -86,6 +86,13 @@ def check_rules(act, control_label: str = "") -> Verdict:
             if pat.search(keys.strip()):
                 return Verdict("ask", reason)
 
+    if action == "drag" and re.search(r"->.*\b(recycle\s+bin|trash|bin)\b", control_label, re.I):
+        return Verdict("ask", "moves something to the Recycle Bin")
+    if action == "drag" and "a place with no name" in control_label:
+        # a drop where Flitli can't name the target may land a file somewhere unexpected;
+        # sliders, scroll bars and resize handles are dragged by position and are fine
+        if not re.search(r"\b(slider|scroll\s*bar|thumb|splitter|grip|handle|track\s*bar)\b", control_label, re.I):
+            return Verdict("ask", "drops something into a place Flitli cannot name")
     haystack = " | ".join(
         part for part in (
             control_label,
