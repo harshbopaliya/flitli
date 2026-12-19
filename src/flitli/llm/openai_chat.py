@@ -86,8 +86,6 @@ class OpenAIChat(HTTPModel):
     async def list_models(self) -> list[str] | None:
         if not self.base_url:
             return None
-        if self.vendor == "bedrock":
-            return None
         if self.vendor == "ollama":
             tags_url = origin(self.base_url) + "api/tags"
             try:

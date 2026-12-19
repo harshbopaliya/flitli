@@ -40,6 +40,9 @@ def test_list_models_across_adapters(monkeypatch):
                 {"name": "models/gemini-3.5-flash", "supportedGenerationMethods": ["generateContent"]},
                 {"name": "models/embedding-001", "supportedGenerationMethods": ["embedContent"]},
             ]})
+        if url == "https://bedrock.us-east-1.amazonaws.com/foundation-models?byOutputModality=TEXT":
+            assert req.headers["authorization"] == "Bearer bedrock-secret-token"
+            return httpx.Response(200, json={"modelSummaries": [{"modelId": "amazon.nova-lite-v1:0"}]})
         if url == "http://127.0.0.1:11434/api/tags":
             return httpx.Response(200, json={"models": [{"name": "qwen3:latest"}, {"name": "llama3.2:latest"}]})
         raise AssertionError(f"unexpected URL: {url}")
@@ -52,7 +55,7 @@ def test_list_models_across_adapters(monkeypatch):
     assert asyncio.run(get_model("ollama:qwen3", cfg, client=client).list_models()) == ["qwen3:latest", "llama3.2:latest"]
     assert asyncio.run(get_model("sarvam:sarvam-105b", cfg, client=client).list_models()) is None
     assert asyncio.run(get_model("azure:dep", cfg, client=client).list_models()) is None
-    assert asyncio.run(get_model("bedrock:x", cfg, client=client).list_models()) is None
+    assert asyncio.run(get_model("bedrock:x", cfg, client=client).list_models()) == ["amazon.nova-lite-v1:0"]
 
 
 def test_closest_model_matches_name_and_family():
