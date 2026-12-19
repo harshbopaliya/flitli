@@ -144,7 +144,7 @@ class Live:
                  stay: bool | None = None, session: Callable[[], object] | None = None,
                  follow: Callable[..., None] | None = None, clock: Callable[[], float] = time.monotonic,
                  lanes: bool = False, talker: Callable[[], object] | None = None, camera=None,
-                 until_changed: Callable[..., bool] | None = None):
+                 until_changed: Callable[..., bool] | None = None, pointer: Callable[[], object] | None = None):
         self.cfg = cfg
         self.post = post
         self.speak_enabled = speak
@@ -166,6 +166,13 @@ class Live:
         self._background: dict[str, threading.Thread] = {}
         self._fg_id = ""  # the foreground task's number
         self.until_changed = until_changed  # (limit_s, stopped) -> True when the waiting task's window changed
+        # smart pointing (#3): what the mouse pointer is on when they start to speak
+        if pointer is None and screen and sys.platform == "win32":
+            from .screen.pointing import read_pointed
+
+            pointer = read_pointed
+        self.pointer = pointer
+        self._pointed = None
         self._thread: threading.Thread | None = None
         self._answer = threading.Event()
         self._yes = False
@@ -217,6 +224,8 @@ class Live:
         self._start(lambda: self.work(pcm=pcm, rate=rate))
 
     def start_text(self, text: str) -> None:
+        if not self.busy:
+            self._pointed = None  # typed: the pointer is on Flitli's own box, not on what they mean
         self._start(lambda: self.work(text=text))
 
     def _start(self, fn: Callable[[], None]) -> None:
@@ -255,6 +264,9 @@ class Live:
         if self.busy:
             return  # a spoken yes/no during a task
         self._early = None
+        self._pointed = None
+        if self.pointer is not None:  # at the first word, before the hand moves on (#3)
+            threading.Thread(target=self._quietly, args=(self._note_pointer,), daemon=True).start()
         if self.stay:  # the session opens with the first word
             try:
                 self._link_for_task().ensure_open()
@@ -267,6 +279,9 @@ class Live:
         self._warming.start()
         if self.prefetch is not None:
             threading.Thread(target=self._quietly, args=(self.prefetch,), daemon=True).start()
+
+    def _note_pointer(self) -> None:
+        self._pointed = self.pointer()
 
     def _warm(self) -> None:
         from .llm import get_model
@@ -446,6 +461,7 @@ class Live:
             if self.turn is not None:
                 self.turn.what = "reflex"
             return
+        said, pointed, self._pointed = task, self._pointed, None
         lanes = None
         if self.lanes_on:
             lanes = self._lanes_for(language)
@@ -466,6 +482,9 @@ class Live:
             task = brief
         if self.turn is not None:
             self.turn.what = "agent"
+        from .screen.pointing import with_pointed
+
+        task = with_pointed(task, pointed, said)  # "isko PDF bana do": what the pointer was on (#3)
         self._run_doer(task, language, lanes, lanes.started_id if lanes is not None else "")
 
     def _run_doer(self, task: str, language: str, lanes, task_id: str = "", background: bool = False) -> None:

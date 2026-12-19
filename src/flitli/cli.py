@@ -63,6 +63,10 @@ def _hear(args, cfg: Config) -> tuple[str, str]:
         pcm, rate = audio.read_wav(args.voice_file)
         pcm, rate = audio.resample(pcm, rate), audio.RATE
     else:
+        if not getattr(args, "no_screen", False):  # what the pointer is on as they start (#3)
+            from .screen.pointing import read_pointed
+
+            args.pointed = read_pointed()
         pcm, rate = mic.record_until_enter(), audio.RATE
     stt = make_stt(args.stt or cfg.stt_spec(), cfg)
     heard = asyncio.run(stt.transcribe(pcm, rate))
@@ -111,6 +115,10 @@ def run_task(args, cfg: Config, task: str) -> int:
         language = heard or language
         print(f"You said: {task}")
     language = "en" if cfg.translate == "no" else language or languages.guess(task)
+    if getattr(args, "pointed", None) is not None:
+        from .screen.pointing import with_pointed
+
+        task = with_pointed(task, args.pointed)
     if not task:
         print('Nothing to do. Example: flitli do "Desktop par hello.py banao"  (or --voice to speak)')
         return 2
