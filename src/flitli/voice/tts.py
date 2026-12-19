@@ -210,6 +210,49 @@ def say(text: str, language: str, config, stop: threading.Event | None = None, e
     return Spoken(text, text)
 
 
+def say_audio(reply, text: str, stop: threading.Event | None = None, echo=None) -> Spoken:
+    """Play the talker's own spoken reply (a reply_audio.ReplyAudio, #168) as
+    it streams in, instead of reading `text` out with a second call. `stop`
+    and `echo` work as in say(): it stops within one short chunk once `stop`
+    is set, and reports how much of `text` was heard."""
+    played = play_reply(reply, stop, echo)
+    total = reply.samples()
+    if reply.cancelled or (stop is not None and stop.is_set()) or played < total:
+        share = played / total if total else 0.0
+        return Spoken(text, heard_part(text, min(share, 0.999)), cut=True)
+    return Spoken(text, text)
+
+
+def play_reply(reply, stop: threading.Event | None = None, echo=None) -> int:  # pragma: no cover - needs a speaker
+    """Play a ReplyAudio as it arrives; returns the samples played. Without
+    the voice extra (sounddevice) it waits for the whole reply and plays it
+    with play()."""
+    try:
+        import sounddevice
+    except ImportError:
+        reply.wait(60.0)
+        if reply.cancelled or (stop is not None and stop.is_set()):
+            return 0
+        from .audio import to_wav
+
+        play(to_wav(reply.pcm(), reply.rate))
+        return reply.samples()
+    from .reply_audio import play_stream
+
+    out = sounddevice.RawOutputStream(samplerate=reply.rate, channels=1, dtype="int16", latency="low")
+    out.start()
+    played = 0
+    try:
+        played = play_stream(reply, out.write, stop, echo)
+    finally:
+        if reply.cancelled or (stop is not None and stop.is_set()):
+            out.abort()  # drop what is still buffered: stop now, not after it
+        else:
+            out.stop()  # let the last chunk finish
+        out.close()
+    return played
+
+
 def play_stoppable(wav: bytes, stop: threading.Event | None, echo=None) -> float:  # pragma: no cover - needs a speaker
     """Play WAV bytes in short chunks, stopping once `stop` is set. Returns the
     share of it that played (0..1). Without the voice extra (sounddevice) it

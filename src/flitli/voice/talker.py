@@ -9,7 +9,9 @@ plus two text turns:
                      and any webcam frame a call took (camera_frame, #129), sent once
 
 hear(), say() and results() return a voice.session.Heard whose `reply` is the
-talker's spoken line and `calls` its tool calls (lanes.Call). Gemini Live and
+talker's spoken line, `calls` its tool calls (lanes.Call) and, for the live
+talkers, `audio` its own spoken reply (reply_audio.ReplyAudio, #168): played
+as it streams in instead of reading `reply` out with a second call. Gemini Live and
 OpenAI Realtime both take function declarations over the same WebSocket the
 session already uses. Speech is found on this computer, so turn detection
 stays off, as in the session.
@@ -28,10 +30,15 @@ from .gemini_live import CHUNK as GEMINI_CHUNK
 from .gemini_live import WAIT_S as GEMINI_WAIT_S
 from .gemini_live import GeminiLiveSession, drain, late_transcript, reply_text
 from .openai_live import CHUNK as OPENAI_CHUNK
-from .openai_live import LIVE_RATE
+from .openai_live import LIVE_RATE, VOICE
 from .openai_live import WAIT_S as OPENAI_WAIT_S
 from .openai_realtime import NOT_TRANSCRIBED, TEXT_DELTAS, TRANSCRIBED, OpenAIRealtimeSession
+from .reply_audio import ReplyAudio, rate_of
 from .stt import STTError
+
+# OpenAI Realtime's spoken reply and its transcript (GA names first, then the beta's)
+AUDIO_DELTAS = ("response.output_audio.delta", "response.audio.delta")
+AUDIO_TRANSCRIPT_DELTAS = ("response.output_audio_transcript.delta", "response.audio_transcript.delta")
 
 
 def _note(text: str) -> str:
@@ -48,8 +55,42 @@ def _jpeg(img: bytes) -> str:
     return image_mime(img)
 
 
-class GeminiLiveTalker(GeminiLiveSession):
-    """Gemini Live as the talker: its spoken reply as text (the audio transcript) and function calls."""
+class _OwnVoice:
+    """The talker's own spoken reply (#168), gathered while one answer is read.
+
+    own_voice: keep the talker's audio (default on); off, only its words are
+    kept and flitli's text-to-speech reads them, as before. on_audio(reply),
+    when set, is called at the first chunk, so playback can start before the
+    answer is complete."""
+
+    own_voice = True
+    on_audio = None
+
+    def _new_reply(self) -> None:
+        self._reply = None
+
+    def _audio(self, pcm: bytes, rate: int) -> None:
+        if not self.own_voice or not pcm:
+            return
+        if self._reply is None:
+            self._reply = ReplyAudio(rate)
+            if self.on_audio is not None:
+                try:
+                    self.on_audio(self._reply)
+                except Exception:  # a player that can't start leaves the reply to be played later
+                    pass
+        self._reply.add(pcm)
+
+    def _end_reply(self, cut: bool = False):
+        reply, self._reply = getattr(self, "_reply", None), None
+        if reply is not None:
+            reply.cancel() if cut else reply.finish()
+        return reply
+
+
+class GeminiLiveTalker(_OwnVoice, GeminiLiveSession):
+    """Gemini Live as the talker: its spoken reply (its own audio and the
+    audio's transcript) and function calls."""
 
     camera = False  # offer camera_frame (the camera setting, #129)
     instructions = ""  # the person's standing instructions (#132)
@@ -73,32 +114,46 @@ class GeminiLiveTalker(GeminiLiveSession):
 
         ws = self._socket()
         heard_text, reply, calls, code = [], [], [], ""
-        while True:
-            try:
-                msg = json.loads(await asyncio.wait_for(ws.recv(), GEMINI_WAIT_S))
-            except asyncio.TimeoutError:
-                break
-            if "goAway" in msg:
-                self.expired = True
-                continue
-            if "toolCall" in msg:
-                for fc in msg["toolCall"].get("functionCalls", []):
-                    calls.append(Call.parse(fc.get("name"), fc.get("args") or {}, fc.get("id", "")))
-                break
-            content = msg.get("serverContent") or {}
-            part = content.get("inputTranscription") or {}
-            if part.get("text"):
-                heard_text.append(part["text"])
-                code = part.get("languageCode") or code
-            reply.extend(reply_text(content))  # the transcript of its spoken reply (#157)
-            if content.get("turnComplete"):
-                break
+        self._new_reply()
+        cut = False
+        try:
+            while True:
+                try:
+                    msg = json.loads(await asyncio.wait_for(ws.recv(), GEMINI_WAIT_S))
+                except asyncio.TimeoutError:
+                    break
+                if "goAway" in msg:
+                    self.expired = True
+                    continue
+                if "toolCall" in msg:
+                    for fc in msg["toolCall"].get("functionCalls", []):
+                        calls.append(Call.parse(fc.get("name"), fc.get("args") or {}, fc.get("id", "")))
+                    break
+                content = msg.get("serverContent") or {}
+                part = content.get("inputTranscription") or {}
+                if part.get("text"):
+                    heard_text.append(part["text"])
+                    code = part.get("languageCode") or code
+                reply.extend(reply_text(content))  # the transcript of its spoken reply (#157)
+                for p in (content.get("modelTurn") or {}).get("parts", []):  # its own voice (#168)
+                    blob = p.get("inlineData") or {}
+                    if blob.get("data") and str(blob.get("mimeType", "audio/pcm")).startswith("audio/"):
+                        self._audio(base64.b64decode(blob["data"]), rate_of(blob.get("mimeType", "")))
+                if content.get("interrupted"):  # the server dropped the rest of this answer
+                    cut = True
+                if content.get("turnComplete"):
+                    break
+        except BaseException:
+            cut = True
+            raise
+        finally:
+            audio = self._end_reply(cut)
         if text is None and not heard_text:  # spoken: its transcription can come after the turn (or call)
             heard_text, code, expired = await late_transcript(ws)
             self.expired = self.expired or expired
         said = text if text is not None else "".join(heard_text).strip()
         language = languages.normalize(code) or languages.normalize(self.language) or languages.guess(said)
-        return Heard(said, language, "".join(reply).strip(), calls)
+        return Heard(said, language, "".join(reply).strip(), calls, audio)
 
     async def hear(self, pcm: bytes, rate: int = RATE):
         ws = self._socket()
@@ -132,8 +187,9 @@ class GeminiLiveTalker(GeminiLiveSession):
         return await self._collect("")
 
 
-class OpenAIRealtimeTalker(OpenAIRealtimeSession):
-    """OpenAI Realtime as the talker: text replies and function calls."""
+class OpenAIRealtimeTalker(_OwnVoice, OpenAIRealtimeSession):
+    """OpenAI Realtime as the talker: its spoken reply (its own audio and the
+    audio's transcript; text only with own_voice off) and function calls."""
 
     camera = False  # offer camera_frame (the camera setting, #129)
     instructions = ""  # the person's standing instructions (#132)
@@ -145,6 +201,9 @@ class OpenAIRealtimeTalker(OpenAIRealtimeSession):
         session["instructions"] = instruction(self.language, self.camera, self.instructions)
         session["tools"] = [{"type": "function", **t} for t in tools(self.camera)]
         session["tool_choice"] = "auto"
+        if self.own_voice:  # one output modality: audio comes with its transcript (#168)
+            session["output_modalities"] = ["audio"]
+            session["audio"]["output"] = {"format": {"type": "audio/pcm", "rate": LIVE_RATE}, "voice": VOICE}
         return session
 
     async def note(self, step: str) -> None:
@@ -152,43 +211,52 @@ class OpenAIRealtimeTalker(OpenAIRealtimeSession):
         await self._socket().send(json.dumps({"type": "conversation.item.create", "item": item}))
 
     async def _collect(self, text: str | None = None):
-        """Read one response: the transcript (for speech), the reply and the tool calls."""
+        """Read one response: the transcript (for speech), the reply, its audio and the tool calls."""
         from ..lanes import Call
         from .session import Heard
 
         ws = self._socket()
         transcript, reply, calls, seen = text, [], [], set()
-        answered = False
-        while transcript is None or not answered:  # the transcript may come before or after the reply
-            try:
-                event = json.loads(await asyncio.wait_for(ws.recv(), OPENAI_WAIT_S))
-            except asyncio.TimeoutError:
-                break
-            kind = event.get("type", "")
-            if kind == "error":
-                raise STTError(f"OpenAI Realtime: {str(event.get('error'))[:200]}")
-            if kind == TRANSCRIBED:
-                transcript = event.get("transcript") or ""
-            elif kind == NOT_TRANSCRIBED:
-                transcript = ""
-            elif kind in TEXT_DELTAS and event.get("delta"):
-                reply.append(event["delta"])
-            elif kind == "response.function_call_arguments.done":
-                cid = event.get("call_id", "")
-                if cid not in seen:
-                    seen.add(cid)
-                    calls.append(Call.parse(event.get("name"), event.get("arguments"), cid))
-            elif kind == "response.output_item.done" and (event.get("item") or {}).get("type") == "function_call":
-                item = event["item"]
-                cid = item.get("call_id", "")
-                if cid not in seen:
-                    seen.add(cid)
-                    calls.append(Call.parse(item.get("name"), item.get("arguments"), cid))
-            elif kind == "response.done":
-                answered = True
+        answered, audio = False, None
+        self._new_reply()
+        try:
+            while transcript is None or not answered:  # the transcript may come before or after the reply
+                try:
+                    event = json.loads(await asyncio.wait_for(ws.recv(), OPENAI_WAIT_S))
+                except asyncio.TimeoutError:
+                    break
+                kind = event.get("type", "")
+                if kind == "error":
+                    raise STTError(f"OpenAI Realtime: {str(event.get('error'))[:200]}")
+                if kind == TRANSCRIBED:
+                    transcript = event.get("transcript") or ""
+                elif kind == NOT_TRANSCRIBED:
+                    transcript = ""
+                elif kind in AUDIO_DELTAS and event.get("delta"):  # its own voice (#168)
+                    self._audio(base64.b64decode(event["delta"]), LIVE_RATE)
+                elif (kind in TEXT_DELTAS or kind in AUDIO_TRANSCRIPT_DELTAS) and event.get("delta"):
+                    reply.append(event["delta"])
+                elif kind == "response.function_call_arguments.done":
+                    cid = event.get("call_id", "")
+                    if cid not in seen:
+                        seen.add(cid)
+                        calls.append(Call.parse(event.get("name"), event.get("arguments"), cid))
+                elif kind == "response.output_item.done" and (event.get("item") or {}).get("type") == "function_call":
+                    item = event["item"]
+                    cid = item.get("call_id", "")
+                    if cid not in seen:
+                        seen.add(cid)
+                        calls.append(Call.parse(item.get("name"), item.get("arguments"), cid))
+                elif kind == "response.done":
+                    answered = True
+                    audio = self._end_reply()  # all its audio is here, even while the person's transcript is not
+        except BaseException:
+            self._end_reply(cut=True)
+            raise
+        audio = audio or self._end_reply()
         said = (transcript or "").strip()
         language = languages.normalize(self.language) or languages.guess(said)
-        return Heard(said, language, "".join(reply).strip(), calls)
+        return Heard(said, language, "".join(reply).strip(), calls, audio)
 
     async def hear(self, pcm: bytes, rate: int = RATE):
         ws = self._socket()
@@ -398,5 +466,7 @@ def make_talker(cfg, language: str = "", lane: str | None = None):
                               language=language)
         camera = camera and not blind(talker.model)
     talker.camera = camera
+    if hasattr(talker, "own_voice"):  # its own voice, or flitli's text-to-speech (#168)
+        talker.own_voice = bool(getattr(cfg, "talker_voice", True))
     talker.instructions = cfg.standing().text if hasattr(cfg, "standing") else ""
     return talker

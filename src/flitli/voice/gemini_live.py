@@ -196,7 +196,7 @@ class GeminiLiveSession:
         return {
             "model": f"models/{self.model}",
             # native-audio Live models (gemini-4-live) answer in audio only (#157): the words
-            # of the reply come from its transcript, and flitli's own voice layer speaks them
+            # of the reply come from its transcript; the talker (talker.py) also keeps the audio (#168)
             "generationConfig": {"responseModalities": ["AUDIO"]},
             "systemInstruction": {"parts": [{"text": instruction(self.language)}]},
             "inputAudioTranscription": {"languageCodes": [code] if code else []},
