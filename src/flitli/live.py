@@ -485,7 +485,13 @@ class Live:
             return
         said, pointed, self._pointed = task, self._pointed, None
         from .hands.checkpoint import is_continue, latest
+        from .hands.journal import is_undo
 
+        if is_undo(task):  # "undo", "wapas karo": the last task's file changes (#15)
+            if self.turn is not None:
+                self.turn.what = "undo"
+            self._undo_last(language)
+            return
         if is_continue(task):  # "continue": the task a dropped connection stopped (#90)
             saved = latest(self.cfg.data_dir)
             if saved is not None:
@@ -583,26 +589,7 @@ class Live:
                 return ask(question)
 
         def ask(question: str) -> bool:
-            if stopped():
-                return False
-            self._answer.clear()
-            self._yes = False
-            # only the first line is translated; the detail keeps the exact command or path
-            title = replies.text(question.splitlines()[0])
-            if stopped():
-                return False
-            self.post(("state", "asking", title, question))
-            self._asking = True  # a spoken yes or no is the answer, not a correction
-            try:
-                over = self._speak(title, language)
-                if over:  # they answered over the question
-                    threading.Thread(target=self._hear_answer, args=(over,), daemon=True).start()
-                elif self.listen is not None and not self._answer.is_set():
-                    threading.Thread(target=self._hear_answer, daemon=True).start()
-                self._answer.wait(ANSWER_WAIT_S)
-            finally:
-                self._asking = False
-            return self._yes and not stopped()
+            return self._ask_yes(question, language, replies, stopped)
 
         gui = None
         if self.screen:
@@ -642,7 +629,8 @@ class Live:
                         language=replies.model_language, cwd=self.cwd, max_turns=self.cfg.max_turns,
                         camera=self.camera,
                         own_words=(lambda: lanes.own_words(task_id)) if lanes is not None else None,
-                        instructions=self._standing(), checkpoint=checkpoint or self._new_checkpoint())
+                        instructions=self._standing(), checkpoint=checkpoint or self._new_checkpoint(),
+                        journal=self._new_journal())
         if background:
             self._background_run(agent, task, lanes, task_id)
             return
@@ -803,6 +791,56 @@ class Live:
                 self._speak_plain(text, lang)
 
         threading.Thread(target=self._quietly, args=(speak,), daemon=True).start()
+
+    def _ask_yes(self, question: str, language: str, replies, stopped: Callable[[], bool]) -> bool:
+        """Ask aloud and on the bar; True only for their own yes (spoken or a click)."""
+        if stopped():
+            return False
+        self._answer.clear()
+        self._yes = False
+        # only the first line is translated; the detail keeps the exact command or path
+        title = replies.text(question.splitlines()[0])
+        if stopped():
+            return False
+        self.post(("state", "asking", title, question))
+        self._asking = True  # a spoken yes or no is the answer, not a correction
+        try:
+            over = self._speak(title, language)
+            if over:  # they answered over the question
+                threading.Thread(target=self._hear_answer, args=(over,), daemon=True).start()
+            elif self.listen is not None and not self._answer.is_set():
+                threading.Thread(target=self._hear_answer, daemon=True).start()
+            self._answer.wait(ANSWER_WAIT_S)
+        finally:
+            self._asking = False
+        return self._yes and not stopped()
+
+    def _undo_last(self, language: str) -> None:
+        """'undo', 'wapas karo' (#15): put back the last task's file changes, after a yes."""
+        from .hands import journal
+        from .voice.translate import Replies
+
+        replies = Replies(language, self.cfg)
+        last = journal.last(self.cfg.data_dir)
+        if last is None:
+            self.post(("state", "done", replies.text("Nothing to undo"), "No task has changed your files since the last undo"))
+            return
+        n = len(last.changes)
+        listed = "\n".join(journal.describe(c) for c in last.changes[:8]) + (f"\n… and {n - 8} more" if n > 8 else "")
+        if not self._ask_yes(f"Undo the last task's {n} change{'s' if n != 1 else ''}?\n{listed}", language, replies,
+                             self._stopped.is_set):
+            self.post(("state", "idle", replies.text("Nothing was changed"), ""))
+            return
+        report = journal.undo(last)
+        undone = sum(1 for _, what, _ in report if what == "undone")
+        stayed = [f"{journal.describe(c)}: {why}" for c, what, why in report if what != "undone"]
+        self.post(("state", "done", replies.text(f"Undid {undone} of {n} changes"),
+                   "; ".join(stayed[:3]) or "Everything is back as it was"))
+
+    def _new_journal(self):
+        from .hands.journal import Journal
+
+        return Journal(self.cfg.data_dir)
 
     def _new_checkpoint(self):
         from .hands.checkpoint import Checkpoint
