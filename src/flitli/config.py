@@ -188,6 +188,7 @@ class Config:
     barge_in: bool = True  # in flitli live, talking over a spoken reply stops it and starts a new task
     stay_connected: bool = False  # in flitli live, one voice session stays open for the whole task (#48)
     session_idle_s: float = 120.0  # with stay_connected: close the session after this long with nobody speaking
+    lanes: bool = True  # in flitli live, a live talker answers at once and the agent works behind it (#125); needs a live voice layer
     show_in_recordings: bool = False  # let the live overlay appear in screen recordings; off by default
     reasoning: str = "off"  # how much every model thinks before answering: off, low, medium, high or default
     # who translates: "" (Sarvam, as always), gemini, openai or sarvam (vendor or vendor:model),
@@ -317,7 +318,7 @@ class Config:
 
 FIELDS = (
     "provider", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
-    "private_apps", "screen_debug", "screenshot_format", "barge_in", "stay_connected", "session_idle_s",
+    "private_apps", "screen_debug", "screenshot_format", "barge_in", "stay_connected", "session_idle_s", "lanes",
     "show_in_recordings", "voice_layer", "language", "data_dir", "max_turns", "reasoning", "translate",
 )
 
@@ -425,6 +426,13 @@ def load(path: str | Path | None = None, **overrides) -> Config:
         cfg.stay_connected = low in {"1", "true", "yes", "on"}
     else:
         cfg.stay_connected = bool(cfg.stay_connected)
+    if isinstance(cfg.lanes, str):
+        low = cfg.lanes.strip().lower()
+        if low not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            raise ConfigError("lanes must be true or false")
+        cfg.lanes = low in {"1", "true", "yes", "on"}
+    else:
+        cfg.lanes = bool(cfg.lanes)
     try:
         cfg.session_idle_s = float(cfg.session_idle_s)
     except (TypeError, ValueError):
