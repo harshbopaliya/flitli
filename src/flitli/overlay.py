@@ -122,15 +122,18 @@ def shortcut_down() -> bool:  # pragma: no cover - needs a desktop
 def foreground_rect() -> tuple[int, int, int, int] | None:  # pragma: no cover - needs a desktop
     """(left, top, width, height) of the window in front, unless it is one of
     Flitli's own or minimised; None when unknown."""
-    if sys.platform == "darwin":
-        from .screen import mac
-
+    if sys.platform != "win32":
         try:
-            return mac.foreground_rect()
+            if sys.platform == "darwin":
+                from .screen import mac as system
+            else:
+                from .screen import linux as system
+
+                if system.problem():
+                    return None
+            return system.foreground_rect()
         except Exception:
             return None
-    if sys.platform != "win32":
-        return None
     import ctypes
     from ctypes import wintypes
 
