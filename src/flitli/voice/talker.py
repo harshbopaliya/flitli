@@ -52,12 +52,13 @@ class GeminiLiveTalker(GeminiLiveSession):
     """Gemini Live as the talker: text replies and function calls."""
 
     camera = False  # offer camera_frame (the camera setting, #129)
+    instructions = ""  # the person's standing instructions (#132)
 
     def setup(self) -> dict:
         from ..lanes import instruction, tools
 
         setup = super().setup()
-        setup["systemInstruction"] = {"parts": [{"text": instruction(self.language, self.camera)}]}
+        setup["systemInstruction"] = {"parts": [{"text": instruction(self.language, self.camera, self.instructions)}]}
         setup["tools"] = [{"functionDeclarations": tools(self.camera)}]
         return setup
 
@@ -130,12 +131,13 @@ class OpenAIRealtimeTalker(OpenAIRealtimeSession):
     """OpenAI Realtime as the talker: text replies and function calls."""
 
     camera = False  # offer camera_frame (the camera setting, #129)
+    instructions = ""  # the person's standing instructions (#132)
 
     def session(self) -> dict:
         from ..lanes import instruction, tools
 
         session = super().session()
-        session["instructions"] = instruction(self.language, self.camera)
+        session["instructions"] = instruction(self.language, self.camera, self.instructions)
         session["tools"] = [{"type": "function", **t} for t in tools(self.camera)]
         session["tool_choice"] = "auto"
         return session
@@ -255,6 +257,7 @@ class SarvamTalker:
 
     vendor = "sarvam"
     camera = False  # offer camera_frame; make_talker turns it on only for a model that reads pictures
+    instructions = ""  # the person's standing instructions (#132)
 
     def __init__(self, model, stt, language: str = "", on_partial=None) -> None:
         self.model, self.stt, self.language = model, stt, language
@@ -266,7 +269,7 @@ class SarvamTalker:
         from ..lanes import instruction, tools
         from ..llm.base import Message
 
-        return Message("system", instruction(self.language, self.camera)
+        return Message("system", instruction(self.language, self.camera, self.instructions)
                        + PROTOCOL.format(tools=json.dumps(tools(self.camera), ensure_ascii=False)))
 
     async def open(self, notes=()) -> None:
@@ -390,4 +393,5 @@ def make_talker(cfg, language: str = "", lane: str | None = None):
                               language=language)
         camera = camera and not blind(talker.model)
     talker.camera = camera
+    talker.instructions = cfg.standing().text if hasattr(cfg, "standing") else ""
     return talker

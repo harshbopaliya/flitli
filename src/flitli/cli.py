@@ -28,6 +28,8 @@ TRANSLATE_HELP = ("who translates replies instead of Sarvam: gemini, openai or s
                   "e.g. gemini:gemini-3.5-flash (default: Sarvam, as before)")
 CAMERA_HELP = ("let Flitli take one webcam picture when you ask it to look at you (\"how many fingers?\"); "
                "off by default, never saved")
+INSTRUCTIONS_HELP = ("a file with your standing instructions for every task, e.g. \"save to D:\\Work\" "
+                     "(default: ~/.config/flitli/instructions.md when it exists)")
 NO_TRANSLATE_HELP = "you speak English: nothing is translated, speech goes straight to the model and it answers in English"
 
 
@@ -76,7 +78,7 @@ def _hear(args, cfg: Config) -> tuple[str, str]:
 def cmd_do(args) -> int:
     cfg = load(args.config, provider=args.provider, stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
                screen=args.screen, reasoning=args.reasoning, translate=_translate(args), speed=args.speed,
-               camera=getattr(args, "camera", None))
+               camera=getattr(args, "camera", None), instructions_file=getattr(args, "instructions_file", None))
     task = " ".join(args.task).strip()
     if not task and not (args.voice or args.voice_file) and sys.stdin.isatty():
         return interactive(args, cfg)
@@ -155,9 +157,14 @@ def run_task(args, cfg: Config, task: str) -> int:
         gui = make_gui(cfg, replies.model_language, confirm, log=log, dry_run=bool(getattr(args, "dry_run", False)))
     browser_profile = bool(getattr(args, "browser_profile", False)) or os.environ.get("FLITLI_BROWSER_PROFILE", "") == "1"
     browser_cdp = (getattr(args, "browser_cdp", None) or os.environ.get("FLITLI_BROWSER_CDP", "") or "").strip()
+    standing = cfg.standing()
+    if standing.warning() and not getattr(args, "_warned", False):
+        print(standing.warning(), file=sys.stderr)
+        args._warned = True
     agent = DoAgent(model, Hooks(confirm=confirm, say=say, log=log, gui=gui), cfg.data_dir, language=replies.model_language,
                     cwd=args.cwd or os.getcwd(), max_turns=cfg.max_turns,
-                    browser_profile=browser_profile, browser_cdp=browser_cdp, camera=make_camera(cfg))
+                    browser_profile=browser_profile, browser_cdp=browser_cdp, camera=make_camera(cfg),
+                    instructions=standing.text)
     print(f"Model: {model.name}" + (f"  |  Language: {languages.name(language)}" if language else ""), flush=True)
     try:
         outcome = asyncio.run(agent.run(task))
@@ -229,8 +236,12 @@ def cmd_live(args) -> int:
                stay_connected=getattr(args, "stay_connected", None), lanes=getattr(args, "lanes", None),
                talker=getattr(args, "talker", None),
                show_in_recordings=args.show_in_recordings, reasoning=args.reasoning, speed=args.speed,
-               translate=_translate(args), camera=getattr(args, "camera", None))
+               translate=_translate(args), camera=getattr(args, "camera", None),
+               instructions_file=getattr(args, "instructions_file", None))
     cfg.model_spec()  # a missing key is reported here, before the window opens
+    warning = cfg.standing().warning()
+    if warning:
+        print(warning, file=sys.stderr)
     if cfg.stay_connected:
         cfg.session_layer()  # and a voice layer that can't stay connected
     from .screen.control import dpi_aware
@@ -344,6 +355,10 @@ def cmd_doctor(args) -> int:
           f"small screen model {fast or 'off'}, settle {pace.settle_s:g} s, quiet {pace.quiet_s:g} s, "
           f"pointer x{pace.flight:g}; change it with --speed fast|balanced|smart)")
     print(f"Prompt cache: {'on' if cfg.prompt_cache else 'off'}")
+    try:
+        print(f"Your instructions: {cfg.standing().summary()}")
+    except ConfigError as exc:
+        print(f"Your instructions: {exc}")
     print(f"Reasoning (thinking before each answer): {cfg.reasoning}")
     print("Translating: " + {"": "Sarvam (speech into English, replies for 9 languages)",
                              "no": "no (English only: nothing is translated)"}.get(
@@ -461,6 +476,7 @@ def build_parser() -> argparse.ArgumentParser:
     d_tr.add_argument("--no-translate", action="store_true", help=NO_TRANSLATE_HELP)
     d.add_argument("--no-screen", action="store_true", help="never use the mouse and keyboard; commands and browser only")
     d.add_argument("--camera", action="store_true", default=None, help=CAMERA_HELP)
+    d.add_argument("--instructions-file", help=INSTRUCTIONS_HELP)
     d.add_argument("--dry-run", action="store_true", help="plan and highlight screen steps without clicking or typing")
     d.add_argument("--browser-profile", action="store_true", help="attach to your running signed-in Chrome (--auto-connect) after asking permission")
     d.add_argument("--browser-cdp", help="attach to a Chrome DevTools port or URL (--cdp) after asking permission")
@@ -495,6 +511,7 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--screen", help="model that looks at the screen, e.g. anthropic:claude-haiku-5-5 (default: Claude or Gemini)")
     lv.add_argument("--no-screen", action="store_true", help="never use the mouse and keyboard; commands and browser only")
     lv.add_argument("--camera", action="store_true", default=None, help=CAMERA_HELP)
+    lv.add_argument("--instructions-file", help=INSTRUCTIONS_HELP)
     lv.add_argument("--show-in-recordings", action="store_true", default=None, help="let the Flitli overlay appear in screen recordings; it stays out of the model's own screenshots")
     lv.add_argument("--dry-run", action="store_true", help="plan and highlight screen steps without clicking or typing")
     lv.add_argument("--demo", action="store_true", help="show the pointer on a scripted tour: no model, no keys, nothing is clicked or typed")

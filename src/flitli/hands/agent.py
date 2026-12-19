@@ -290,7 +290,10 @@ CAMERA_ON = """  camera "what to look at" one picture from the user's webcam, on
 
 
 def system_prompt(language: str, found_apps: dict[str, str], has_browser: bool, tree_summary: str, cwd: str,
-                  has_screen: bool = False, has_camera: bool = False, has_wait: bool = False) -> str:
+                  has_screen: bool = False, has_camera: bool = False, has_wait: bool = False,
+                  instructions: str = "") -> str:
+    from ..instructions import block
+
     lang = languages.name(language) if language else (
         "the same language and the same script as the user's own message (first work out which language it is; "
         "English when it is in English; an Indian language typed in Latin letters is answered in that language, "
@@ -344,14 +347,14 @@ Apps with a CLI on this computer:
 
 The user's folders (find and tree search these):
 {tree_summary}
-"""
+{block(instructions)}"""
 
 
 class DoAgent:
     def __init__(self, provider, hooks: Hooks, data_dir: str, language: str = "", cwd: str | None = None,
                  max_turns: int = MAX_TURNS, tree: FileTree | None = None,
                  browser_profile: bool = False, browser_cdp: str = "", camera=None,
-                 own_words: Callable[[], str] | None = None):
+                 own_words: Callable[[], str] | None = None, instructions: str = ""):
         self.provider = provider
         self.hooks = hooks
         self.language = language
@@ -367,6 +370,7 @@ class DoAgent:
         self.task = ""  # the person's request, to check that they asked before the camera is used
         # their own words when the task text is someone else's (the talker's English brief, lanes.py)
         self.own_words = own_words
+        self.instructions = instructions  # the person's standing instructions (#132), never a safety switch
         self._frames: list[bytes] = []  # webcam frames for the next results message, sent once
 
     def execute(self, action: Action) -> str | None:
@@ -486,7 +490,7 @@ class DoAgent:
         self.task, self._frames = task, []
         system = system_prompt(self.language, self.found_apps, self.has_browser, self.tree.summary(), self.cwd,
                                has_screen=self.hooks.gui is not None, has_camera=self.camera is not None,
-                               has_wait=self.hooks.wait is not None)
+                               has_wait=self.hooks.wait is not None, instructions=self.instructions)
         messages = [Message("system", system), Message("user", task)]
         recent: list[tuple[str, ...]] = []
         cost_known = True

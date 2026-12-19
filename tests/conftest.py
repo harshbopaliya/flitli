@@ -26,6 +26,10 @@ def clean_env(monkeypatch, tmp_path):
     from flitli import config
 
     monkeypatch.setattr(config, "ENV_FILES", ())
+    # nor their standing instructions file (#132)
+    from flitli import instructions
+
+    monkeypatch.setattr(instructions, "DEFAULT_FILE", tmp_path / "no-instructions.md")
     monkeypatch.setenv("FLITLI_DATA_DIR", str(tmp_path / "data"))
     # Which thinking step each model accepted is remembered per process; tests start fresh.
     from flitli.llm.base import reset_reasoning_cache

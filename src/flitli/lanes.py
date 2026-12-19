@@ -99,7 +99,7 @@ def tools(camera: bool = False) -> list[dict]:
     return DOER_TOOLS + [TOOL] + ([CAMERA_TOOL] if camera else [])
 
 
-def instruction(language: str = "", camera: bool = False) -> str:
+def instruction(language: str = "", camera: bool = False, instructions: str = "") -> str:
     """What the talker is told once, when its session opens."""
     lang = languages.name(language) if language else "the language the user speaks"
     return (
@@ -118,7 +118,14 @@ def instruction(language: str = "", camera: bool = False) -> str:
         + (" When the user asks you to look at them ('how many fingers?', 'how do I look?'), call camera_frame "
            "and answer from the picture in one short line; never take a picture they did not ask for."
            if camera else "")
+        + _standing(instructions)
     )
+
+
+def _standing(text: str) -> str:
+    from .instructions import block
+
+    return block(text).replace("\n\n", " ", 1).rstrip()
 
 
 @dataclass
