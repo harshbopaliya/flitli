@@ -72,6 +72,19 @@ async def _messages(ws):
             return
 
 
+def reply_text(content: dict) -> list[str]:
+    """The words of the model's reply in one server message: its audio's
+    transcript (outputTranscription), or text parts from a text model."""
+    out = []
+    said = (content.get("outputTranscription") or {}).get("text")
+    if said:
+        out.append(said)
+    for p in (content.get("modelTurn") or {}).get("parts", []):
+        if p.get("text") and not p.get("thought"):
+            out.append(p["text"])
+    return out
+
+
 @dataclass
 class GeminiLiveSTT:
     api_key: str | None
@@ -133,9 +146,12 @@ class GeminiLiveSession:
         code = _code(self.language)
         return {
             "model": f"models/{self.model}",
-            "generationConfig": {"responseModalities": ["TEXT"]},
+            # native-audio Live models (gemini-4-live) answer in audio only (#157): the words
+            # of the reply come from its transcript, and flitli's own voice layer speaks them
+            "generationConfig": {"responseModalities": ["AUDIO"]},
             "systemInstruction": {"parts": [{"text": instruction(self.language)}]},
             "inputAudioTranscription": {"languageCodes": [code] if code else []},
+            "outputAudioTranscription": {},
             "realtimeInputConfig": {"automaticActivityDetection": {"disabled": True}},
         }
 
@@ -185,9 +201,7 @@ class GeminiLiveSession:
             if part.get("text"):
                 text.append(part["text"])
                 heard = part.get("languageCode") or heard
-            for p in (content.get("modelTurn") or {}).get("parts", []):
-                if p.get("text"):
-                    reply.append(p["text"])
+            reply.extend(reply_text(content))
             if content.get("turnComplete"):
                 break
         language = languages.normalize(heard) or languages.normalize(self.language)
