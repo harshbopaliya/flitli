@@ -33,7 +33,8 @@ def make_gui(cfg: Config, language: str, confirm: Callable[[str], bool],
              stopped: Callable[[], bool] = lambda: False,
              show: Callable[[dict], None] = lambda e: None,
              dry_run: bool = False, hold: Callable[[], bool] = lambda: False,
-             hide_overlay: Callable[[bool], None] | None = None) -> Callable[[str], str]:
+             hide_overlay: Callable[[bool], None] | None = None,
+             gate: Callable[[], bool] = lambda: True) -> Callable[[str], str]:
     """A function goal -> result text, for Hooks.gui. It never raises: when
     the screen agent can't run, the result says why, so the main agent can
     tell the person (in their language) or find another way."""
@@ -64,7 +65,8 @@ def make_gui(cfg: Config, language: str, confirm: Callable[[str], bool],
         return unavailable(f'{exc}. Install it with: pip install -e ".[screen]"')
     pace = cfg.speed_settings()
     agent = ScreenAgent(model, partial(capture.take, fmt=cfg.screenshot_format), control,
-                        ScreenHooks(point=point, confirm=confirm, log=log, stopped=stopped, show=show, hold=hold),
+                        ScreenHooks(point=point, confirm=confirm, log=log, stopped=stopped, show=show, hold=hold,
+                                    gate=gate),
                         language=languages.name(language) if language else "English",
                         watcher=Watcher(fmt=cfg.screenshot_format, quiet_s=pace.quiet_s), reader_factory=Reader, dry_run=dry_run, guard=guard,
                         private_apps=cfg.private_apps or DEFAULT_PRIVATE_APPS,

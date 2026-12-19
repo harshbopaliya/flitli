@@ -165,6 +165,10 @@ class Live:
         self._closing = threading.Event()  # Esc: background tasks stop too
         self._background: dict[str, threading.Thread] = {}
         self._fg_id = ""  # the foreground task's number
+        from .runstate import RunState
+
+        # the status pill (#42): Pause and Stop, and the step count
+        self.run_state = RunState(on_change=lambda state: self.post(("run", state)))
         self.until_changed = until_changed  # (limit_s, stopped) -> True when the waiting task's window changed
         # smart pointing (#3): what the mouse pointer is on when they start to speak
         if pointer is None and screen and sys.platform == "win32":
@@ -241,9 +245,20 @@ class Live:
         self._yes = yes
         self._answer.set()
 
+    def pause(self) -> bool:
+        """The pill's Pause: the current step finishes, then nothing more until resume()."""
+        return self.run_state.pause()
+
+    def resume(self) -> bool:
+        return self.run_state.resume()
+
+    def toggle_pause(self) -> str:
+        return self.run_state.toggle()
+
     def stop(self) -> None:
         """Stop the task at its next step (a command already running finishes first)."""
         self._stopped.set()
+        self.run_state.stop()
         self.answer(False)
         if not self._pending:  # Esc: the session closes (a barge-in goes on to the next task)
             self._closing.set()  # and every task stops, the background ones too (#131)
@@ -354,6 +369,8 @@ class Live:
         Speech over a reply (barge-in) is the next task, done right after on this thread."""
         try:
             while True:
+                if not self._stopped.is_set():
+                    self.run_state.reset()  # a new task: running, step 0 (#42)
                 self._work_once(pcm, rate, text)
                 pcm, self._pending = self._pending, b""
                 if not pcm:
@@ -599,10 +616,19 @@ class Live:
             gui = make_gui(self.cfg, replies.model_language, confirm, log=screen_log, point=self._point,
                            stopped=stopped, show=lambda e: self.post(("show", e)),
                            dry_run=self.dry_run, hold=self._hold if link is not None and not background else (lambda: False),
-                           hide_overlay=self._hide_overlay if self.cfg.show_in_recordings else None)
+                           hide_overlay=self._hide_overlay if self.cfg.show_in_recordings else None,
+                           gate=lambda: self.run_state.gate(stopped))
             if lanes is not None:  # one mouse and keyboard: one task's screen step at a time (#131)
                 gui = self._screen.wrap(task_id or "1", gui, stopped)
-        hooks = Hooks(confirm=confirm, say=say, log=log, gui=gui, stopped=stopped)
+        hooks = Hooks(confirm=confirm, say=say, log=log, gui=gui, stopped=stopped,
+                      gate=lambda: self.run_state.gate(stopped))
+        if not background:  # the pill's "Step 3 of 6"
+
+            def progress(step: int, total: int) -> None:
+                self.run_state.progress(step, total)
+                self.post(("progress", step, total))
+
+            hooks.progress = progress
         if link is not None and not background:
             hooks.interject, hooks.note = self._interject, link.note
         if lanes is not None:
