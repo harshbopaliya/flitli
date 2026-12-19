@@ -327,6 +327,7 @@ class DoAgent:
         self.browser_profile = browser_profile
         self.browser_cdp = browser_cdp
         self._browser_approved: bool | None = None
+        self._written: list[Path] = []  # files named by successful write steps, checked before done
         self.found_apps = apps.installed()
         self.has_browser = browser.available()
 
@@ -379,7 +380,7 @@ class DoAgent:
             self.hooks.say(arg)
             return "said"
         if verb == "done":
-            return None
+            return self._check_written()  # None ends the task; a problem keeps it going
         return f"unknown action {verb}"
 
     def write(self, path: str, content: str) -> str:
@@ -397,7 +398,29 @@ class DoAgent:
             target.write_text(content, encoding="utf-8", newline="")
         except OSError as exc:
             return f"could not write {target}: {exc}"
+        if target not in self._written:
+            self._written.append(target)  # checked before the task is reported done
         return f"wrote {target} ({content.count(chr(10))} lines)"
+
+    def _check_written(self) -> str | None:
+        """Before done, confirm the files written this task exist and aren't empty.
+        Offline, no model call. Returns a problem for the model, or None if all fine."""
+        bad: list[str] = []
+        for path in self._written:
+            try:
+                if not path.exists():
+                    bad.append(f"{path} was never created")
+                else:
+                    size = path.stat().st_size
+                    # size-first keeps it cheap; only read small files to catch whitespace-only ones
+                    if size == 0 or (size <= 4096 and not path.read_text(encoding="utf-8", errors="ignore").strip()):
+                        bad.append(f"{path} is empty")
+            except OSError as exc:
+                bad.append(f"{path}: {exc}")
+        if not bad:
+            return None
+        return ("not done yet: " + "; ".join(bad)
+                + ". Write these files properly, then write done again.")
 
     def _finalize(self, out: Outcome) -> None:
         """Fold the screen model's tokens into the cost, then recompute the total.
