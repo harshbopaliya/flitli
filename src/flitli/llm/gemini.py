@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import AsyncIterator
 
-from .base import HTTPModel, Message, ModelError, b64
+from .base import HTTPModel, Message, ModelError, b64, image_mime
 
 
 class Gemini(HTTPModel):
@@ -15,7 +15,7 @@ class Gemini(HTTPModel):
         system = "\n\n".join(m.content for m in messages if m.role == "system")
         contents = [
             {"role": "model" if m.role == "assistant" else "user",
-             "parts": [{"inline_data": {"mime_type": "image/png", "data": b64(png)}} for png in m.images] + [{"text": m.content}]}
+             "parts": [{"inline_data": {"mime_type": image_mime(img), "data": b64(img)}} for img in m.images] + [{"text": m.content}]}
             for m in messages
             if m.role != "system"
         ]
