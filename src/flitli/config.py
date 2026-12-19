@@ -74,6 +74,7 @@ VENDORS: dict[str, Vendor] = {
 }
 ALIASES = {"claude": "anthropic", "google": "gemini", "kimi": "moonshot", "grok": "xai", "aws": "bedrock"}
 
+SCREENSHOT_FORMATS = ("jpeg", "png")  # screen.capture.FORMATS
 SEEING_KINDS = ("anthropic", "gemini", "openai", "azure", "fake")  # adapters that send images
 DEFAULT_PRIVATE_APPS: tuple[str, ...] = (
     "1password",
@@ -183,6 +184,7 @@ class Config:
     screen_guard_model: str = ""  # optional small local vendor:model for guard second opinion
     private_apps: tuple[str, ...] = ()  # empty = use screen.redact.DEFAULT_PRIVATE_APPS
     screen_debug: bool = False  # never save screenshots to disk unless explicitly enabled
+    screenshot_format: str = "jpeg"  # how screenshots go to the model: jpeg (smaller, faster) or png
 
     def vendor(self, name: str) -> Vendor:
         name = ALIASES.get(name, name)
@@ -294,7 +296,7 @@ class Config:
 
 FIELDS = (
     "provider", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
-    "private_apps", "screen_debug", "voice_layer", "language", "data_dir", "max_turns",
+    "private_apps", "screen_debug", "screenshot_format", "voice_layer", "language", "data_dir", "max_turns",
 )
 
 ENV_FILES = (Path(".env"), Path.home() / ".config" / "flitli" / ".env")
@@ -381,6 +383,11 @@ def load(path: str | Path | None = None, **overrides) -> Config:
         cfg.screen_debug = cfg.screen_debug.strip().lower() in {"1", "true", "yes", "on"}
     else:
         cfg.screen_debug = bool(cfg.screen_debug)
+    fmt = str(cfg.screenshot_format or "jpeg").strip().lower()
+    fmt = "jpeg" if fmt == "jpg" else fmt
+    if fmt not in SCREENSHOT_FORMATS:
+        raise ConfigError("screenshot_format must be jpeg or png")
+    cfg.screenshot_format = fmt
     try:
         cfg.max_turns = int(cfg.max_turns)
     except (TypeError, ValueError):

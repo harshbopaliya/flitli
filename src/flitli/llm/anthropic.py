@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import AsyncIterator
 
-from .base import HTTPModel, Message, ModelError, b64
+from .base import HTTPModel, Message, ModelError, b64, image_mime
 
 API_VERSION = "2023-06-01"
 # Prompt caching (issue #39): mark the stable start of the prompt so the next
@@ -35,8 +35,8 @@ class Anthropic(HTTPModel):
                 continue
             content: str | list = m.content
             if m.images:  # screenshots go first, then the words about them
-                content = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": b64(png)}}
-                           for png in m.images] + [{"type": "text", "text": m.content}]
+                content = [{"type": "image", "source": {"type": "base64", "media_type": image_mime(img), "data": b64(img)}}
+                           for img in m.images] + [{"type": "text", "text": m.content}]
             # The API wants user and assistant turns to alternate.
             if turns and turns[-1]["role"] == m.role:
                 last = turns[-1]

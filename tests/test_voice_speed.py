@@ -167,7 +167,7 @@ def test_timing_line(tmp_path, monkeypatch, capsys):
 
 
 # ------------------------------------------------------------ bench
-def _skip() -> None:
+def _skip(*_args) -> None:
     raise bench.Skip("not here")
 
 

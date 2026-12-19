@@ -9,14 +9,14 @@ from __future__ import annotations
 import hashlib
 from typing import AsyncIterator
 
-from .base import HTTPModel, Message, ModelError, b64, origin
+from .base import HTTPModel, Message, ModelError, b64, image_mime, origin
 
 
 def _content(m: Message):
     if not m.images:
         return m.content
     return [{"type": "text", "text": m.content}] + [
-        {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64(png)}"}} for png in m.images
+        {"type": "image_url", "image_url": {"url": f"data:{image_mime(img)};base64,{b64(img)}"}} for img in m.images
     ]
 
 

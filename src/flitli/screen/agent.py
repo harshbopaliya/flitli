@@ -36,7 +36,7 @@ from ..llm.base import Message
 from .capture import Shot
 from .elements import Numbering, Perception, changes
 from .guard import RiskGuard, combine
-from .redact import DEFAULT_PRIVATE_APPS, is_private_app, match_window_title, redact_shot
+from .redact import DEFAULT_PRIVATE_APPS, is_private_app, match_window_title, password_boxes, redact_shot
 from .watch import changed
 
 MAX_STEPS = 25
@@ -220,7 +220,7 @@ class ScreenAgent:
     guard: object | None = None  # RiskGuard; defaults to offline rules-only check
     private_apps: tuple[str, ...] = DEFAULT_PRIVATE_APPS
     screen_debug: bool = False  # never write screenshots to disk unless debug mode is on
-    debug_dir: str = ""  # folder for redacted debug PNGs when screen_debug=True
+    debug_dir: str = ""  # folder for redacted debug screenshots when screen_debug=True
     front_title: Callable[[], str] | None = None  # lightweight foreground window title check
     screen_input_tokens: int = 0  # the screen model's tokens over all gui calls in one task
     screen_output_tokens: int = 0
@@ -263,10 +263,12 @@ class ScreenAgent:
             except Exception:
                 pass
 
-    def _look(self, picture: bool = True):
+    def _look(self, picture: bool = True, redact_boxes: list | None = None):
         try:
             if self.watcher:
-                shot = self.watcher.look(encode=picture)  # no PNG encode when no picture is sent
+                # no encode when no picture is sent; password boxes are blacked out before encoding
+                shot = (self.watcher.look(encode=picture, redact_boxes=redact_boxes) if redact_boxes
+                        else self.watcher.look(encode=picture))
             else:
                 shot = self.take_shot() if picture else Shot(b"", 0, 0, 1.0)
             return shot if shot is not None else Shot(b"", 0, 0, 1.0)
@@ -349,26 +351,27 @@ class ScreenAgent:
             # A picture only when the list is not enough, and never when a private app is in front or controls failed.
             picture = (snap is None or not snap.useful or self._want_look) and private_match is None
             self._want_look = False
-            shot = self._look(picture)
+            boxes = password_boxes(snap) if picture and snap is not None else []
+            shot = self._look(picture, boxes)
             privacy_note = ""
             if private_match is not None:
                 shot = Shot(b"", shot.width, shot.height, shot.scale, shot.left, shot.top)
                 privacy_note = f"Screenshot hidden ({private_match})"
-            elif picture and shot.png and snap is not None:
+            elif picture and shot.image and snap is not None:
                 shot, privacy_note = redact_shot(shot, snap, self.private_apps)
             if privacy_note:
                 self._show({"kind": "privacy", "note": privacy_note})
                 self.hooks.log(f"privacy: {privacy_note}")
-            if self.screen_debug and self.debug_dir and shot.png:
+            if self.screen_debug and self.debug_dir and shot.image:
                 out_dir = Path(self.debug_dir)
                 out_dir.mkdir(parents=True, exist_ok=True)
-                (out_dir / f"step-{self.steps:03d}.png").write_bytes(shot.png)
+                (out_dir / f"step-{self.steps:03d}.{shot.ext}").write_bytes(shot.image)
             t_look = time.monotonic()
             before = self._numbers.apply(snap) if snap else None
-            has_image = picture and bool(shot.png)
+            has_image = picture and bool(shot.image)
             messages, kind = self._prompt(
                 goal, snap, before, shot, has_image,
-                hidden_reason=private_match or ("screenshot unavailable" if picture and not shot.png else ""),
+                hidden_reason=private_match or ("screenshot unavailable" if picture and not shot.image else ""),
             )
             ran, error, looked, taken = 0, "", False, []
             parser = ActionStream()
@@ -480,7 +483,7 @@ class ScreenAgent:
                 return list(convo), "delta"
         history = "\n".join(f"{i}. {s}" for i, s in enumerate(self.done_steps, 1)) or "none yet"
         convo = [system, Message("user", f"Controls:\n{controls}\n\n{seen}\n\nSteps so far:\n{history}\n\nWhat next?",
-                                 images=[shot.png] if picture else [])]
+                                 images=[shot.image] if picture else [])]
         self._convo = None if picture else convo  # a picture is never carried into later turns
         return list(convo), "full"
 

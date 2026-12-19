@@ -26,7 +26,15 @@ HTTP2 = importlib.util.find_spec("h2") is not None  # only when the optional h2 
 class Message:
     role: str  # "system", "user" or "assistant"
     content: str
-    images: list[bytes] = field(default_factory=list)  # PNG screenshots, for models that can see
+    images: list[bytes] = field(default_factory=list)  # JPEG or PNG screenshots, for models that can see
+
+
+def image_mime(data: bytes) -> str:
+    """The media type of an encoded picture, read from its first bytes, so
+    each adapter labels JPEG and PNG screenshots correctly."""
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    return "image/png"
 
 
 def b64(data: bytes) -> str:

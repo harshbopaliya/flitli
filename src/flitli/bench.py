@@ -85,7 +85,7 @@ def read_elements() -> None:  # pragma: no cover - needs Windows
     Reader().snapshot()
 
 
-def screenshot() -> None:  # pragma: no cover - needs a screen
+def screenshot(fmt: str = "jpeg") -> None:  # pragma: no cover - needs a screen
     try:
         import mss  # noqa: F401
         import PIL  # noqa: F401
@@ -93,13 +93,13 @@ def screenshot() -> None:  # pragma: no cover - needs a screen
         raise Skip('needs the screen extra: pip install -e ".[screen]"') from None
     from .screen import capture
 
-    capture.take()
+    capture.take(fmt=fmt)
 
 
 def run(cfg: Config, model=None, elements: Callable[[], None] | None = None,
         shot: Callable[[], None] | None = None) -> list[Row]:
     return [*model_rows(cfg, model), timed("elements", elements or read_elements),
-            timed("screenshot", shot or screenshot)]
+            timed("screenshot", shot or (lambda: screenshot(cfg.screenshot_format)))]
 
 
 def verdict(rows: list[Row]) -> str:
