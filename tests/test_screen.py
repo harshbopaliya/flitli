@@ -156,7 +156,7 @@ def _cfg(monkeypatch, **keys):
 
 
 def test_screen_model_prefers_claude_then_gemini(monkeypatch):
-    assert _cfg(monkeypatch, SARVAM_API_KEY="s", CLAUDE_API_KEY="c").screen_spec() == "anthropic:claude-sonnet-5-5"
+    assert _cfg(monkeypatch, SARVAM_API_KEY="s", CLAUDE_API_KEY="c").screen_spec() == "anthropic:claude-haiku-5-5"
     monkeypatch.delenv("CLAUDE_API_KEY")
     assert _cfg(monkeypatch, GEMINI_API_KEY="g").screen_spec().startswith("gemini:")
 
@@ -396,7 +396,7 @@ def test_claude_is_the_first_choice_for_brain_and_screen(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "x")
     monkeypatch.setenv("CLAUDE_API_KEY", "x")
     cfg = load()
-    assert cfg.model_spec() == "anthropic:claude-sonnet-5-5" and cfg.screen_spec() == "anthropic:claude-sonnet-5-5"
+    assert cfg.model_spec() == "anthropic:claude-haiku-5-5" and cfg.screen_spec() == "anthropic:claude-haiku-5-5"
 
 
 # ------------------------------------------------------------ careful with the person's things

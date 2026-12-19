@@ -27,7 +27,27 @@ class Anthropic(HTTPModel):
             "anthropic-version": API_VERSION,
         }
 
-    def payload(self, messages: list[Message], max_tokens: int) -> dict:
+    def reasoning_steps(self) -> list[dict]:
+        """Thinking for `self.reasoning`. Claude Sonnet 5.5, Haiku 5.5, Opus 5.5
+        and Sonnet 5 think by default when told nothing, so "off" has to be sent:
+        Sonnet 5.5 refuses "disabled" and takes "between_tools" (no thinking
+        without tools); Opus 5.5 and Fable can't turn it off, so the least
+        effort is asked. Effort "low" also makes replies shorter and faster.
+        Older models that know neither field fall back step by step."""
+        level, model = self.reasoning, self.model.lower()
+        if level == "default":
+            return [{}]
+        if level != "off":
+            return [{"thinking": {"type": "adaptive"}, "output_config": {"effort": level}},
+                    {"output_config": {"effort": level}}, {}]
+        low = {"output_config": {"effort": "low"}}
+        if "sonnet-5-5" in model:
+            return [{"thinking": {"type": "between_tools"}, **low}, low, {}]
+        if "opus-5-5" in model or "fable" in model or "mythos" in model:
+            return [low, {}]
+        return [{"thinking": {"type": "disabled"}, **low}, {"thinking": {"type": "disabled"}}, low, {}]
+
+    def payload(self, messages: list[Message], max_tokens: int, step: int | None = None) -> dict:
         system = "\n\n".join(m.content for m in messages if m.role == "system")
         turns: list[dict] = []
         for m in messages:
@@ -57,7 +77,8 @@ class Anthropic(HTTPModel):
                 stable = turns[-2]
                 stable["content"] = [dict(b) for b in _blocks(stable["content"])]
                 stable["content"][-1]["cache_control"] = CACHE
-        return body
+        steps = self.reasoning_steps()
+        return self.apply_reasoning(body, steps[self.reasoning_step() if step is None else step])
 
     async def list_models(self) -> list[str] | None:
         data = await self.get_json(f"{self.base_url}/models", self.headers())
@@ -68,7 +89,7 @@ class Anthropic(HTTPModel):
 
     async def stream(self, messages: list[Message], max_tokens: int = 1500) -> AsyncIterator[str]:
         url = f"{self.base_url}/messages"
-        async for event in self._stream_sse(url, self.headers(), self.payload(messages, max_tokens)):
+        async for event in self._stream_reasoning(url, self.headers(), messages, max_tokens):
             kind = event.get("type")
             if kind == "content_block_delta":
                 delta = event.get("delta") or {}

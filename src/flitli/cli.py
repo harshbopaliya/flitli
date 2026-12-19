@@ -17,8 +17,23 @@ import os
 import sys
 
 from . import __version__, languages
-from .config import VENDORS, VOICE_LAYERS, Config, ConfigError, load
+from .config import REASONING_LEVELS, VENDORS, VOICE_LAYERS, Config, ConfigError, load
 
+REASONING_HELP = ("how much every model thinks before it answers: off (default: fastest and cheapest), "
+                  "low, medium, high, or default (whatever the provider does)")
+TRANSLATE_HELP = ("who translates replies instead of Sarvam: gemini, openai or sarvam, as vendor:model, "
+                  "e.g. gemini:gemini-3.5-flash (default: Sarvam, as before)")
+NO_TRANSLATE_HELP = "you speak English: nothing is translated, speech goes straight to the model and it answers in English"
+
+
+def _translate(args) -> str | None:
+    """The translate setting from --translate / --no-translate (None: not given)."""
+    if getattr(args, "no_translate", False):
+        return "no"
+    value = getattr(args, "translate", None)
+    if value is not None and value.strip().lower() in ("no", "none", "off", "english"):
+        raise ConfigError("for English only use --no-translate")
+    return value
 
 
 def _speak(text: str, language: str, cfg: Config, enabled: bool) -> None:
@@ -51,7 +66,7 @@ def _hear(args, cfg: Config) -> tuple[str, str]:
 
 def cmd_do(args) -> int:
     cfg = load(args.config, provider=args.provider, stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
-               screen=args.screen)
+               screen=args.screen, reasoning=args.reasoning, translate=_translate(args))
     task = " ".join(args.task).strip()
     if not task and not (args.voice or args.voice_file) and sys.stdin.isatty():
         return interactive(args, cfg)
@@ -89,7 +104,7 @@ def run_task(args, cfg: Config, task: str) -> int:
             return 2
         language = heard or language
         print(f"You said: {task}")
-    language = language or languages.guess(task)
+    language = "en" if cfg.translate == "no" else language or languages.guess(task)
     if not task:
         print('Nothing to do. Example: flitli do "Desktop par hello.py banao"  (or --voice to speak)')
         return 2
@@ -189,7 +204,8 @@ def cmd_live(args) -> int:
     cfg = load(args.config, provider=args.provider, stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
                screen=args.screen, barge_in=getattr(args, "barge_in", None),
                stay_connected=getattr(args, "stay_connected", None),
-               show_in_recordings=args.show_in_recordings)
+               show_in_recordings=args.show_in_recordings, reasoning=args.reasoning,
+               translate=_translate(args))
     cfg.model_spec()  # a missing key is reported here, before the window opens
     if cfg.stay_connected:
         cfg.session_layer()  # and a voice layer that can't stay connected
@@ -268,7 +284,12 @@ def cmd_doctor(args) -> int:
     if args.speed or args.json:
         from . import bench
 
-        return bench.main(load(args.config, provider=args.provider), use_json=args.json)
+        providers = args.provider or []
+        cfg = load(args.config, provider=providers[0] if len(providers) == 1 else None,
+                   reasoning=args.reasoning[0] if args.reasoning and len(args.reasoning) == 1 else None)
+        return bench.main(cfg, use_json=args.json, providers=providers if len(providers) > 1 else None,
+                          reasonings=args.reasoning if args.reasoning and len(args.reasoning) > 1 else None,
+                          runs=max(1, args.runs))
     cfg = load(args.config)
     from .config import ENV_FILES
 
@@ -290,6 +311,10 @@ def cmd_doctor(args) -> int:
             print(f"\n{label}: {pick()}")
         except ConfigError as exc:
             print(f"\n{label}: not set. {exc}")
+    print(f"\nReasoning (thinking before each answer): {cfg.reasoning}")
+    print("Translating: " + {"": "Sarvam (speech into English, replies for 9 languages)",
+                             "no": "no (English only: nothing is translated)"}.get(
+        cfg.translate, f"{cfg.translate} (replies for 9 languages)"))
     print("\nBrowser (agent-browser): " + ("found" if browser.available() else f"not installed. {browser.INSTALL_HINT}"))
     have = apps.installed()
     print("App CLIs found: " + (", ".join(sorted(have)) if have else "none"))
@@ -349,7 +374,10 @@ def cmd_models(args) -> int:
 def cmd_bench(args) -> int:
     from . import bench
 
-    cfg = load(args.config, provider=args.provider)
+    providers = args.provider or []
+    levels = args.reasoning or []
+    cfg = load(args.config, provider=providers[0] if len(providers) == 1 else None,
+               reasoning=levels[0] if len(levels) == 1 else None)
     try:
         return bench.bench_main(
             cfg,
@@ -358,6 +386,8 @@ def cmd_bench(args) -> int:
             output_path=args.output,
             use_json=args.json,
             compare_paths=args.compare,
+            providers=providers if len(providers) > 1 else None,
+            reasonings=levels if len(levels) > 1 else None,
         )
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -388,7 +418,11 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--voice-layer", choices=VOICE_LAYERS, help="who hears you and speaks replies (default: sarvam if its key is set, else gemini-live, else openai-live)")
     d.add_argument("--language", help="your language code (hi, ta, bn, ...) or auto (default)")
     d.add_argument("--speak", action="store_true", help="say replies aloud with the voice layer")
-    d.add_argument("--screen", help="model that looks at the screen for gui steps, e.g. anthropic:claude-sonnet-5-5")
+    d.add_argument("--screen", help="model that looks at the screen for gui steps, e.g. anthropic:claude-haiku-5-5")
+    d.add_argument("--reasoning", choices=REASONING_LEVELS, help=REASONING_HELP)
+    d_tr = d.add_mutually_exclusive_group()
+    d_tr.add_argument("--translate", help=TRANSLATE_HELP)
+    d_tr.add_argument("--no-translate", action="store_true", help=NO_TRANSLATE_HELP)
     d.add_argument("--no-screen", action="store_true", help="never use the mouse and keyboard; commands and browser only")
     d.add_argument("--dry-run", action="store_true", help="plan and highlight screen steps without clicking or typing")
     d.add_argument("--browser-profile", action="store_true", help="attach to your running signed-in Chrome (--auto-connect) after asking permission")
@@ -400,7 +434,11 @@ def build_parser() -> argparse.ArgumentParser:
     d.set_defaults(func=cmd_do)
 
     lv = sub.add_parser("live", help="the Flitli icon floats above every app: click it, speak, it does the task")
-    lv.add_argument("--provider", help="vendor:model, e.g. anthropic:claude-sonnet-5-5")
+    lv.add_argument("--provider", help="vendor:model, e.g. anthropic:claude-haiku-5-5")
+    lv.add_argument("--reasoning", choices=REASONING_LEVELS, help=REASONING_HELP)
+    lv_tr = lv.add_mutually_exclusive_group()
+    lv_tr.add_argument("--translate", help=TRANSLATE_HELP)
+    lv_tr.add_argument("--no-translate", action="store_true", help=NO_TRANSLATE_HELP)
     lv.add_argument("--stt", help="speech-to-text, e.g. sarvam:saaras:v4")
     lv.add_argument("--voice-layer", choices=VOICE_LAYERS, help="who hears you and speaks replies (default: sarvam if its key is set, else gemini-live, else openai-live)")
     lv.add_argument("--language", help="your language code (hi, gu, ta, ...) or auto (default)")
@@ -412,7 +450,7 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--stay-connected", dest="stay_connected", action="store_true", default=None,
                     help="keep one Gemini Live or OpenAI Realtime session open for the whole task, so you can "
                          "ask what it is doing or say ruko/stop mid-task")
-    lv.add_argument("--screen", help="model that looks at the screen, e.g. anthropic:claude-sonnet-5-5 (default: Claude or Gemini)")
+    lv.add_argument("--screen", help="model that looks at the screen, e.g. anthropic:claude-haiku-5-5 (default: Claude or Gemini)")
     lv.add_argument("--no-screen", action="store_true", help="never use the mouse and keyboard; commands and browser only")
     lv.add_argument("--show-in-recordings", action="store_true", default=None, help="let the Flitli overlay appear in screen recordings; it stays out of the model's own screenshots")
     lv.add_argument("--dry-run", action="store_true", help="plan and highlight screen steps without clicking or typing")
@@ -435,7 +473,12 @@ def build_parser() -> argparse.ArgumentParser:
     doc.add_argument("--config")
     doc.add_argument("--speed", action="store_true", help="time one short model call, a control read and a screenshot")
     doc.add_argument("--json", action="store_true", help="with --speed: print the timings as JSON")
-    doc.add_argument("--provider", help="with --speed: the model to time, e.g. gemini:gemini-3.5-flash")
+    doc.add_argument("--provider", action="append", help="with --speed: the model to time, e.g. gemini:gemini-3.5-flash; "
+                     "repeat it to compare models")
+    doc.add_argument("--reasoning", action="append", choices=REASONING_LEVELS,
+                     help="with --speed: how much the model thinks (default off); repeat it to compare, "
+                          "e.g. --reasoning off --reasoning default")
+    doc.add_argument("--runs", type=int, default=1, help="with --speed: calls per model; times are the median (default 1)")
     doc.set_defaults(func=cmd_doctor)
 
     lang = sub.add_parser("languages", help="list the languages Flitli understands and speaks")
@@ -453,7 +496,10 @@ def build_parser() -> argparse.ArgumentParser:
     bn.add_argument("-o", "--output", help="save benchmark results as JSON")
     bn.add_argument("--json", action="store_true", help="print benchmark results as JSON")
     bn.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"), help="compare two saved benchmark JSON files")
-    bn.add_argument("--provider", help="model to benchmark, e.g. anthropic:claude-sonnet-5-5")
+    bn.add_argument("--provider", action="append",
+                    help="model to benchmark, e.g. anthropic:claude-haiku-5-5; repeat it to compare models on the same tasks")
+    bn.add_argument("--reasoning", action="append", choices=REASONING_LEVELS,
+                    help="how much the model thinks (default off); repeat it to compare, e.g. --reasoning off --reasoning default")
     bn.add_argument("--config", help="config file (default ~/.config/flitli/config.toml)")
     bn.set_defaults(func=cmd_bench)
     return p

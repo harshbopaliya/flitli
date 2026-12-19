@@ -20,6 +20,11 @@ class VoiceUsage:
     stt_vendor: str = ""  # the vendor of the last speech-to-text call, for pricing
     tts_vendor: str = ""
     translate_vendor: str = ""
+    # replies translated by a chat model (translate = vendor:model), priced by its tokens
+    translate_model: str = ""
+    translate_model_chars: int = 0
+    translate_input_tokens: int = 0
+    translate_output_tokens: int = 0
     # audio sent to each voice session that stayed open (stay_connected), by session
     sessions: dict[int, float] = field(default_factory=dict)
     session_vendor: str = ""
@@ -55,6 +60,16 @@ def add_translate_chars(chars: int, vendor: str) -> None:
     _usage.translate_chars += max(0, chars)
     if vendor:
         _usage.translate_vendor = vendor
+
+
+def add_translate_tokens(chars: int, model: str, input_tokens: int, output_tokens: int) -> None:
+    """A reply translated by a chat model: counted as translating, priced by the model's tokens."""
+    _usage.translate_chars += max(0, chars)
+    _usage.translate_model_chars += max(0, chars)
+    _usage.translate_input_tokens += max(0, input_tokens)
+    _usage.translate_output_tokens += max(0, output_tokens)
+    if model:
+        _usage.translate_model = model
 
 
 def add_session_seconds(session: int, seconds: float, vendor: str) -> None:

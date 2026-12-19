@@ -8,9 +8,10 @@
     speech to text          SARVAM_STT_MODEL        FLITLI_STT
     speech into English     SARVAM_STT_MODE         FLITLI_SARVAM_MODE
     spoken replies          SARVAM_TTS_MODEL        FLITLI_SARVAM_TTS_MODEL
-    translated replies      SARVAM_TRANSLATE_MODEL  (only here)
+    translated replies      SARVAM_TRANSLATE_MODEL  FLITLI_TRANSLATE (gemini, openai or sarvam:model; no)
+    thinking first          off (in config.py)      FLITLI_REASONING
 
-A model is written "vendor:model", for example "anthropic:claude-sonnet-5-5".
+A model is written "vendor:model", for example "anthropic:claude-haiku-5-5".
 API keys never go in this file: put them in `.env` (copy `.env.example`).
 `flitli models` lists the models your keys can use, `flitli doctor` shows
 what Flitli picked."""
@@ -21,7 +22,7 @@ from __future__ import annotations
 # It understands the task and decides every step.
 #
 #   vendor      key in .env          example
-#   anthropic   ANTHROPIC_API_KEY    "anthropic:claude-sonnet-5-5"  (CLAUDE_API_KEY works too)
+#   anthropic   ANTHROPIC_API_KEY    "anthropic:claude-haiku-5-5"   (CLAUDE_API_KEY works too)
 #   gemini      GEMINI_API_KEY       "gemini:gemini-3.5-flash"      (GOOGLE_API_KEY works too)
 #   sarvam      SARVAM_API_KEY       "sarvam:sarvam-105b"
 #   openai      OPENAI_API_KEY       "openai:<model>"
@@ -38,9 +39,12 @@ BRAIN = ""
 # thinking to Claude or Gemini when one of those keys is there too.
 BRAIN_ORDER = ("anthropic", "gemini", "sarvam")
 
-# The model used when only the vendor is known.
+# The model used when only the vendor is known. Claude Haiku is the default
+# Claude: it answers several times faster than Sonnet (2.3 s vs 9.2 s to the
+# first word in a test from India). Pass --provider anthropic:claude-sonnet-5-5
+# for harder tasks.
 BRAIN_MODELS = {
-    "anthropic": "claude-sonnet-5-5",
+    "anthropic": "claude-haiku-5-5",
     "gemini": "gemini-3.5-flash",
     "sarvam": "sarvam-105b",
     "ollama": "qwen3",
@@ -86,8 +90,15 @@ OPENAI_REALTIME_SESSION_MODEL = "gpt-realtime"
 
 # ---------------------------------------------------------- translated replies
 # The brain writes most languages itself. For the languages it writes poorly it
-# replies in English and Sarvam translates that (voice/translate.py).
+# replies in English and a translator turns that into the person's language
+# (voice/translate.py): Sarvam by default, or any model with --translate.
 SARVAM_TRANSLATE_MODEL = "sarvam-translate:v1"
+# The model a bare vendor name means in --translate (gemini, openai or sarvam).
+TRANSLATE_MODELS = {
+    "gemini": "gemini-3.5-flash",
+    "openai": "gpt-6-luna",
+    "sarvam": SARVAM_TRANSLATE_MODEL,
+}
 # Bodo, Dogri, Konkani, Kashmiri, Maithili, Manipuri, Sanskrit, Santali, Sindhi.
 # Add a code from languages.py (for example "or" for Odia) to translate it too.
 TRANSLATE_REPLIES = frozenset({"brx", "doi", "kok", "ks", "mai", "mni", "sa", "sat", "sd"})

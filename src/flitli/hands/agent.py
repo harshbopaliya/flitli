@@ -219,11 +219,31 @@ class Outcome:
         if usage.tts_chars:
             self.speak_cost_inr = tts_cost_inr(usage.tts_vendor, usage.tts_chars)
         if usage.translate_chars:
-            self.translate_cost_inr = translate_cost_inr(usage.translate_vendor, usage.translate_chars)
+            self.translate_cost_inr = _translate_cost(usage)
         self.session_seconds = [s for s in getattr(usage, "sessions", {}).values() if s > 0]
         if self.session_seconds:
             self.session_cost_inr = stt_cost_inr(usage.session_vendor, sum(self.session_seconds))
         self.recompute_cost()
+
+
+def _translate_cost(usage) -> float | None:
+    """Translating in INR: Sarvam by characters, a chat model by its tokens;
+    None when either part ran and has no known price."""
+    model_chars = getattr(usage, "translate_model_chars", 0)
+    api_chars = usage.translate_chars - model_chars
+    total = 0.0
+    if api_chars:
+        part = translate_cost_inr(usage.translate_vendor, api_chars)
+        if part is None:
+            return None
+        total += part
+    if model_chars:
+        part = cost_inr(getattr(usage, "translate_model", ""), getattr(usage, "translate_input_tokens", 0),
+                        getattr(usage, "translate_output_tokens", 0))
+        if part is None:
+            return None
+        total += part
+    return total
 
 
 def said_note(said: str) -> str:
