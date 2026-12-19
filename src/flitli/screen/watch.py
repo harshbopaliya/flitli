@@ -47,13 +47,16 @@ class Frame:
 
 
 def grab_screen():  # pragma: no cover - needs a screen
-    """(PIL image of the main screen, left, top)."""
+    """(PIL image of the monitor the front window is on, left, top). It
+    follows the window, so a window moved to another monitor is still seen."""
     import mss
     from PIL import Image
 
+    from .capture import front_rect, pick_monitor
+
     grabber = getattr(mss, "MSS", None) or mss.mss
     with grabber() as m:
-        mon = m.monitors[1]
+        mon = pick_monitor(m.monitors, front_rect())
         raw = m.grab(mon)
         return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX"), mon["left"], mon["top"]
 

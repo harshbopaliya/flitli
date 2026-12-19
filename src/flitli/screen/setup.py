@@ -51,6 +51,7 @@ def make_gui(cfg: Config, language: str, confirm: Callable[[str], bool],
         from . import capture
         from .control import Windows
         from .elements import Reader, foreground_title
+        from .stream import Stream, front_monitor, windows_by_monitor
         from .watch import Watcher
 
         model = screen_model(cfg)
@@ -70,5 +71,7 @@ def make_gui(cfg: Config, language: str, confirm: Callable[[str], bool],
                         screen_debug=cfg.screen_debug,
                         debug_dir=f"{cfg.data_dir}/debug" if cfg.screen_debug else "",
                         front_title=foreground_title,
-                        hide_overlay=hide_overlay, settle_s=pace.settle_s)
+                        hide_overlay=hide_overlay, settle_s=pace.settle_s,
+                        stream=Stream(fmt=cfg.screenshot_format), front_monitor=front_monitor,
+                        monitor_windows=windows_by_monitor)
     return agent.run

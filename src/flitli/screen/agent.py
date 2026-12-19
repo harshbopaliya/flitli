@@ -37,6 +37,7 @@ from .capture import Shot
 from .elements import Numbering, Perception, changes
 from .guard import RiskGuard, combine
 from .redact import DEFAULT_PRIVATE_APPS, is_private_app, match_window_title, password_boxes, redact_shot
+from .stream import front_note
 from .watch import changed
 
 MAX_STEPS = 25
@@ -232,6 +233,12 @@ class ScreenAgent:
     screen_output_tokens: int = 0
     screen_model_name: str = ""  # vendor:model last used by the screen model, for pricing
     hide_overlay: Callable[[bool], None] | None = None  # withdraw the overlay around each model screenshot (show_in_recordings)
+    # every monitor (#128): a stream.Stream, the front window's (monitor, count), and the
+    # window titles on each monitor (to keep private apps out); without them, one monitor only
+    stream: object = None
+    front_monitor: Callable[[], tuple] | None = None
+    monitor_windows: Callable[[], dict] | None = None
+    image_bytes: int = 0  # picture bytes sent to the screen model in this task
 
     def _tally_screen_usage(self) -> None:
         """Add this turn's screen-model tokens to the task totals. The adapters
@@ -347,6 +354,7 @@ class ScreenAgent:
         self._convo: list[Message] | None = None  # the running prompt delta turns add to
         self._told = 0  # how many of done_steps the model has been told about
         self.planned_steps: list[str] = []
+        self._front_mon: int | None = None  # the monitor the front window was on last turn
         while self.steps < self.max_steps:
             if self.hooks.stopped():
                 return "stopped by the user"
@@ -384,12 +392,17 @@ class ScreenAgent:
                 out_dir = Path(self.debug_dir)
                 out_dir.mkdir(parents=True, exist_ok=True)
                 (out_dir / f"step-{self.steps:03d}.{shot.ext}").write_bytes(shot.image)
+            where = self._where()
+            has_image = picture and bool(shot.image)
+            extras, hidden = self._others(where[0]) if has_image else ([], [])
+            if has_image:
+                self.image_bytes += len(shot.image) + sum(len(s.image) for _, s in extras)
             t_look = time.monotonic()
             before = self._numbers.apply(snap) if snap else None
-            has_image = picture and bool(shot.image)
             messages, kind = self._prompt(
                 goal, snap, before, shot, has_image,
                 hidden_reason=private_match or ("screenshot unavailable" if picture and not shot.image else ""),
+                extras=extras, hidden=hidden, where=where,
             )
             ran, error, looked, taken = 0, "", False, []
             parser = ActionStream()
@@ -441,7 +454,7 @@ class ScreenAgent:
                 end = time.monotonic()
                 size = sum(len(m.content) for m in messages)
                 print(f"  [timing] controls {1000 * (t_read - t0):.0f} ms ({how}), screen {1000 * (t_look - t_read):.0f} ms, "
-                      f"picture {'yes' if picture else 'no'}, prompt {kind} {size} chars (new {len(messages[-1].content)}), "
+                      f"picture {'yes' if picture else 'no'} (+{len(extras)} other monitors, {self.image_bytes} bytes so far), prompt {kind} {size} chars (new {len(messages[-1].content)}), "
                       f"model first word {1000 * ((t_first or end) - t_look):.0f} ms, turn {1000 * (end - t0):.0f} ms, steps {ran}",
                       file=sys.stderr)
             if self._convo is not None:  # what was done, so the next turn can send only the changes
@@ -471,7 +484,50 @@ class ScreenAgent:
         self.printer(plan)
         return plan
 
-    def _prompt(self, goal: str, snap, before, shot, picture: bool, hidden_reason: str = "") -> tuple[list[Message], str]:
+    def _where(self) -> tuple[int | None, int]:
+        """(the front window's monitor, monitor count); tells the model and the
+        talker when the front window moved to another monitor since last turn."""
+        if self.front_monitor is None:
+            return None, 0
+        try:
+            front, total = self.front_monitor()
+        except Exception:
+            return None, 0
+        note = front_note(self._front_mon, front, total)
+        if note:
+            self.hooks.log(f"note: {note}")
+        if front is not None:
+            self._front_mon = front
+        return front, total
+
+    def _others(self, front: int | None) -> tuple[list, list[int]]:
+        """Small pictures of the other monitors that changed since the model
+        last saw them, and the changed ones held back because a private app is
+        on them. None at all without the window titles per monitor: a picture
+        is never sent that private apps could not be checked on."""
+        if self.stream is None or self.monitor_windows is None or front is None:
+            return [], []
+        try:
+            self.stream.capture()
+            self.stream.saw(front)  # the screenshot shows it
+            changed = [m for m in self.stream.changed() if m != front]
+            if not changed:
+                return [], []  # no change, no picture
+            titles = self.monitor_windows()
+        except Exception:
+            return [], []
+        hidden = [m for m in changed if any(match_window_title(t, self.private_apps) for t in titles.get(m, []))]
+        send = [m for m in changed if m not in hidden and m in titles]
+        for m in hidden:
+            self.stream.saw(m)  # don't ask again until it changes again
+        try:
+            return self.stream.pictures(send), hidden
+        except Exception:
+            return [], hidden
+
+    def _prompt(self, goal: str, snap, before, shot, picture: bool, hidden_reason: str = "",
+                extras: list | None = None, hidden: list | None = None,
+                where: tuple = (None, 0)) -> tuple[list[Message], str]:
         """This turn's messages and "full" or "delta". After a text-only turn in
         the same window, only the changed controls and new steps are added to
         the running prompt (its start stays the same, so providers can cache
@@ -485,6 +541,15 @@ class ScreenAgent:
             seen = f"Screenshot attached ({shot.width}x{shot.height} pixels)."
         else:
             seen = 'No screenshot this turn; answer {"action": "look"} if you need one.'
+        front, total = where
+        if front is not None and total > 1:
+            seen += f" The front window is on monitor {front} of {total} (numbered left to right)."
+        extras = extras or []
+        if picture and extras:
+            seen += (" Also attached after it, smaller and for context only (positions always refer to the first "
+                     "screenshot): " + ", ".join(f"monitor {m}" for m, _ in extras) + ", changed since you last saw them.")
+        if hidden:
+            seen += " Not shown: " + ", ".join(f"monitor {m}" for m in hidden) + " (a private app is open there)."
         controls = snap.to_text(to_picture) if snap else "(no control list for this window)"
         system = Message("system", PROMPT.format(goal=goal, language=self.language, batch=MAX_BATCH))
         convo, told = self._convo, self._told
@@ -501,7 +566,7 @@ class ScreenAgent:
                 return list(convo), "delta"
         history = "\n".join(f"{i}. {s}" for i, s in enumerate(self.done_steps, 1)) or "none yet"
         convo = [system, Message("user", f"Controls:\n{controls}\n\n{seen}\n\nSteps so far:\n{history}\n\nWhat next?",
-                                 images=[shot.image] if picture else [])]
+                                 images=([shot.image] + [s.image for _, s in extras]) if picture else [])]
         self._convo = None if picture else convo  # a picture is never carried into later turns
         return list(convo), "full"
 

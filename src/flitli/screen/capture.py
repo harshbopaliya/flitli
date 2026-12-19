@@ -1,4 +1,4 @@
-"""Screenshots of the main screen, shrunk for the model (needs the `screen`
+"""Screenshots of the monitor the front window is on, shrunk for the model (needs the `screen`
 extra: mss and Pillow)."""
 
 from __future__ import annotations
@@ -55,6 +55,38 @@ class Shot:
         return round(self.left + x * self.scale), round(self.top + y * self.scale)
 
 
+def front_rect() -> tuple[int, int, int, int] | None:  # pragma: no cover - Windows only
+    """(left, top, width, height) of the front window, or None."""
+    import sys
+
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetForegroundWindow()
+        r = wintypes.RECT()
+        if not hwnd or user32.IsIconic(hwnd) or not user32.GetWindowRect(hwnd, ctypes.byref(r)):
+            return None
+        return r.left, r.top, r.right - r.left, r.bottom - r.top
+    except Exception:
+        return None
+
+
+def pick_monitor(mss_monitors: list[dict], rect: tuple[int, int, int, int] | None) -> dict:
+    """The mss monitor showing most of `rect` (the front window), else the main
+    one (mss_monitors[1]; [0] is the whole desktop)."""
+    from .monitors import overlap
+
+    screens = mss_monitors[1:] or mss_monitors
+    if rect is None:
+        return screens[0]
+    best = max(screens, key=lambda m: overlap((m["left"], m["top"], m["width"], m["height"]), rect))
+    return best if overlap((best["left"], best["top"], best["width"], best["height"]), rect) else screens[0]
+
+
 def take(max_width: int = MAX_WIDTH, fmt: str = DEFAULT_FORMAT) -> Shot:  # pragma: no cover - needs a screen
     try:
         import mss
@@ -63,7 +95,7 @@ def take(max_width: int = MAX_WIDTH, fmt: str = DEFAULT_FORMAT) -> Shot:  # prag
         raise RuntimeError('seeing the screen needs the screen extra: pip install -e ".[screen]"') from None
     grabber = getattr(mss, "MSS", None) or mss.mss
     with grabber() as m:
-        mon = m.monitors[1]
+        mon = pick_monitor(m.monitors, front_rect())  # the monitor the front window is on
         raw = m.grab(mon)
         img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
     scale = 1.0
