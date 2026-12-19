@@ -15,6 +15,8 @@
 
 <p align="center"><b>Speak in your language. Your computer does the rest.</b></p>
 
+<p align="center">English · <a href="README.hi.md">हिन्दी</a></p>
+
 Flitli is an open-source voice agent for your computer. Say what you want in Hindi, Tamil, Bengali, Hinglish or any of the 22 scheduled Indian languages, or in English, and it does the task: makes the file, sorts the photos, converts the document, fills the web form. Then it tells you what it did, in your language.
 
 It is built for people who are not technical. They never see a terminal, a command or a model name. Under the hood Flitli works through the command line and the browser's text wherever it can, because that is faster and far cheaper than reading screenshots.
