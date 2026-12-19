@@ -128,6 +128,7 @@ def test_anthropic_reports_cached_tokens(monkeypatch):
 def openai_call(spec, messages, monkeypatch, usage=None):
     monkeypatch.setenv("OPENAI_API_KEY", "o-key")
     monkeypatch.setenv("MISTRAL_API_KEY", "m-key")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "d-key")
     seen = {}
 
     def handler(req):
@@ -149,13 +150,22 @@ def test_openai_system_first_and_cache_key(monkeypatch):
     assert body["messages"][0] == {"role": "system", "content": LONG}
     assert body["prompt_cache_key"] == again["prompt_cache_key"]  # same prompt start, same cache
     assert model.usage.cached_tokens == 1024 and model.usage.input_tokens == 1200
-    assert body["max_tokens"] == 1500 and "reasoning_effort" not in body
+    assert body["max_completion_tokens"] == 1500 and "max_tokens" not in body
+    assert "temperature" not in body and "reasoning_effort" not in body
+
+
+def test_openai_older_model_keeps_temperature(monkeypatch):
+    body, _ = openai_call("openai:gpt-4o", SHORT, monkeypatch)
+    assert body["max_completion_tokens"] == 1500 and "max_tokens" not in body
+    assert body["temperature"] == 0.2
 
 
 def test_other_chat_completions_servers_get_no_cache_key(monkeypatch):
-    body, _ = openai_call("mistral:mistral-large-latest", SHORT, monkeypatch)
-    assert "prompt_cache_key" not in body
-    assert body["temperature"] == 0.2 and body["max_tokens"] == 1500
+    for spec in ("mistral:mistral-large-latest", "deepseek:deepseek-chat"):
+        body, _ = openai_call(spec, SHORT, monkeypatch)
+        assert "prompt_cache_key" not in body
+        assert body["temperature"] == 0.2 and body["max_tokens"] == 1500
+        assert "max_completion_tokens" not in body
 
 
 def test_gemini_reports_cached_tokens(monkeypatch):

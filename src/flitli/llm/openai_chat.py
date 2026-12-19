@@ -7,9 +7,15 @@ Bedrock's OpenAI endpoint, and local servers such as Ollama and LM Studio."""
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import AsyncIterator
 
 from .base import HTTPModel, Message, ModelError, b64, origin
+
+
+# OpenAI's reasoning models (the o-series and GPT-5 and later) reject a
+# non-default temperature; older chat models such as gpt-4o accept it.
+_REASONING_MODEL = re.compile(r"^(?:o[134](?:-|$)|gpt-(?:[5-9]|\d{2,})(?:\.|-|$))", re.IGNORECASE)
 
 
 def _content(m: Message):
@@ -39,6 +45,13 @@ class OpenAIChat(HTTPModel):
             "stream_options": {"include_usage": True},
         }
         if self.vendor == "openai" and self.base_url.startswith("https://api.openai.com/"):
+            # OpenAI's newer models reject max_tokens and ask for
+            # max_completion_tokens instead, which older OpenAI chat models
+            # accept too. The other services on this adapter may not know
+            # the new name, so they keep max_tokens above.
+            body["max_completion_tokens"] = body.pop("max_tokens")
+            if _REASONING_MODEL.match(self.model):
+                del body["temperature"]
             # OpenAI caches a repeated prompt start by itself (system prompt first,
             # byte-identical); the key sends calls with the same start to the same cache.
             system = "".join(m.content for m in messages if m.role == "system")
