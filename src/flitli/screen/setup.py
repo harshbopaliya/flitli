@@ -11,6 +11,7 @@ from typing import Callable
 from .. import languages
 from ..config import Config, ConfigError
 from .agent import ScreenAgent, ScreenHooks
+from .audit import AuditLog
 from .guard import RiskGuard
 from .redact import DEFAULT_PRIVATE_APPS
 
@@ -77,5 +78,6 @@ def make_gui(cfg: Config, language: str, confirm: Callable[[str], bool],
                         stream=Stream(fmt=cfg.screenshot_format), front_monitor=front_monitor,
                         monitor_windows=windows_by_monitor,
                         drag_pause_s=max(0, int(getattr(cfg, "drag_pause_ms", 20))) / 1000,
-                        instructions=cfg.standing().text if hasattr(cfg, "standing") else "")
+                        instructions=cfg.standing().text if hasattr(cfg, "standing") else "",
+                        audit=AuditLog(cfg.data_dir, enabled=bool(getattr(cfg, "audit_log", True))))
     return agent.run

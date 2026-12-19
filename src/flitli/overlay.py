@@ -167,6 +167,7 @@ class Overlay:  # pragma: no cover - a window
         self.root.geometry(f"{SIZE}x{SIZE}+{self.x}+{self.y}")
         self.menu = tk.Menu(self.root, tearoff=0)
         self.menu.add_command(label="Type a task", command=self._type)
+        self.menu.add_command(label="Last task's screen steps", command=self._show_audit)
         self.menu.add_command(label="Quit", command=self.root.destroy)
         self.canvas.bind("<ButtonPress-1>", self._on_press)
         self.canvas.bind("<B1-Motion>", self._on_drag)
@@ -414,6 +415,24 @@ class Overlay:  # pragma: no cover - a window
             self._park()
             if title:
                 self._say(title, accent=PINK)
+
+    def _show_audit(self) -> None:
+        """The last task's screen steps (#56), in the caption; flitli audit --undo reverses them."""
+        from .screen import audit
+        from .ui.caption import format_step_list
+
+        cfg = getattr(self.live, "cfg", None)
+        steps = audit.last_task(cfg.data_dir) if cfg is not None else []
+        lines = [f"{i}. {audit.describe(e)}" for i, e in enumerate(steps, 1)] or ["No screen steps logged yet"]
+        if self.stage is None:
+            print("\n".join(lines))
+            return
+        self._stage_on()
+        self.docked = True
+        self._ui(lambda: self.caption.say("Last task's screen steps", format_step_list(lines, max_lines=6), PINK,
+                                          keep_newlines=True))
+        self._ui(self.caption.dock_top)
+        self.caption_until = time.monotonic() + 8.0
 
     # ------------------------------------------------------------ the status pill (#42)
     def _ui_pill(self, fn, *args) -> None:

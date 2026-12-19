@@ -194,6 +194,7 @@ class Config:
     drag_pause_ms: int = 20  # between a screen drag's small moves (#94): raise it for apps that miss fast drags
     instructions: str = ""  # your standing instructions for every task (#132): the text, or a path to a file
     status_pill: bool = True  # flitli live: a small pill with the step count, Pause and Stop while a task runs (#42)
+    audit_log: bool = True  # one local line per screen step (no screenshots, no typed text), for flitli audit (#56)
     instructions_file: str = ""  # --instructions-file; else ~/.config/flitli/instructions.md when it exists
     reasoning: str = "off"  # how much every model thinks before answering: off, low, medium, high or default
     # who translates: "" (Sarvam, as always), gemini, openai or sarvam (vendor or vendor:model),
@@ -366,7 +367,7 @@ class Config:
 FIELDS = (
     "provider", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
     "private_apps", "screen_debug", "screenshot_format", "barge_in", "stay_connected", "session_idle_s", "lanes", "talker", "speed", "prompt_cache",
-    "show_in_recordings", "camera", "drag_pause_ms", "instructions", "instructions_file", "status_pill", "voice_layer", "language", "data_dir", "max_turns", "reasoning", "translate",
+    "show_in_recordings", "camera", "drag_pause_ms", "instructions", "instructions_file", "status_pill", "audit_log", "voice_layer", "language", "data_dir", "max_turns", "reasoning", "translate",
 )
 
 REASONING_LEVELS = ("off", "low", "medium", "high", "default")
@@ -550,6 +551,13 @@ def load(path: str | Path | None = None, **overrides) -> Config:
     if fmt not in SCREENSHOT_FORMATS:
         raise ConfigError("screenshot_format must be jpeg or png")
     cfg.screenshot_format = fmt
+    if isinstance(cfg.audit_log, str):
+        low = cfg.audit_log.strip().lower()
+        if low not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            raise ConfigError("audit_log must be true or false")
+        cfg.audit_log = low in {"1", "true", "yes", "on"}
+    else:
+        cfg.audit_log = bool(cfg.audit_log)
     if isinstance(cfg.status_pill, str):
         low = cfg.status_pill.strip().lower()
         if low not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
