@@ -170,6 +170,28 @@ def changes(before: Snapshot, after: Snapshot, to_picture=None) -> str:
     return "\n".join(lines) or "(no change)"
 
 
+def patch(snap: Snapshot, updated: list[Element]) -> Snapshot | None:
+    """Apply controls that changed (a UI Automation property event: a new
+    name, value, focus or enabled state) to a numbered snapshot, without
+    reading the window again. Each keeps its #number; the others are
+    untouched. A control is found by kind and box, else by kind and name.
+    None when one can't be found or anything moved: then read afresh."""
+    out = snap.copy()
+    for new in updated:
+        match = next((e for e in out.items if e.kind == new.kind and e.box == new.box), None)
+        if match is None and new.name:
+            match = next((e for e in out.items if e.kind == new.kind and e.name == new.name), None)
+        if match is None or match.box != new.box:
+            return None
+        match.name, match.value = clip(new.name), "" if new.password else clip(new.value, 40)
+        match.focused, match.enabled, match.password = new.focused, new.enabled, new.password
+        if new.focused:  # one control has the focus
+            for e in out.items:
+                if e is not match:
+                    e.focused = False
+    return out
+
+
 def clip(text: str, n: int = NAME_CHARS) -> str:
     text = " ".join(str(text or "").split()).replace('"', "'")
     return text if len(text) <= n else text[: n - 1] + "…"
@@ -332,6 +354,22 @@ class Perception:
         with self._cond:
             self._stop = True
             self._cond.notify_all()
+
+    def patch(self, updated: list[Element]) -> bool:
+        """A UI Automation property event: update the cached controls in
+        place, so the next turn needs no re-read and only those controls show
+        as changed. Falls back to a full re-read (mark_dirty) when they can't
+        be matched. Safe from any thread; True when patched."""
+        with self._cond:
+            if self._have is None or self._have[1] is None:
+                return False
+            key, snap, at = self._have
+            fixed = patch(snap, updated)
+            if fixed is None:
+                self._dirty = True
+                return False
+            self._have = (key, fixed, at)
+            return True
 
     def mark_dirty(self) -> None:
         """The screen changed in a way the fingerprint may miss: read afresh next time.
