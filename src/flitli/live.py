@@ -418,8 +418,9 @@ class Live:
                     self._hear_and_do(pcm, rate, text, turn)
                     break
                 except Exception as exc:  # the bar shows a plain line, never a traceback
-                    # a talker that refuses flitli's settings, before anything was done (#157)
-                    if not retried and not turn.first and self._fall_back(exc):
+                    # before anything was done: a talker that refuses flitli's settings (#157),
+                    # or a live session whose connection dropped (#163), is replaced and tried once more
+                    if not retried and not turn.first and (self._fall_back(exc) or self._reconnect(exc)):
                         retried = True
                         continue
                     detail = friendly(exc)
@@ -794,6 +795,19 @@ class Live:
         print(f"flitli: {names[self._lane]} refused the session ({str(exc)[:160]}); using the Sarvam talker",
               file=sys.stderr, flush=True)
         self._switch_lane("sarvam", "", f"Switched to Sarvam: {names[self._lane]} refused the session")
+        return True
+
+    def _reconnect(self, exc: BaseException) -> bool:
+        """The live session's connection dropped (a weak network): close it so
+        the next try opens a new one, which is told the conversation so far.
+        True when the task should be tried again (#163)."""
+        from .voice.session import dropped
+
+        if not self.stay or self._link is None or not dropped(exc):
+            return False
+        print(f"flitli: the voice session dropped ({str(exc)[:160]}); opening a new one", file=sys.stderr, flush=True)
+        self._end_link()
+        self.post(("session", "Reconnected: the voice connection dropped"))
         return True
 
     def _count_empty(self, heard) -> None:

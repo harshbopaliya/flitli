@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 from .. import constants, languages
 from .audio import RATE, resample, seconds, to_wav
-from .stt import STTError, Transcript
+from .stt import KEEPALIVE, STTError, Transcript
 
 URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 STT_MODEL = constants.GEMINI_LIVE_STT_MODEL
@@ -46,7 +46,7 @@ def _connect(key: str):
         from websockets.asyncio.client import connect
     except ImportError:
         raise STTError('Gemini Live needs the websockets package: pip install -e ".[voice]"') from None
-    return connect(f"{URL}?key={key}", max_size=None)
+    return connect(f"{URL}?key={key}", max_size=None, **KEEPALIVE)
 
 
 async def _open(ws, setup: dict) -> None:

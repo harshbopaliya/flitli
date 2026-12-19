@@ -30,7 +30,7 @@ from urllib.parse import urlencode
 
 from .. import constants, languages
 from .audio import RATE, resample, seconds
-from .stt import STTError, Transcript
+from .stt import KEEPALIVE, STTError, Transcript
 
 CHUNK = RATE // 10 * 2  # 100 ms of 16-bit audio
 QUIET_S = 0.8  # after the flush, no new transcript for this long: it is final
@@ -42,7 +42,7 @@ def _connect(url: str, key: str):
         from websockets.asyncio.client import connect
     except ImportError:
         raise STTError('Sarvam streaming needs the websockets package: pip install -e ".[voice]"') from None
-    return connect(url, additional_headers={"Api-Subscription-Key": key}, max_size=None)
+    return connect(url, additional_headers={"Api-Subscription-Key": key}, max_size=None, **KEEPALIVE)
 
 
 def merge(text: str, new: str) -> str:
