@@ -11,6 +11,7 @@ back to the model next turn, until it writes `done`. Actions, cheapest first:
     tree "folder"            list a folder from the index
     gui "goal"               a step only the screen can do: the screen agent looks and clicks
     camera "what to look at" one webcam frame, when the camera is on and the person asked (#129)
+    wait "what for"          the next step needs a slow app: wait for its window to change (#131)
     ask "question"           ask the user yes/no before anything irreversible
     say "text"               tell the user something, in their language
     done "summary"           finish, with a short summary in the user's language
@@ -32,7 +33,7 @@ from ..llm.pricing import cost_inr, stt_cost_inr, translate_cost_inr, tts_cost_i
 from . import apps, browser, shell
 from .filetree import FileTree, user_folders
 
-VERBS = ("run", "write", "app", "browser", "find", "tree", "gui", "camera", "ask", "say", "done")
+VERBS = ("run", "write", "app", "browser", "find", "tree", "gui", "camera", "wait", "ask", "say", "done")
 MAX_TURNS = 15
 MAX_ACTIONS_PER_TURN = 8
 # Room for a whole program in one reply (a small game is ~3,000 tokens).
@@ -162,6 +163,9 @@ class Hooks:
     # voice/session.py) and returns what they said as a correction ("" for none).
     interject: Callable[[], str] = lambda: ""
     note: Callable[[str], None] = lambda s: None  # a step finished: what came of it (for the live voice session)
+    # The next step depends on something slow outside Flitli (#131): wait for the window to change,
+    # with no model call, while other tasks work. "what for" -> what came of it. None: no waiting here.
+    wait: Callable[[str], str] | None = None
 
 
 @dataclass
@@ -275,6 +279,10 @@ GUI_ON = """a screen agent looks at the screen and uses mouse and keyboard in AN
                            open, asks the person once before opening one, and never touches their open work.
                            The result says what happened."""
 GUI_OFF = """only when nothing above can do it. No screen agent is running now: tell the user what to click."""
+WAIT_ON = """  wait "what for"          when the next step depends on something slow outside you (an image being generated, a
+                           download, an app or a page loading): wait once for its window to change instead of
+                           checking again and again. Other tasks may work meanwhile. The result says if it changed.
+"""
 CAMERA_ON = """  camera "what to look at" one picture from the user's webcam, only when the user asked you to look at them or
                            through the camera ("how many fingers am I holding up?"). It comes with the next results,
                            once; answer from it with say or done. Never use it to look at the screen.
@@ -282,7 +290,7 @@ CAMERA_ON = """  camera "what to look at" one picture from the user's webcam, on
 
 
 def system_prompt(language: str, found_apps: dict[str, str], has_browser: bool, tree_summary: str, cwd: str,
-                  has_screen: bool = False, has_camera: bool = False) -> str:
+                  has_screen: bool = False, has_camera: bool = False, has_wait: bool = False) -> str:
     lang = languages.name(language) if language else (
         "the same language and the same script as the user's own message (first work out which language it is; "
         "English when it is in English; an Indian language typed in Latin letters is answered in that language, "
@@ -310,7 +318,7 @@ Write actions, one per line, and nothing else. Use the first one that can do the
   find "words or *.ext"    search by name, or use "photos from yesterday" or "PDFs from last week".
   tree "folder"            list a folder from the index.
   gui "goal"               {GUI_ON if has_screen else GUI_OFF}
-{CAMERA_ON if has_camera else ""}  ask "question"           a yes/no question to the user. Ask BEFORE anything that sends, posts, buys, pays,
+{CAMERA_ON if has_camera else ""}{WAIT_ON if has_wait else ""}  ask "question"           a yes/no question to the user. Ask BEFORE anything that sends, posts, buys, pays,
                            deletes, overwrites or installs, unless the user already asked for exactly that.
   say "text"               a short message to the user.
   done "summary"           finish. One or two plain sentences: what you did and where the result is.
@@ -406,6 +414,10 @@ class DoAgent:
             return result
         if verb == "camera":
             return self.look(arg)
+        if verb == "wait":
+            if self.hooks.wait is None:
+                return "nothing to wait with here; take the next step, or tell the user to come back later."
+            return self.hooks.wait(arg)
         if verb == "ask":
             return "the user said yes" if self.hooks.confirm(arg) else "the user said no"
         if verb == "say":
@@ -473,7 +485,8 @@ class DoAgent:
         out = Outcome()
         self.task, self._frames = task, []
         system = system_prompt(self.language, self.found_apps, self.has_browser, self.tree.summary(), self.cwd,
-                               has_screen=self.hooks.gui is not None, has_camera=self.camera is not None)
+                               has_screen=self.hooks.gui is not None, has_camera=self.camera is not None,
+                               has_wait=self.hooks.wait is not None)
         messages = [Message("system", system), Message("user", task)]
         recent: list[tuple[str, ...]] = []
         cost_known = True

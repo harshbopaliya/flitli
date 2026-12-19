@@ -566,6 +566,9 @@ class Overlay:  # pragma: no cover - a window
                     elif event[0] == "session":  # the live voice session's status (#48)
                         if self.stage is not None:
                             self._ui(self.caption.set_badge, event[1])
+                    elif event[0] == "task":  # a task's state when several run (#131): task 2 waiting
+                        if self.stage is not None:
+                            self._ui(self.caption.set_badge, f"Task {event[1]}: {event[2]}")
                 except Exception as exc:
                     print(f"flitli: event error: {exc}", file=sys.stderr)
         except queue.Empty:

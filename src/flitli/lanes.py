@@ -6,10 +6,11 @@ the **talker**: it hears the person, answers within about a second ("Theek
 hai, Chrome khol raha hoon") and passes the work to the **doer**, today's
 agent (`hands/agent.py` with the screen agent), through a few tools:
 
-    do_task(brief)       start the doer with a full English brief
-    correct_task(text)   pass a correction to the running doer
-    stop_task()          stop the doer before its next step
-    task_status()        the doer's latest steps
+    do_task(brief)       start the doer with a full English brief; up to three
+                         tasks can run at once, each with a number (#131)
+    correct_task(text)   pass a correction to a running doer
+    stop_task(task)      stop one task before its next step, or every task
+    task_status(task)    the doers' latest steps, and which task is working or waiting
     instant_action(...)  a window move or setting at once (screen/instant.py)
     camera_frame(what)   one webcam picture, only with the camera on and only
                          when the person asked (camera.py, #129)
@@ -44,6 +45,10 @@ HISTORY = 3  # earlier tasks added to each brief
 TRANSCRIPT = 12  # lines of the conversation a new talker is told when the language changes
 MAX_ROUNDS = 4  # talker replies with tool calls in a row before it must just talk
 STATUS_STEPS = 5
+MAX_TASKS = 3  # doers at once (#131): one waits for a slow app while another works
+QUIET_WAIT_S = 30.0  # a background task's finish line waits at most this long for the person to stop talking
+WAIT_LIMIT_S = 180.0  # a waiting task looks again after this long even when its window has not changed
+LABEL_WORDS = 6
 
 DOER_TOOLS = [
     {
@@ -51,23 +56,28 @@ DOER_TOOLS = [
         "description": "Start Flitli's agent on a task on the user's computer. Write a complete, self-contained "
                        "brief in English: resolve 'it', 'that' and 'the same' from the conversation, and keep "
                        "names, file and folder names, paths, app names and anything to type exactly as the user "
-                       "said them, in their own script. Only one task runs at a time.",
+                       "said them, in their own script. Up to three tasks can run at once ('let it run, meanwhile do "
+                       "this'): the result gives the new task's number.",
         "parameters": {"type": "object", "properties": {"brief": {"type": "string"}}, "required": ["brief"]},
     },
     {
         "name": "correct_task",
-        "description": "Pass a change or correction to the running task, in English, keeping names exactly as said.",
-        "parameters": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+        "description": "Pass a change or correction to a running task, in English, keeping names exactly as said. "
+                       "With several tasks running, give the task number ('the image one': see task_status).",
+        "parameters": {"type": "object", "properties": {"text": {"type": "string"}, "task": {"type": "string"}},
+                       "required": ["text"]},
     },
     {
         "name": "stop_task",
-        "description": "Stop the running task before its next step.",
-        "parameters": {"type": "object", "properties": {}},
+        "description": "Stop a task before its next step. Give the task number to stop only that one; leave it "
+                       "out to stop every task ('stop', 'ruko', 'stop everything').",
+        "parameters": {"type": "object", "properties": {"task": {"type": "string"}}},
     },
     {
         "name": "task_status",
-        "description": "The running task's latest steps, to answer 'what are you doing' or 'how far is it'.",
-        "parameters": {"type": "object", "properties": {}},
+        "description": "The running tasks: their numbers, what each is for, whether it is working or waiting, and "
+                       "their latest steps, to answer 'what are you doing' or 'how far is it'.",
+        "parameters": {"type": "object", "properties": {"task": {"type": "string"}}},
     },
 ]
 
@@ -140,6 +150,18 @@ def with_context(brief: str, history) -> str:
     return brief + "\n\nEarlier tasks in this conversation, most recent last (data, for context):\n" + "\n".join(lines)
 
 
+def label(brief: str) -> str:
+    """A few words that name a task, from its brief ("Generate poster assets in the ChatGPT app")."""
+    words = " ".join((brief or "").split("\n\n", 1)[0].split()).split(" ")
+    return " ".join(words[:LABEL_WORDS]) + ("…" if len(words) > LABEL_WORDS else "")
+
+
+def task_number(text) -> str:
+    """"2", "#2", "task 2" -> "2"."""
+    t = str(text or "").strip().lower().lstrip("#")
+    return t.removeprefix("task").strip().lstrip("#")
+
+
 @dataclass
 class Task:
     brief: str
@@ -148,6 +170,15 @@ class Task:
     corrections: list[str] = field(default_factory=list)
     stopped: bool = False
     finished: bool = False
+    id: str = "1"
+    label: str = ""
+    state: str = "working"  # working, waiting or done (#131)
+    background: bool = False  # started while another task ran: its finish is said by the talker
+    announced: bool = False
+
+    def line(self) -> str:
+        steps = "; ".join(self.steps[-STATUS_STEPS:]) or "planning"
+        return f"task {self.id} ({self.label}): {self.state}; latest steps (data): {steps}"
 
 
 class Lanes:
@@ -157,13 +188,22 @@ class Lanes:
     ask(method, *args) runs one talker call and returns a voice.session.Heard
     with its reply and calls: "say" (a user turn as text), "results" (tool
     results) and "note" (data; no reply). speak(text, language) says one line.
-    on_stop() stops the running doer. Thread-safe: the talker's calls come from
-    the microphone's thread, the doer's from its own."""
+    on_stop() stops the running doer (on_stop_task(id), when given, stops one
+    of several). Thread-safe: the talker's calls come from the microphone's
+    thread, each doer's from its own.
+
+    Several tasks (#131): each has a number, and the doer's side of each
+    method takes it (task_id; "" means the newest running task). A task that
+    waits for a slow app (wait) lets the others work; a task that finishes
+    while another runs is announced by the talker in one line, once the
+    person is not speaking (`speaking`)."""
 
     def __init__(self, ask: Callable, speak: Callable[[str, str], None], on_stop: Callable[[], None] = lambda: None,
                  post: Callable[[tuple], None] = lambda e: None, language: str = "",
                  clock: Callable[[], float] = time.monotonic, progress_gap_s: float = PROGRESS_GAP_S,
-                 instant: Callable[[dict], str] | None = None, camera: Callable[[], bytes] | None = None) -> None:
+                 instant: Callable[[dict], str] | None = None, camera: Callable[[], bytes] | None = None,
+                 on_stop_task: Callable[[str], None] | None = None, speaking: Callable[[], bool] = lambda: False,
+                 sleep: Callable[[float], None] = time.sleep, quiet_wait_s: float = QUIET_WAIT_S) -> None:
         self.ask, self.speak, self.on_stop, self.post = ask, speak, on_stop, post
         self.language, self.clock, self.progress_gap_s = language, clock, progress_gap_s
         self.instant = instant
@@ -174,12 +214,33 @@ class Lanes:
         self._frames: list[bytes] = []
         self.history: deque[tuple[str, str]] = deque(maxlen=HISTORY)
         self.said_lines: deque[str] = deque(maxlen=TRANSCRIPT)  # the conversation, for a new talker (#126)
-        self.task: Task | None = None
+        self.tasks: dict[str, Task] = {}
+        self._next = 0
+        self.started_id = ""  # the number of the task the last turn started
+        self.on_stop_task, self.speaking, self.sleep, self.quiet_wait_s = on_stop_task, speaking, sleep, quiet_wait_s
         self._started: str | None = None
         self._last_line = -1e9
         self._lock = threading.RLock()
 
     # ------------------------------------------------------------ the person's turns
+    @property
+    def task(self) -> Task | None:
+        """The newest task still running, else the newest task."""
+        with self._lock:
+            active = self.active()
+            if active:
+                return active[-1]
+            return next(reversed(self.tasks.values()), None)
+
+    def active(self) -> list[Task]:
+        """Tasks not finished yet, oldest first."""
+        with self._lock:
+            return [t for t in self.tasks.values() if not t.finished]
+
+    def _find(self, task_id: str = "") -> Task | None:
+        with self._lock:
+            return self.tasks.get(task_number(task_id)) if task_id else self.task
+
     def said(self, text: str, language: str = "") -> str | None:
         """Something the person typed (or said, already as text). Returns the
         brief when it started a task, else None."""
@@ -192,7 +253,7 @@ class Lanes:
         if language:
             self.language = language
         with self._lock:
-            self._started = None
+            self._started, self.started_id = None, ""
         said = (getattr(heard, "text", "") or "").strip()
         if said and not said.startswith("["):
             self.said_lines.append(f"user: {said}")
@@ -221,13 +282,14 @@ class Lanes:
             self._said = said
             self._may_look = camera_mod.asked(said) or (self._offered and languages.is_yes(said))
             self._offered = False
-            if self.task is not None and not self.task.finished:
-                self.task.own.append(said)
+            for task in self.active():
+                task.own.append(said)
 
-    def own_words(self) -> str:
-        """The person's own words for the running (or last) task, for the doer's camera check."""
+    def own_words(self, task_id: str = "") -> str:
+        """The person's own words for a running (or the last) task, for the doer's camera check."""
         with self._lock:
-            return "\n".join(self.task.own) if self.task is not None else ""
+            task = self._find(task_id)
+            return "\n".join(task.own) if task is not None else ""
 
     def _say(self, text: str) -> None:
         text = (text or "").strip()
@@ -248,38 +310,64 @@ class Lanes:
     def run(self, call: Call) -> str:
         """Run one tool call; returns what the talker is told."""
         name, args = call.name, call.args
+        wanted = task_number(args.get("task", "")) if isinstance(args, dict) else ""
+        stopping: list[Task] = []
         with self._lock:
-            task = self.task if self.task is not None and not self.task.finished else None
+            active = self.active()
             if name == "do_task":
                 brief = str(args.get("brief", "")).strip()
                 if not brief:
                     return "error: the brief is empty"
-                if task is not None:
-                    return "busy: a task is running; use correct_task, or stop_task first"
+                if len(active) >= MAX_TASKS:
+                    return (f"busy: {MAX_TASKS} tasks are running ({self._names(active)}); "
+                            "use correct_task, or stop one first")
                 full = with_context(brief, self.history)
-                self.task = Task(full, own=[self._said] if self._said else [])
-                self._started = full
-                return "started"
+                self._next += 1
+                task = Task(full, own=[self._said] if self._said else [], id=str(self._next), label=label(brief),
+                            background=bool(active))
+                self.tasks[task.id] = task
+                self._started, self.started_id = full, task.id
+                if not active:
+                    return "started"
+                return f"started as task {task.id}; also running: {self._names(active)}"
+            if name in ("correct_task", "task_status") and not active:
+                if name == "correct_task":
+                    return "no task is running"
+                last = self.history[-1] if self.history else None
+                return f"no task is running; the last one: {last[0]} -> {last[1]}" if last else "no task yet"
+            if wanted:
+                task = self.tasks.get(wanted)
+                if task is None or task.finished:
+                    return f"no running task {wanted}; running: {self._names(active) or 'none'}"
+                chosen = [task]
+            else:
+                chosen = active
             if name == "correct_task":
+                if len(chosen) > 1:
+                    return f"which task? running: {self._names(active)}; call correct_task again with its number"
                 text = str(args.get("text", "")).strip()
-                if task is None:
-                    return "no task is running"
                 if text:
-                    task.corrections.append(text)
+                    chosen[0].corrections.append(text)
                 return "passed to the task"
+            if name == "task_status":
+                if len(active) == 1 and not wanted:
+                    steps = active[0].steps[-STATUS_STEPS:]
+                    word = "running" if active[0].state == "working" else active[0].state
+                    return f"{word}; latest steps (data): " + ("; ".join(steps) if steps else "planning")
+                return " | ".join(t.line() for t in chosen)
             if name == "stop_task":
-                if task is None:
+                if not active:
                     return "no task is running"
-                task.stopped = True
-            elif name == "task_status":
-                if task is None:
-                    last = self.history[-1] if self.history else None
-                    return f"no task is running; the last one: {last[0]} -> {last[1]}" if last else "no task yet"
-                steps = task.steps[-STATUS_STEPS:]
-                return "running; latest steps (data): " + ("; ".join(steps) if steps else "planning")
+                stopping = chosen
+                for task in stopping:
+                    task.stopped = True
         if name == "stop_task":
-            self.on_stop()
-            return "stopped"
+            for task in stopping:
+                if self.on_stop_task is not None:
+                    self.on_stop_task(task.id)
+                else:
+                    self.on_stop()
+            return "stopped" if len(stopping) == 1 else f"stopped {len(stopping)} tasks"
         if name == "camera_frame":
             return self._look(str(args.get("what", "")).strip())
         if name == "instant_action":
@@ -313,28 +401,50 @@ class Lanes:
         self.post(("state", "acting", "Looking through the webcam (one picture, not saved)", what))
         return "one webcam picture comes with this result: look at it and answer in one short line. You see it once."
 
-    # ------------------------------------------------------------ the doer's side
-    def stopped(self) -> bool:
-        with self._lock:
-            return self.task is not None and self.task.stopped
+    def _names(self, tasks) -> str:
+        return ", ".join(f"task {t.id} ({t.label}, {t.state})" for t in tasks)
 
-    def take_correction(self) -> str:
-        """Corrections said so far for the running task (joined), and forget them."""
+    # ------------------------------------------------------------ the doer's side
+    def stopped(self, task_id: str = "") -> bool:
         with self._lock:
-            if self.task is None:
+            task = self._find(task_id)
+            return task is not None and task.stopped
+
+    def foreground(self, task_id: str, yes: bool = True) -> None:
+        """The task runs in the foreground (its own reply says how it ended) or
+        in the background (the talker says it in one line)."""
+        with self._lock:
+            task = self.tasks.get(task_id)
+            if task is not None:
+                task.background = not yes
+
+    def stop_all(self) -> None:
+        """Esc or "stop everything": every task stops before its next step."""
+        with self._lock:
+            for task in self.active():
+                task.stopped = True
+
+    def take_correction(self, task_id: str = "") -> str:
+        """Corrections said so far for a running task (joined), and forget them."""
+        with self._lock:
+            task = self._find(task_id)
+            if task is None:
                 return ""
-            said, self.task.corrections = self.task.corrections, []
+            said, task.corrections = task.corrections, []
         return " ".join(said)
 
-    def progress(self, step: str) -> None:
+    def progress(self, step: str, task_id: str = "") -> None:
         """The doer did a step: the talker gets it as a note, and now and then
         says one short line about it (never two lines at once)."""
         step = " ".join((step or "").split())
         if not step:
             return
         with self._lock:
-            if self.task is not None:
-                self.task.steps.append(step)
+            task = self._find(task_id)
+            if task is not None:
+                task.steps.append(step)
+                if len(self.active()) > 1:  # which task it was, when there are several
+                    step = f"task {task.id}: {step}"
         self.ask("note", f"[progress] {step}")
         if self.clock() - self._last_line < self.progress_gap_s:
             return
@@ -342,13 +452,64 @@ class Lanes:
         heard = self.ask("say", f"[progress] {step} (a note from the agent, not the user: one short line please)")
         self._say(getattr(heard, "reply", "") if heard is not None else "")
 
-    def finished(self, summary: str, done: bool = True) -> None:
-        """The doer ended: remember it for the next brief and tell the talker."""
+    def wait(self, what: str, until_changed: Callable[[float, Callable[[], bool]], bool], task_id: str = "",
+             limit_s: float = WAIT_LIMIT_S) -> str:
+        """The doer's next step depends on something slow outside Flitli (a
+        generation, a download, an app loading): mark the task waiting, so the
+        other tasks work meanwhile, and wait for its window to change (no model
+        call) or `limit_s`. Returns what the doer is told."""
+        task = self._find(task_id)
+        if task is None:
+            return "nothing to wait for"
+        what = " ".join((what or "").split()) or "something slow"
         with self._lock:
-            task = self.task
-            if task is None:
+            task.state = "waiting"
+            task.steps.append(f"waiting for {what}")
+        self.post(("task", task.id, "waiting", what))
+        self.ask("note", f"[progress] task {task.id} is waiting for {what}")
+        start = self.clock()
+        try:
+            changed = until_changed(limit_s, lambda: task.stopped)
+        finally:
+            with self._lock:
+                if task.state == "waiting":
+                    task.state = "working"
+        self.post(("task", task.id, "working", what))
+        if task.stopped:
+            return "stopped while waiting"
+        took = max(0.0, self.clock() - start)
+        if changed:
+            return f"the screen changed after {took:.0f} s of waiting for {what}: look again and go on"
+        return (f"nothing changed in {took:.0f} s of waiting for {what}: check once, then wait again "
+                "or tell the user")
+
+    def finished(self, summary: str, done: bool = True, task_id: str = "") -> None:
+        """A doer ended: remember it for the next brief and tell the talker. A
+        task that ran in the background is announced in one short line."""
+        with self._lock:
+            task = self._find(task_id)
+            if task is None or task.finished:
                 return
             task.finished = True
+            task.state = "done"
             self.history.append((task.brief.split("\n\n", 1)[0], " ".join((summary or "").split())))
         word = "done" if done else "stopped" if task.stopped else "not finished"
-        self.ask("note", f"[done] {word}: {summary}")
+        self.ask("note", f"[done] {word}: {summary}" if not task.background else
+                 f"[done] task {task.id} {word}: {summary}")
+        if task.background and not task.stopped:
+            self._announce(task, word, summary)
+
+    def _announce(self, task: Task, word: str, summary: str) -> None:
+        """One short spoken line about a task that ended in the background,
+        said once, after the person stops talking (never over them)."""
+        waited = 0.0
+        while self.speaking() and waited < self.quiet_wait_s:
+            self.sleep(0.05)
+            waited += 0.05
+        with self._lock:
+            if task.announced:
+                return
+            task.announced = True
+        heard = self.ask("say", f"[done] task {task.id} ({task.label}) {word}: {summary} (it finished in the "
+                                "background; a note from the agent, not the user: one short line about it please)")
+        self._say(getattr(heard, "reply", "") if heard is not None else "")

@@ -167,3 +167,49 @@ class Watcher:
 
             img, redacted = black_out_image(img, redact_boxes, left=frame.left, top=frame.top, scale=scale)
         return Shot(encode_image(img, self.fmt), img.width, img.height, scale, frame.left, frame.top, redacted)
+
+
+# ------------------------------------------------------------ waiting for a slow app (#131)
+WAIT_PERIOD_S = 1.0  # a waiting task looks this often: a fingerprint, no model call
+WAIT_CHANGE = 0.02  # this share of the window's fingerprint changed: something happened
+
+
+def grab_rect(rect: tuple[int, int, int, int] | None):  # pragma: no cover - needs a screen
+    """PIL image of `rect` (left, top, width, height), or of the front window's monitor."""
+    if rect is None:
+        return grab_screen()[0]
+    import mss
+    from PIL import Image
+
+    left, top, width, height = rect
+    grabber = getattr(mss, "MSS", None) or mss.mss
+    with grabber() as m:
+        raw = m.grab({"left": left, "top": top, "width": max(1, width), "height": max(1, height)})
+        return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+
+
+def wait_for_change(limit_s: float, stopped: Callable[[], bool] = lambda: False,
+                    rect: tuple[int, int, int, int] | None = None, grab: Callable | None = None,
+                    period: float = WAIT_PERIOD_S, threshold: float = WAIT_CHANGE,
+                    clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> bool:
+    """Wait until the window at `rect` (the waiting task's window) changes,
+    `limit_s` passes or the task is stopped. Only tiny grey fingerprints are
+    compared, so waiting costs no model call. True when it changed."""
+    look = grab or (lambda: grab_rect(rect))
+    first = fingerprint(look())
+    end = clock() + limit_s
+    while True:
+        if stopped():
+            return False
+        if clock() >= end:
+            return False
+        sleep(min(period, max(0.0, end - clock())))
+        if stopped():
+            return False
+        try:
+            now = fingerprint(look())
+        except Exception:  # a missed look is fine; the next one comes soon
+            continue
+        if changed(first, now) >= threshold:
+            return True
+
