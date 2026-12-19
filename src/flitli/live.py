@@ -558,6 +558,8 @@ class Live:
             want = self._lane_for(language)
             if want is not None and self._lane is not None and want != self._lane:
                 self._switch_lane(want, language)
+                if heard is not None and getattr(heard, "audio", None) is not None:
+                    heard.audio.cancel()  # the old talker's voice stops: the new one answers
                 heard = None  # the new talker answers it, told the conversation so far
             if heard is not None and heard.text.strip() == task.strip():
                 brief = lanes.turn(heard, language)
@@ -794,7 +796,45 @@ class Live:
             talker = make_talker(self.cfg, self.language, self._lane)
         if hasattr(talker, "on_partial"):
             talker.on_partial = lambda text: self.post(("state", "hearing", text, "partial"))
+        if hasattr(talker, "on_audio") and getattr(talker, "own_voice", False):
+            talker.on_audio = self._reply_started  # its own voice plays from the first chunk (#168)
         return talker
+
+    def _reply_started(self, reply) -> None:
+        """The talker began to speak (its first audio chunk, on its network
+        thread): play it as it streams in, after any line still playing."""
+        lanes = self._lanes
+        lang = (lanes.language if lanes is not None else "") or self._task_language or self.language
+        if not self.speak_enabled or self._stopped.is_set() or not self._own_voice_for(lang) or not reply.claim():
+            return  # not spoken now: _say_line still gets it with the words, and decides then
+
+        def play() -> None:
+            with self._line_lock:
+                self._speak_own(reply, "")
+
+        threading.Thread(target=self._quietly, args=(play,), daemon=True).start()
+
+    @staticmethod
+    def _own_voice_for(language: str) -> bool:
+        """True when the live talkers' own voices cover `language` (unknown yet: let it play)."""
+        from .voice import gemini_live
+
+        return not language or gemini_live.can_speak(language)
+
+    def _speak_own(self, reply, text: str) -> None:
+        """Play the talker's own spoken reply; stop() cuts it off, as it does a spoken line."""
+        if not self.speak_enabled or self._stopped.is_set():
+            reply.cancel()
+            return
+        from .voice import tts
+
+        hush = self._hush = threading.Event()
+        try:
+            tts.say_audio(reply, text, stop=hush)
+        except Exception:  # the answer is on screen even if it can't be played
+            pass
+        finally:
+            self._hush = None
 
     def _switch_lane(self, lane: str, language: str, why: str = "") -> None:
         """Change talker (the person switched language, or the live one heard
@@ -864,9 +904,24 @@ class Live:
                                     brief, self._task_language or self.language, tid))
         return self._lanes
 
-    def _say_line(self, text: str, language: str) -> None:
+    def _say_line(self, text: str, language: str, audio=None) -> None:
         """Say one of the talker's lines in the background, after any line
-        still playing (never two at once), so the doer starts at once."""
+        still playing (never two at once), so the doer starts at once.
+        `audio` is the talker's own voice for it (#168): it is played (or is
+        already playing) instead of a second text-to-speech call; with no
+        audio the line is read out as before."""
+        if audio is not None:
+            if audio.claimed:  # already playing as it streamed in
+                return
+            if not self._own_voice_for(language or self._task_language or self.language):
+                audio.cancel()  # a language its voice doesn't cover: shown, and read out where flitli can
+            elif audio.has_audio and audio.claim():
+                def own() -> None:
+                    with self._line_lock:
+                        self._speak_own(audio, text)
+
+                threading.Thread(target=self._quietly, args=(own,), daemon=True).start()
+                return
         lang = language or self._task_language or self.language
         if self.speak_enabled and lang and lang not in self._no_voice:
             from .voice import tts

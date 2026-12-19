@@ -82,6 +82,7 @@ class Heard:
     language: str = ""
     reply: str = ""  # the session model's answer; "OK" when it was not a question
     calls: list = field(default_factory=list)  # a talker's tool calls (lanes.Call), #125
+    audio: object = None  # the talker's own spoken reply (reply_audio.ReplyAudio), #168; None: none came
 
 
 def kind(heard: Heard) -> str:

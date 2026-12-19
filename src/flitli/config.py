@@ -204,6 +204,7 @@ class Config:
     # who translates: "" (Sarvam, as always), gemini, openai or sarvam (vendor or vendor:model),
     # or "no" (--no-translate: you speak English, nothing is translated either way)
     translate: str = ""
+    talker_voice: bool = True  # flitli live: Gemini Live / OpenAI Realtime talkers speak in their own voice, no second text-to-speech call (#168)
     talker: str = ""  # flitli live's talker: gemini-live, openai-live or sarvam; "" = by language (#126)
     speed: str = field(default_factory=lambda: constants.SPEED)  # fast, balanced or smart (#130): see SPEED_TABLE
     prompt_cache: bool = True  # ask providers to reuse the repeated start of each prompt; off to measure the gain
@@ -370,7 +371,7 @@ class Config:
 
 FIELDS = (
     "provider", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
-    "private_apps", "screen_debug", "screenshot_format", "barge_in", "stay_connected", "session_idle_s", "lanes", "talker", "speed", "prompt_cache",
+    "private_apps", "screen_debug", "screenshot_format", "barge_in", "stay_connected", "session_idle_s", "lanes", "talker", "talker_voice", "speed", "prompt_cache",
     "show_in_recordings", "always_listen", "camera", "drag_pause_ms", "instructions", "instructions_file", "status_pill", "audit_log", "voice_layer", "language", "data_dir", "max_turns", "reasoning", "translate",
 )
 
@@ -569,6 +570,13 @@ def load(path: str | Path | None = None, **overrides) -> Config:
         cfg.status_pill = low in {"1", "true", "yes", "on"}
     else:
         cfg.status_pill = bool(cfg.status_pill)
+    if isinstance(cfg.talker_voice, str):
+        low = cfg.talker_voice.strip().lower()
+        if low not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            raise ConfigError("talker_voice must be true or false")
+        cfg.talker_voice = low in {"1", "true", "yes", "on"}
+    else:
+        cfg.talker_voice = bool(cfg.talker_voice)
     if isinstance(cfg.always_listen, str):
         low = cfg.always_listen.strip().lower()
         if low not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:

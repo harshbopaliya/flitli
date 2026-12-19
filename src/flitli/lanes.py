@@ -196,7 +196,9 @@ class Lanes:
 
     ask(method, *args) runs one talker call and returns a voice.session.Heard
     with its reply and calls: "say" (a user turn as text), "results" (tool
-    results) and "note" (data; no reply). speak(text, language) says one line.
+    results) and "note" (data; no reply). speak(text, language) says one line;
+    when the talker sent its own spoken audio for it (#168), speak(text,
+    language, audio) is called instead, so that audio is played.
     on_stop() stops the running doer (on_stop_task(id), when given, stops one
     of several). Thread-safe: the talker's calls come from the microphone's
     thread, each doer's from its own.
@@ -283,7 +285,7 @@ class Lanes:
         """Speak each reply and run its calls, until the talker just talks. With
         `parallel`, a round that started a task hands the rest to a thread."""
         while heard is not None:
-            self._say(getattr(heard, "reply", ""))
+            self._say_heard(heard)
             calls = list(getattr(heard, "calls", []) or [])
             if not calls or rounds >= MAX_ROUNDS:
                 return
@@ -329,14 +331,22 @@ class Lanes:
             task = self._find(task_id)
             return "\n".join(task.own) if task is not None else ""
 
-    def _say(self, text: str) -> None:
+    def _say_heard(self, heard) -> None:
+        """Say the talker's reply: its own spoken audio when it sent some (#168)."""
+        if heard is not None:
+            self._say(getattr(heard, "reply", ""), getattr(heard, "audio", None))
+
+    def _say(self, text: str, audio=None) -> None:
         text = (text or "").strip()
         if not text or text.strip(".! ").upper() == "OK":
             return
         self._last_line = self.clock()
         self.said_lines.append(f"flitli: {text}")
         self.post(("state", "speaking", text, ""))
-        self.speak(text, self.language)
+        if audio is not None:  # speak(text, language, audio): the talker's own voice for these words
+            self.speak(text, self.language, audio)
+        else:
+            self.speak(text, self.language)
 
     def transcript(self) -> list[str]:
         """The conversation so far, as notes for a new talker (a language switch keeps it)."""
@@ -490,7 +500,7 @@ class Lanes:
             return
         self._last_line = self.clock()
         heard = self.ask("say", f"[progress] {step} (a note from the agent, not the user: one short line please)")
-        self._say(getattr(heard, "reply", "") if heard is not None else "")
+        self._say_heard(heard)
 
     def wait(self, what: str, until_changed: Callable[[float, Callable[[], bool]], bool], task_id: str = "",
              limit_s: float = WAIT_LIMIT_S) -> str:
@@ -552,4 +562,4 @@ class Lanes:
             task.announced = True
         heard = self.ask("say", f"[done] task {task.id} ({task.label}) {word}: {summary} (it finished in the "
                                 "background; a note from the agent, not the user: one short line about it please)")
-        self._say(getattr(heard, "reply", "") if heard is not None else "")
+        self._say_heard(heard)
