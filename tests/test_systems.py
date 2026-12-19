@@ -63,6 +63,33 @@ def test_linux_says_why_it_cannot_run():
     assert linux.problem({"XDG_SESSION_TYPE": "x11", "DISPLAY": ":0"}) == ""
 
 
+def test_linux_names_the_packages_to_install():
+    assert linux.missing(lambda lib: True) == ""
+    why = linux.missing(lambda lib: lib != "libatspi.so.0")
+    assert "libatspi.so.0 is missing" in why and "sudo apt install at-spi2-core" in why
+    assert "libX11" not in why
+    why = linux.missing(lambda lib: False)
+    assert "are missing" in why and "libxtst6" in why and "libXtst" in why and "libxtst" in why
+
+
+def test_linux_tells_missing_libraries_before_the_screen_agent_starts(monkeypatch):
+    from flitli.config import load
+    from flitli.screen import setup
+
+    monkeypatch.setitem(sys.modules, "mss", SimpleNamespace())
+    monkeypatch.setattr(setup, "missing", lambda: "the system library libatspi.so.0 is missing")
+    monkeypatch.setattr(control, "make_control", lambda: pytest.fail("must not touch the mouse"))
+    cfg = load(None, provider="fake")
+    cfg.screen = "fake:"
+    assert "libatspi.so.0 is missing" in setup.make_gui(cfg, "en", lambda q: False)("click save")
+
+
+def test_linux_window_box_leaves_out_the_gtk_shadow():
+    assert linux.frame_box((100, 50), (800, 600), None) == (100, 50, 800, 600)
+    assert linux.frame_box((100, 50), (852, 652), [26, 26, 23, 29]) == (126, 73, 800, 600)
+    assert linux.frame_box((0, 0), (10, 10), [26, 26, 23, 29]) == (26, 23, 0, 0)
+
+
 def test_linux_finds_an_app_by_its_menu_name(tmp_path, monkeypatch):
     monkeypatch.setattr(linux.shutil, "which", lambda name: "/usr/bin/gedit" if name == "gedit" else None)
     (tmp_path / "a.desktop").write_text("[Desktop Entry]\nName=Text Editor Settings\n", encoding="utf-8")
@@ -140,9 +167,10 @@ def test_each_system_uses_its_own_part(monkeypatch, platform, module):
     monkeypatch.setattr(part, "foreground", lambda: 42)
     monkeypatch.setattr(part, "foreground_title", lambda: "Notes")
     monkeypatch.setattr(part, "bring_to_front", lambda name: name.upper())
+    monkeypatch.setattr(part, "open_windows", lambda: [(7, "Notes")])
     assert elements.make_reader() == "reader" and control.make_control() == "control"
     assert elements.foreground() == 42 and elements.foreground_title() == "Notes"
-    assert elements.bring_to_front("a") == "A"
+    assert elements.bring_to_front("a") == "A" and elements.open_windows() == [(7, "Notes")]
 
 
 def test_a_missing_permission_is_a_plain_reason(monkeypatch):
@@ -152,7 +180,10 @@ def test_a_missing_permission_is_a_plain_reason(monkeypatch):
     def no() -> None:
         raise RuntimeError("macOS has not allowed it yet")
 
+    from flitli.screen import setup
+
     monkeypatch.setitem(sys.modules, "mss", SimpleNamespace())
+    monkeypatch.setattr(setup, "missing", lambda: "")
     monkeypatch.setattr(control, "make_control", no)
     cfg = load(None, provider="fake")
     cfg.screen = "fake:"
