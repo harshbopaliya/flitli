@@ -31,7 +31,7 @@ def make_gui(cfg: Config, language: str, confirm: Callable[[str], bool],
              point: Callable[[int, int, str], None] = lambda x, y, why: None,
              stopped: Callable[[], bool] = lambda: False,
              show: Callable[[dict], None] = lambda e: None,
-             dry_run: bool = False) -> Callable[[str], str]:
+             dry_run: bool = False, hold: Callable[[], bool] = lambda: False) -> Callable[[str], str]:
     """A function goal -> result text, for Hooks.gui. It never raises: when
     the screen agent can't run, the result says why, so the main agent can
     tell the person (in their language) or find another way."""
@@ -60,7 +60,7 @@ def make_gui(cfg: Config, language: str, confirm: Callable[[str], bool],
     except (ImportError, RuntimeError) as exc:
         return unavailable(f'{exc}. Install it with: pip install -e ".[screen]"')
     agent = ScreenAgent(model, partial(capture.take, fmt=cfg.screenshot_format), control,
-                        ScreenHooks(point=point, confirm=confirm, log=log, stopped=stopped, show=show),
+                        ScreenHooks(point=point, confirm=confirm, log=log, stopped=stopped, show=show, hold=hold),
                         language=languages.name(language) if language else "English",
                         watcher=Watcher(fmt=cfg.screenshot_format), reader_factory=Reader, dry_run=dry_run, guard=guard,
                         private_apps=cfg.private_apps or DEFAULT_PRIVATE_APPS,

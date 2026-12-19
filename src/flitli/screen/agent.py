@@ -49,6 +49,7 @@ POINTED = ("click", "double_click", "right_click", "scroll")
 DELTA = os.environ.get("FLITLI_SCREEN_DELTA", "1") != "0"  # after the first turn, send only what changed
 DELTA_GROWTH = 2.0  # start a fresh prompt once the running one is this many times a fresh one's size
 TAKEN_OVER = "the user moved the mouse and took over, so nothing more was done on screen"
+CORRECTED = "the user started talking with a change, so this step did not run and nothing more was done on screen"
 
 PROMPT = """You operate a Windows computer for a person who is not technical, using the mouse and
 keyboard like a person. Goal: {goal}
@@ -201,6 +202,10 @@ class ScreenHooks:
     log: Callable[[str], None] = lambda s: None
     stopped: Callable[[], bool] = lambda: False
     show: Callable[[dict], None] = lambda e: None  # step events for the overlay to animate
+    # Called before each screen step: waits while the person is talking mid-task (the onset
+    # lock, voice/session.py). True when they said a correction, so this goal ends here and
+    # the main agent hears it.
+    hold: Callable[[], bool] = lambda: False
 
 
 @dataclass
@@ -549,6 +554,8 @@ class ScreenAgent:
             self._left_at = None  # answering may move the mouse; that is not a take-over
         elif self._taken_over():
             return TAKEN_OVER
+        if self.hooks.hold():
+            return CORRECTED
         if self.hooks.stopped():
             return "stopped by the user"
         before = self._signature()

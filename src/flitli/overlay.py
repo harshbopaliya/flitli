@@ -531,6 +531,9 @@ class Overlay:  # pragma: no cover - a window
                         self._on_show(event[1])
                     elif event[0] == "heard":
                         self._say("You said", event[1], PINK, HEARD_S, dock=True)
+                    elif event[0] == "session":  # the live voice session's status (#48)
+                        if self.stage is not None:
+                            self._ui(self.caption.set_badge, event[1])
                 except Exception as exc:
                     print(f"flitli: event error: {exc}", file=sys.stderr)
         except queue.Empty:

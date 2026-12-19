@@ -187,8 +187,11 @@ def cmd_live(args) -> int:
     from .live import Live
 
     cfg = load(args.config, provider=args.provider, stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
-               screen=args.screen, barge_in=getattr(args, "barge_in", None))
+               screen=args.screen, barge_in=getattr(args, "barge_in", None),
+               stay_connected=getattr(args, "stay_connected", None))
     cfg.model_spec()  # a missing key is reported here, before the window opens
+    if cfg.stay_connected:
+        cfg.session_layer()  # and a voice layer that can't stay connected
     from .screen.control import dpi_aware
 
     dpi_aware()  # before any window: Flitli's windows, screenshots and clicks then share one pixel grid
@@ -405,6 +408,9 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--mute", action="store_true", help="show replies without speaking them")
     lv.add_argument("--no-barge-in", dest="barge_in", action="store_false", default=None,
                     help="don't stop a spoken reply when you talk over it (for loud speakers without headphones)")
+    lv.add_argument("--stay-connected", dest="stay_connected", action="store_true", default=None,
+                    help="keep one Gemini Live or OpenAI Realtime session open for the whole task, so you can "
+                         "ask what it is doing or say ruko/stop mid-task")
     lv.add_argument("--screen", help="model that looks at the screen, e.g. anthropic:claude-sonnet-5-5 (default: Claude or Gemini)")
     lv.add_argument("--no-screen", action="store_true", help="never use the mouse and keyboard; commands and browser only")
     lv.add_argument("--dry-run", action="store_true", help="plan and highlight screen steps without clicking or typing")

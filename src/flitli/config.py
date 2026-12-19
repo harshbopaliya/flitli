@@ -186,6 +186,8 @@ class Config:
     screen_debug: bool = False  # never save screenshots to disk unless explicitly enabled
     screenshot_format: str = "jpeg"  # how screenshots go to the model: jpeg (smaller, faster) or png
     barge_in: bool = True  # in flitli live, talking over a spoken reply stops it and starts a new task
+    stay_connected: bool = False  # in flitli live, one voice session stays open for the whole task (#48)
+    session_idle_s: float = 120.0  # with stay_connected: close the session after this long with nobody speaking
 
     def vendor(self, name: str) -> Vendor:
         name = ALIASES.get(name, name)
@@ -294,10 +296,24 @@ class Config:
             return f"openai:{constants.OPENAI_STT_MODEL}"
         raise ConfigError("no speech-to-text: set SARVAM_API_KEY (22 Indian languages), GEMINI_API_KEY (Gemini Live) or OPENAI_API_KEY (OpenAI live), or pass --stt")
 
+    def session_layer(self) -> str:
+        """The voice layer that keeps a session open for stay_connected:
+        gemini-live or openai-live (Sarvam has no live session)."""
+        layer = self.voice()
+        if layer == "sarvam":
+            if self.voice_layer or not (self.api_key("gemini") or self.api_key("openai")):
+                raise ConfigError("stay_connected needs the gemini-live or openai-live voice layer "
+                                  "(set GEMINI_API_KEY or OPENAI_API_KEY, or pass --voice-layer)")
+            layer = "gemini-live" if self.api_key("gemini") else "openai-live"
+        if not self.api_key("gemini" if layer == "gemini-live" else "openai"):
+            raise ConfigError(f"stay_connected with {layer} needs " + ("GEMINI_API_KEY" if layer == "gemini-live" else "OPENAI_API_KEY"))
+        return layer
+
 
 FIELDS = (
     "provider", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
-    "private_apps", "screen_debug", "screenshot_format", "barge_in", "voice_layer", "language", "data_dir", "max_turns",
+    "private_apps", "screen_debug", "screenshot_format", "barge_in", "stay_connected", "session_idle_s",
+    "voice_layer", "language", "data_dir", "max_turns",
 )
 
 ENV_FILES = (Path(".env"), Path.home() / ".config" / "flitli" / ".env")
@@ -391,6 +407,19 @@ def load(path: str | Path | None = None, **overrides) -> Config:
         cfg.barge_in = low in {"1", "true", "yes", "on"}
     else:
         cfg.barge_in = bool(cfg.barge_in)
+    if isinstance(cfg.stay_connected, str):
+        low = cfg.stay_connected.strip().lower()
+        if low not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            raise ConfigError("stay_connected must be true or false")
+        cfg.stay_connected = low in {"1", "true", "yes", "on"}
+    else:
+        cfg.stay_connected = bool(cfg.stay_connected)
+    try:
+        cfg.session_idle_s = float(cfg.session_idle_s)
+    except (TypeError, ValueError):
+        raise ConfigError("session_idle_s must be a number of seconds") from None
+    if not 5 <= cfg.session_idle_s <= 3600:
+        raise ConfigError("session_idle_s must be between 5 and 3600 seconds")
     fmt = str(cfg.screenshot_format or "jpeg").strip().lower()
     fmt = "jpeg" if fmt == "jpg" else fmt
     if fmt not in SCREENSHOT_FORMATS:

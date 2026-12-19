@@ -193,15 +193,31 @@ def cost_breakdown(outcome) -> str:
         ("speaking", outcome.speak_cost_inr),
         ("translating", outcome.translate_cost_inr),
         ("screen", outcome.screen_cost_inr),
+        ("voice session", getattr(outcome, "session_cost_inr", None)),
     ]
     missing = set(getattr(outcome, "cost_missing", []))
     parts = [f"{name} {format_inr(cost)}" for name, cost in labels if name not in missing and cost]
+    audio = session_audio(getattr(outcome, "session_seconds", []))
     if outcome.cost_inr is None:
         # Nothing priced; name the missing parts rather than show a false zero.
-        return f"Cost: price not known for {', '.join(sorted(missing))}" if missing else ""
+        line = f"Cost: price not known for {', '.join(sorted(missing))}" if missing else ""
+        return f"{line}  ({audio})" if line and audio else line or audio
     line = f"Cost: {format_inr(outcome.cost_inr)} (estimate)"
     if parts:
         line += "  (" + ", ".join(parts) + ")"
     if missing:
         line += f"  [price unknown: {', '.join(sorted(missing))}]"
+    if audio:
+        line += f"  ({audio})"
     return line
+
+
+def session_audio(seconds: list[float]) -> str:
+    """The audio time sent to each live voice session of a task, e.g.
+    'voice session 12.4 s audio' or 'voice sessions 8.0 s + 3.1 s audio'."""
+    used = [s for s in seconds if s > 0]
+    if not used:
+        return ""
+    if len(used) == 1:
+        return f"voice session {used[0]:.1f} s audio"
+    return "voice sessions " + " + ".join(f"{s:.1f} s" for s in used) + " audio"

@@ -157,6 +157,10 @@ class Hooks:
     log: Callable[[str], None] = lambda s: None  # step-by-step trace
     gui: Callable[[str], str] | None = None  # goal -> result text
     stopped: Callable[[], bool] = lambda: False  # True once the user stopped the task (no more steps run)
+    # Called before each step: waits while the user is talking mid-task (the onset lock,
+    # voice/session.py) and returns what they said as a correction ("" for none).
+    interject: Callable[[], str] = lambda: ""
+    note: Callable[[str], None] = lambda s: None  # a step finished: what came of it (for the live voice session)
 
 
 @dataclass
@@ -173,6 +177,7 @@ class Outcome:
     screen_output_tokens: int = 0
     # voice usage this task (filled by the voice layer after the agent runs)
     stt_seconds: float = 0.0
+    session_seconds: list[float] = field(default_factory=list)  # audio sent to each live voice session
     tts_chars: int = 0
     translate_chars: int = 0
     # cost of each part in INR; None means the price for that part is not known
@@ -181,6 +186,7 @@ class Outcome:
     listen_cost_inr: float | None = None
     speak_cost_inr: float | None = None
     translate_cost_inr: float | None = None
+    session_cost_inr: float | None = None
     cost_missing: list[str] = field(default_factory=list)  # parts that ran but have no price
     cost_inr: float | None = None  # total of the known parts, None when none is known
 
@@ -196,6 +202,7 @@ class Outcome:
             "listening": (self.listen_cost_inr, self.stt_seconds),
             "speaking": (self.speak_cost_inr, self.tts_chars),
             "translating": (self.translate_cost_inr, self.translate_chars),
+            "voice session": (self.session_cost_inr, sum(self.session_seconds)),
         }
         known = [cost for cost, used in parts.values() if used and cost is not None]
         self.cost_missing = [name for name, (cost, used) in parts.items() if used and cost is None]
@@ -213,7 +220,16 @@ class Outcome:
             self.speak_cost_inr = tts_cost_inr(usage.tts_vendor, usage.tts_chars)
         if usage.translate_chars:
             self.translate_cost_inr = translate_cost_inr(usage.translate_vendor, usage.translate_chars)
+        self.session_seconds = [s for s in getattr(usage, "sessions", {}).values() if s > 0]
+        if self.session_seconds:
+            self.session_cost_inr = stt_cost_inr(usage.session_vendor, sum(self.session_seconds))
         self.recompute_cost()
+
+
+def said_note(said: str) -> str:
+    """How words the user said mid-task reach the model."""
+    return (f'While you were working, the user said: "{said}". Treat it as a correction to the task: '
+            "change your plan to follow it, and do not undo their earlier work unless they asked.")
 
 
 def compact(messages: list[Message], full_turns: int = FULL_TURNS, keep_chars: int = OLD_RESULT_CHARS) -> list[Message]:
@@ -409,6 +425,14 @@ class DoAgent:
                 out.summary = "Stopped by the user."
                 self._finalize(out)
                 return out
+            said = self.hooks.interject()  # said while the model was thinking
+            if self.hooks.stopped():
+                out.summary = "Stopped by the user."
+                self._finalize(out)
+                return out
+            if said:
+                last = messages[-1]
+                messages[-1] = Message(last.role, last.content + "\n\n" + said_note(said))
             out.turns = turn
             reply = ""
             usage = getattr(self.provider, "usage", None)
@@ -450,6 +474,14 @@ class DoAgent:
                     out.summary = "Stopped by the user."
                     self._finalize(out)
                     return out
+                said = self.hooks.interject()  # the onset lock: wait while they talk
+                if self.hooks.stopped():
+                    out.summary = "Stopped by the user."
+                    self._finalize(out)
+                    return out
+                if said:
+                    results.append(f"[{i}] and the actions after it did not run. " + said_note(said))
+                    break
                 self.hooks.log(action.raw)
                 out.steps.append(action.raw)
                 result = self.execute(action)
@@ -460,6 +492,7 @@ class DoAgent:
                     self._finalize(out)
                     return out
                 results.append(f"[{i}] {action.raw}\n{result}")
+                self.hooks.note(f"{action.raw} -> {result.strip().splitlines()[0][:120] if result.strip() else 'done'}")
             messages.append(Message("user", "Results:\n\n" + "\n\n".join(results)))
         out.summary = "Stopped: the turn limit was reached before the task was done."
         self._finalize(out)

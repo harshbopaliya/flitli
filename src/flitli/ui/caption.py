@@ -20,6 +20,16 @@ def truncate(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+def with_badge(detail: str, badge: str) -> str:
+    """The caption's detail line with the small live-voice status after it."""
+    detail, badge = (detail or "").strip(), (badge or "").strip()
+    if not badge:
+        return detail
+    if not detail:
+        return f"● {badge}"
+    return f"{detail}  ·  ● {badge}"
+
+
 def format_step_list(steps: list[str], max_lines: int = 4) -> str:
     """Compact multi-line step list for the caption pill in dry-run mode."""
     if not steps:
@@ -64,6 +74,7 @@ class Caption:  # pragma: no cover - drawn on a canvas
         self.pending_fade = False
         self.docked = False
         self.last_point: tuple[float, float] | None = None
+        self.badge = ""  # the live voice session's status, shown after the detail (#48)
         self.bg = c.create_polygon(0, 0, 0, 0, 0, 0, smooth=True, fill=DARK, outline="", width=1, state="hidden")
         self.dot = c.create_oval(0, 0, 0, 0, fill=self.accent, outline="", state="hidden")
         self.title = c.create_text(0, 0, anchor="nw", text="", fill=WHITE, font=self.font_t, state="hidden")
@@ -76,6 +87,9 @@ class Caption:  # pragma: no cover - drawn on a canvas
         # shown before it is measured: Tk has no bbox for a hidden item
         c.itemconfigure(self.title, text=truncate(title, TITLE_MAX), state="normal")
         detail_text = detail if keep_newlines else truncate(detail, DETAIL_MAX)
+        if not keep_newlines:
+            detail_text = with_badge(detail_text, self.badge)
+        detail = detail_text
         c.itemconfigure(self.detail, text=detail_text, state="normal" if detail_text else "hidden")
         c.itemconfigure(self.dot, fill=accent)
         tb = c.bbox(self.title)
@@ -96,6 +110,10 @@ class Caption:  # pragma: no cover - drawn on a canvas
             self.dock_top()
         elif self.last_point:
             self.follow(*self.last_point)
+
+    def set_badge(self, text: str) -> None:
+        """Show (or with "" hide) the live voice session's status; drawn with the next caption."""
+        self.badge = text or ""
 
     def show_plan(self, steps: list[str], accent: str = "#ffb62b") -> None:
         """Display the dry-run step list inside the caption pill."""
