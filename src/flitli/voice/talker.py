@@ -5,7 +5,8 @@ Same interface as the sessions in voice/session.py (open, note, hear, close),
 plus two text turns:
 
     say(text)        a user turn as text (typed, or a note that wants a line)
-    results(pairs)   the outputs of the tool calls it made, [(Call, str)]
+    results(pairs, images=())   the outputs of the tool calls it made, [(Call, str)],
+                     and any webcam frame a call took (camera_frame, #129), sent once
 
 hear(), say() and results() return a voice.session.Heard whose `reply` is the
 talker's spoken line and `calls` its tool calls (lanes.Call). Gemini Live and
@@ -41,15 +42,23 @@ def _note(text: str) -> str:
     return text if text.startswith("[") else note_text(text)
 
 
+def _jpeg(img: bytes) -> str:
+    from ..llm.base import image_mime
+
+    return image_mime(img)
+
+
 class GeminiLiveTalker(GeminiLiveSession):
     """Gemini Live as the talker: text replies and function calls."""
+
+    camera = False  # offer camera_frame (the camera setting, #129)
 
     def setup(self) -> dict:
         from ..lanes import instruction, tools
 
         setup = super().setup()
-        setup["systemInstruction"] = {"parts": [{"text": instruction(self.language)}]}
-        setup["tools"] = [{"functionDeclarations": tools()}]
+        setup["systemInstruction"] = {"parts": [{"text": instruction(self.language, self.camera)}]}
+        setup["tools"] = [{"functionDeclarations": tools(self.camera)}]
         return setup
 
     async def note(self, step: str) -> None:
@@ -106,21 +115,28 @@ class GeminiLiveTalker(GeminiLiveSession):
         await self._socket().send(json.dumps({"clientContent": turn}))
         return await self._collect(text)
 
-    async def results(self, pairs):
+    async def results(self, pairs, images=()):
+        ws = self._socket()
+        if images:  # the webcam frame goes in first, so the model sees it when it answers the call
+            parts = [{"inlineData": {"mimeType": _jpeg(img), "data": base64.b64encode(img).decode()}} for img in images]
+            parts.append({"text": "[camera] the webcam picture the user asked you to look at"})
+            await ws.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": parts}], "turnComplete": False}}))
         responses = [{"id": c.id, "name": c.name, "response": {"result": out}} for c, out in pairs]
-        await self._socket().send(json.dumps({"toolResponse": {"functionResponses": responses}}))
+        await ws.send(json.dumps({"toolResponse": {"functionResponses": responses}}))
         return await self._collect("")
 
 
 class OpenAIRealtimeTalker(OpenAIRealtimeSession):
     """OpenAI Realtime as the talker: text replies and function calls."""
 
+    camera = False  # offer camera_frame (the camera setting, #129)
+
     def session(self) -> dict:
         from ..lanes import instruction, tools
 
         session = super().session()
-        session["instructions"] = instruction(self.language)
-        session["tools"] = [{"type": "function", **t} for t in tools()]
+        session["instructions"] = instruction(self.language, self.camera)
+        session["tools"] = [{"type": "function", **t} for t in tools(self.camera)]
         session["tool_choice"] = "auto"
         return session
 
@@ -188,10 +204,16 @@ class OpenAIRealtimeTalker(OpenAIRealtimeSession):
         item = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}
         await self._socket().send(json.dumps({"type": "conversation.item.create", "item": item}))
 
-    async def results(self, pairs):
+    async def results(self, pairs, images=()):
         ws = self._socket()
         for call, out in pairs:
             item = {"type": "function_call_output", "call_id": call.id, "output": out}
+            await ws.send(json.dumps({"type": "conversation.item.create", "item": item}))
+        if images:  # the webcam frame, after the call's output, before the answer
+            content = [{"type": "input_image", "image_url": f"data:{_jpeg(img)};base64,{base64.b64encode(img).decode()}"}
+                       for img in images]
+            content.append({"type": "input_text", "text": "[camera] the webcam picture the user asked you to look at"})
+            item = {"type": "message", "role": "user", "content": content}
             await ws.send(json.dumps({"type": "conversation.item.create", "item": item}))
         await ws.send(json.dumps({"type": "response.create"}))
         return await self._collect("")
@@ -232,6 +254,7 @@ class SarvamTalker:
     languages; set `on_partial` to show what is heard while it is spoken."""
 
     vendor = "sarvam"
+    camera = False  # offer camera_frame; make_talker turns it on only for a model that reads pictures
 
     def __init__(self, model, stt, language: str = "", on_partial=None) -> None:
         self.model, self.stt, self.language = model, stt, language
@@ -243,7 +266,8 @@ class SarvamTalker:
         from ..lanes import instruction, tools
         from ..llm.base import Message
 
-        return Message("system", instruction(self.language) + PROTOCOL.format(tools=json.dumps(tools(), ensure_ascii=False)))
+        return Message("system", instruction(self.language, self.camera)
+                       + PROTOCOL.format(tools=json.dumps(tools(self.camera), ensure_ascii=False)))
 
     async def open(self, notes=()) -> None:
         self.history = [self._system()]
@@ -285,12 +309,16 @@ class SarvamTalker:
         self.history.append(Message("user", heard.text))
         return await self._ask(heard.text, heard.language)
 
-    async def results(self, pairs):
+    async def results(self, pairs, images=()):
         from ..llm.base import Message
 
         out = [{"tool": c.name, "result": r} for c, r in pairs]
-        self.history.append(Message("user", "[results] " + json.dumps(out, ensure_ascii=False)))
-        return await self._ask("")
+        self.history.append(Message("user", "[results] " + json.dumps(out, ensure_ascii=False), images=list(images)))
+        try:
+            return await self._ask("")
+        finally:
+            for m in self.history:  # a webcam frame is sent once (#129)
+                m.images = []
 
     async def close(self) -> None:
         self.history = []
@@ -347,13 +375,19 @@ def make_talker(cfg, language: str = "", lane: str | None = None):
     if lane is None:
         raise ConfigError("the talker needs GEMINI_API_KEY, OPENAI_API_KEY or SARVAM_API_KEY")
     language = language or cfg.language
+    camera = bool(getattr(cfg, "camera", False))
     if lane == "gemini-live":
-        return GeminiLiveTalker(cfg.api_key("gemini"), language=language)
-    if lane == "openai-live":
-        return OpenAIRealtimeTalker(cfg.api_key("openai"), language=language)
-    from ..llm import get_model
-    from .sarvam_stream import SarvamStreamSTT
+        talker = GeminiLiveTalker(cfg.api_key("gemini"), language=language)
+    elif lane == "openai-live":
+        talker = OpenAIRealtimeTalker(cfg.api_key("openai"), language=language)
+    else:
+        from ..camera import blind
+        from ..llm import get_model
+        from .sarvam_stream import SarvamStreamSTT
 
-    spec = cfg.model_candidates("hi")[0]  # a short task: the vendor's fast model when it has one
-    return SarvamTalker(get_model(spec, cfg), SarvamStreamSTT(cfg.api_key("sarvam"), language=language),
-                        language=language)
+        spec = cfg.model_candidates("hi")[0]  # a short task: the vendor's fast model when it has one
+        talker = SarvamTalker(get_model(spec, cfg), SarvamStreamSTT(cfg.api_key("sarvam"), language=language),
+                              language=language)
+        camera = camera and not blind(talker.model)
+    talker.camera = camera
+    return talker

@@ -10,6 +10,7 @@ back to the model next turn, until it writes `done`. Actions, cheapest first:
     find "words or *.glob"   search the local file-tree index
     tree "folder"            list a folder from the index
     gui "goal"               a step only the screen can do: the screen agent looks and clicks
+    camera "what to look at" one webcam frame, when the camera is on and the person asked (#129)
     ask "question"           ask the user yes/no before anything irreversible
     say "text"               tell the user something, in their language
     done "summary"           finish, with a short summary in the user's language
@@ -31,7 +32,7 @@ from ..llm.pricing import cost_inr, stt_cost_inr, translate_cost_inr, tts_cost_i
 from . import apps, browser, shell
 from .filetree import FileTree, user_folders
 
-VERBS = ("run", "write", "app", "browser", "find", "tree", "gui", "ask", "say", "done")
+VERBS = ("run", "write", "app", "browser", "find", "tree", "gui", "camera", "ask", "say", "done")
 MAX_TURNS = 15
 MAX_ACTIONS_PER_TURN = 8
 # Room for a whole program in one reply (a small game is ~3,000 tokens).
@@ -274,10 +275,14 @@ GUI_ON = """a screen agent looks at the screen and uses mouse and keyboard in AN
                            open, asks the person once before opening one, and never touches their open work.
                            The result says what happened."""
 GUI_OFF = """only when nothing above can do it. No screen agent is running now: tell the user what to click."""
+CAMERA_ON = """  camera "what to look at" one picture from the user's webcam, only when the user asked you to look at them or
+                           through the camera ("how many fingers am I holding up?"). It comes with the next results,
+                           once; answer from it with say or done. Never use it to look at the screen.
+"""
 
 
 def system_prompt(language: str, found_apps: dict[str, str], has_browser: bool, tree_summary: str, cwd: str,
-                  has_screen: bool = False) -> str:
+                  has_screen: bool = False, has_camera: bool = False) -> str:
     lang = languages.name(language) if language else (
         "the same language and the same script as the user's own message (first work out which language it is; "
         "English when it is in English; an Indian language typed in Latin letters is answered in that language, "
@@ -305,7 +310,7 @@ Write actions, one per line, and nothing else. Use the first one that can do the
   find "words or *.ext"    search by name, or use "photos from yesterday" or "PDFs from last week".
   tree "folder"            list a folder from the index.
   gui "goal"               {GUI_ON if has_screen else GUI_OFF}
-  ask "question"           a yes/no question to the user. Ask BEFORE anything that sends, posts, buys, pays,
+{CAMERA_ON if has_camera else ""}  ask "question"           a yes/no question to the user. Ask BEFORE anything that sends, posts, buys, pays,
                            deletes, overwrites or installs, unless the user already asked for exactly that.
   say "text"               a short message to the user.
   done "summary"           finish. One or two plain sentences: what you did and where the result is.
@@ -337,7 +342,8 @@ The user's folders (find and tree search these):
 class DoAgent:
     def __init__(self, provider, hooks: Hooks, data_dir: str, language: str = "", cwd: str | None = None,
                  max_turns: int = MAX_TURNS, tree: FileTree | None = None,
-                 browser_profile: bool = False, browser_cdp: str = ""):
+                 browser_profile: bool = False, browser_cdp: str = "", camera=None,
+                 own_words: Callable[[], str] | None = None):
         self.provider = provider
         self.hooks = hooks
         self.language = language
@@ -349,6 +355,11 @@ class DoAgent:
         self._browser_approved: bool | None = None
         self.found_apps = apps.installed()
         self.has_browser = browser.available()
+        self.camera = camera  # a camera.Camera when the camera setting is on (#129), else None
+        self.task = ""  # the person's request, to check that they asked before the camera is used
+        # their own words when the task text is someone else's (the talker's English brief, lanes.py)
+        self.own_words = own_words
+        self._frames: list[bytes] = []  # webcam frames for the next results message, sent once
 
     def execute(self, action: Action) -> str | None:
         """Run one action. Returns its result text for the model, or None for
@@ -393,6 +404,8 @@ class DoAgent:
             result = self.hooks.gui(arg)
             self.hooks.log(f"screen: {result}")
             return result
+        if verb == "camera":
+            return self.look(arg)
         if verb == "ask":
             return "the user said yes" if self.hooks.confirm(arg) else "the user said no"
         if verb == "say":
@@ -401,6 +414,30 @@ class DoAgent:
         if verb == "done":
             return None
         return f"unknown action {verb}"
+
+    def look(self, what: str) -> str:
+        """One webcam frame for the next request (#129): only with the camera
+        on, a model that can read pictures, and the person's own request (their
+        words in the task, or their yes to a question about it)."""
+        from .. import camera as camera_mod
+
+        if self.camera is None:
+            return ("the camera is off, so you cannot look. Tell the user they can turn it on with --camera "
+                    "or camera = true in the config file.")
+        if camera_mod.blind(self.provider):
+            return "this model cannot read pictures, so you cannot look through the camera. Tell the user."
+        words = self.own_words() if self.own_words is not None else self.task
+        if not camera_mod.asked(words) and not self.hooks.confirm(
+                "Take one picture with your webcam to answer this? It is not saved."):
+            return "the user said no; do not look through the camera."
+        try:
+            frame = self.camera.frame()
+        except camera_mod.CameraError as exc:
+            return f"no picture: {exc}. Tell the user."
+        self._frames.append(frame)
+        self.hooks.log("camera: one picture from the webcam (not saved)")
+        return (f"one webcam picture is attached to these results ({len(frame) // 1024} KB), to look for: "
+                f"{what or 'what the user asked'}. You see it this once; answer from it.")
 
     def write(self, path: str, content: str) -> str:
         if not path:
@@ -434,8 +471,9 @@ class DoAgent:
 
     async def run(self, task: str) -> Outcome:
         out = Outcome()
+        self.task, self._frames = task, []
         system = system_prompt(self.language, self.found_apps, self.has_browser, self.tree.summary(), self.cwd,
-                               has_screen=self.hooks.gui is not None)
+                               has_screen=self.hooks.gui is not None, has_camera=self.camera is not None)
         messages = [Message("system", system), Message("user", task)]
         recent: list[tuple[str, ...]] = []
         cost_known = True
@@ -451,6 +489,7 @@ class DoAgent:
                 self._finalize(out)
                 return out
             if said:
+                self.task += "\n" + said  # their own words: may ask for the camera
                 last = messages[-1]
                 messages[-1] = Message(last.role, last.content + "\n\n" + said_note(said))
             out.turns = turn
@@ -462,6 +501,8 @@ class DoAgent:
                     usage.cached_tokens = 0
             async for chunk in self.provider.stream(compact(messages), max_tokens=MAX_REPLY_TOKENS):
                 reply += chunk
+            for m in messages:  # a webcam frame is sent once, then dropped (#129)
+                m.images = []
             usage = getattr(self.provider, "usage", None)
             if usage is not None:
                 turn_in = usage.input_tokens
@@ -500,6 +541,7 @@ class DoAgent:
                     self._finalize(out)
                     return out
                 if said:
+                    self.task += "\n" + said
                     results.append(f"[{i}] and the actions after it did not run. " + said_note(said))
                     break
                 self.hooks.log(action.raw)
@@ -513,7 +555,8 @@ class DoAgent:
                     return out
                 results.append(f"[{i}] {action.raw}\n{result}")
                 self.hooks.note(f"{action.raw} -> {result.strip().splitlines()[0][:120] if result.strip() else 'done'}")
-            messages.append(Message("user", "Results:\n\n" + "\n\n".join(results)))
+            frames, self._frames = self._frames, []
+            messages.append(Message("user", "Results:\n\n" + "\n\n".join(results), images=frames))
         out.summary = "Stopped: the turn limit was reached before the task was done."
         self._finalize(out)
         return out

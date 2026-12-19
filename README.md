@@ -98,6 +98,8 @@ Only the Flitli icon appears, small, above every app in the bottom-right corner.
 
 **Recording a demo.** By default the butterfly, the arrow and the captions are hidden from all screen capture, so the model never sees Flitli in its own screenshots. That also hides them from screen recorders, so a recorded demo looks like things happen by themselves. To record a demo where the overlay is visible, run `flitli live --show-in-recordings` (or set `show_in_recordings = true` in `~/.config/flitli/config.toml`). It stays off by default. Even with it on, Flitli hides the overlay for the instant it takes its own screenshot, so the model still never sees itself. Windows 10 (version 2004) or later.
 
+**Looking through the webcam.** Ask "how many fingers am I holding up?" and Flitli can take one still picture from your webcam and answer from it. It is off by default: turn it on with `--camera` (or `camera = true`), and install the camera extra once with `pip install -e ".[camera]"`. Flitli takes a picture only when your own words ask it to look at you, or you say yes when it asks. The picture goes to the model once, is never saved, and each use shows in the caption. The camera light works as it always does on your computer. A model that can't read pictures (Sarvam's chat models) is never sent one.
+
 To let it use websites, install [agent-browser](https://github.com/vercel-labs/agent-browser) once: `npm install -g agent-browser && agent-browser install`. To act on a site where you are already signed in, opt in with `flitli do --browser-profile "..."` (or `--browser-cdp 9222`): Flitli asks permission first, tells you what the model can see, and never enters passwords.
 
 No key yet? `flitli do --provider fake "hi"` runs a scripted demo with no network.

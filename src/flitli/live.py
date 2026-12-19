@@ -139,7 +139,7 @@ class Live:
                  overhear: Callable[..., None] | None = None, barge_in: bool | None = None,
                  stay: bool | None = None, session: Callable[[], object] | None = None,
                  follow: Callable[..., None] | None = None, clock: Callable[[], float] = time.monotonic,
-                 lanes: bool = False, talker: Callable[[], object] | None = None):
+                 lanes: bool = False, talker: Callable[[], object] | None = None, camera=None):
         self.cfg = cfg
         self.post = post
         self.speak_enabled = speak
@@ -147,6 +147,11 @@ class Live:
         self.screen = screen  # let the agent use the screen agent for gui steps
         self.dry_run = dry_run
         self.cwd = cwd or os.path.expanduser("~")
+        if camera is None and getattr(cfg, "camera", False):  # one webcam frame on request (#129)
+            from .camera import Camera
+
+            camera = Camera()
+        self.camera = camera
         self._thread: threading.Thread | None = None
         self._answer = threading.Event()
         self._yes = False
@@ -524,7 +529,8 @@ class Live:
             hooks.note = lambda s: None  # progress notes already reach the talker
         agent = DoAgent(model, hooks,
                         self.cfg.data_dir,
-                        language=replies.model_language, cwd=self.cwd, max_turns=self.cfg.max_turns)
+                        language=replies.model_language, cwd=self.cwd, max_turns=self.cfg.max_turns,
+                        camera=self.camera, own_words=lanes.own_words if lanes is not None else None)
         self.post(("state", "thinking", "Thinking…", task))
         until = threading.Event()
         if link is not None and self.follow is not None:  # the microphone stays open for the task
@@ -660,7 +666,8 @@ class Live:
         if self._lanes is None:
             self._lanes = Lanes(lambda method, *args: self._link_for_task().ask(method, *args),
                                 speak=self._say_line, on_stop=self._stop_doer, post=lambda e: self.post(e),
-                                language=language or self.language, clock=self.clock)
+                                language=language or self.language, clock=self.clock,
+                                camera=self.camera.frame if self.camera is not None else None)
         return self._lanes
 
     def _say_line(self, text: str, language: str) -> None:
