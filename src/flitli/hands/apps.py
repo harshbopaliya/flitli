@@ -73,8 +73,8 @@ CATALOG: tuple[AppCLI, ...] = (
         mac=("/Applications/Blender.app/Contents/MacOS/Blender",),
     ),
     AppCLI(
-        "vscode", "VS Code: open a folder or file, diff two files, install extensions",
-        '"C:/Users/me/projects/app"',
+        "vscode", "VS Code: open a file or folder the user named (no argument just opens VS Code), diff two files, install extensions",
+        '"C:/Users/me/projects/app/main.py"',
         ("code",),
         windows=(rf"{LOCAL}\Programs\Microsoft VS Code\bin\code.cmd", rf"{PF}\Microsoft VS Code\bin\code.cmd"),
         mac=("/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",),

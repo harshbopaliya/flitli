@@ -20,6 +20,7 @@ back to the model next turn, until it writes `done`. Actions, cheapest first:
 
 from __future__ import annotations
 
+import os
 import platform
 import re
 import shlex
@@ -127,6 +128,15 @@ def parse(text: str) -> list[Action]:
         arg = rest if verb in ("app", "browser") else unquote(rest)
         actions.append(Action(verb, arg, line))
     return actions
+
+
+def _norm(path: Path) -> str:
+    """A path to compare by: resolved, and in one case on Windows."""
+    try:
+        path = path.resolve()
+    except OSError:
+        pass
+    return os.path.normcase(str(path))
 
 
 def split_args(rest: str) -> list[str]:
@@ -340,6 +350,8 @@ Rules:
 - When the user asks for a program, script or game: write the file, open it in VS Code so they see the code
   (app vscode "path"; Notepad if VS Code is not installed, even when they named Notepad), then start it so they
   see it running.
+- When the user only asks to open an app and names no file or folder, open the app alone (app NAME with no
+  arguments, or start it with no arguments). Never open it on the working folder or a folder they didn't name.
 - Prefer run and app over browser, and browser over gui. Never use gui for files, folders, documents or settings.
 - Write files with write, in the folder the user named; if none, new folders and documents go in
   {new_place or cwd}.
@@ -389,6 +401,7 @@ class DoAgent:
         self.data_dir = data_dir
         # where new folders and documents go when the user names no place (#86); live: the Desktop
         self.new_place = new_place or self.cwd
+        self._task_text = ""  # the task being done, to tell which folders it names (#159)
         self.words = list(words or [])  # the user's own words, spelled their way
         self._said: list[str] = []  # what the agent told the user in this task
         self._frames: list[bytes] = []  # webcam frames for the next results message, sent once
@@ -419,7 +432,10 @@ class DoAgent:
             why = _app_needs_confirmation(parts[0], parts[1:], arg)
             if why and not self.hooks.confirm(f"This app command {why}:\n  app {arg}\nRun it?"):
                 return "the user said no; do not run it. Find another way or ask what they want."
-            return apps.run(parts[0], parts[1:], cwd=self.cwd).text()
+            args, dropped = self._unasked_folders(parts[1:])
+            note = (f"(left out {', '.join(dropped)}: the user named no folder, so the app opened on its own)\n"
+                    if dropped else "")
+            return note + apps.run(parts[0], args, cwd=self.cwd).text()
         if verb == "browser":
             args = split_args(arg)
             if (self.browser_profile or self.browser_cdp) and self._browser_approved is None:
@@ -566,6 +582,37 @@ class DoAgent:
                     screen.screen_model_name, screen.screen_input_tokens, screen.screen_output_tokens)
         out.recompute_cost()
 
+    def _unasked_folders(self, args: list[str]) -> tuple[list[str], list[str]]:
+        """An app opened on the working folder, the new-files folder, the
+        Desktop or the home folder when the task names none of them (#159):
+        "open VS Code" must not open the Desktop as a project. Returns the
+        arguments to keep and the ones left out."""
+        from .filetree import user_folders
+        from .names import DESKTOP_WORDS
+
+        task = (self._task_text or "").lower()
+        if not task:
+            return args, []
+        own = {Path(self.cwd), Path(self.new_place), Path.home(), *user_folders().values()}
+        own = {_norm(p) for p in own}
+        keep, dropped = [], []
+        for a in args:
+            target = Path(a) if Path(a).is_absolute() else Path(self.cwd) / a
+            try:
+                is_own = target.is_dir() and _norm(target) in own
+            except OSError:
+                is_own = False
+            if not is_own:
+                keep.append(a)
+                continue
+            name = target.resolve().name.lower()
+            words = DESKTOP_WORDS if name == "desktop" else ()
+            if name and (name in task or any(w in task for w in words)):
+                keep.append(a)  # they named it
+            else:
+                dropped.append(a)
+        return keep, dropped
+
     async def run(self, task: str) -> Outcome:
         """Do `task` (or, with a saved checkpoint, go on with the saved one).
         The checkpoint is deleted when the task ends, done or stopped; when a
@@ -573,6 +620,7 @@ class DoAgent:
         import asyncio
 
         cp = self.checkpoint
+        self._task_text = task
         if self.journal is not None:
             self.journal.begin(task, self.cwd)  # lists the folders while the model plans the first step
         try:

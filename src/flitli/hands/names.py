@@ -25,6 +25,11 @@ MAX_WORDS = 200
 MAX_WORD_CHARS = 60
 
 
+# "Desktop" as people say it, for telling whether a task named the Desktop (#159)
+DESKTOP_WORDS = ("desktop", "डेस्कटॉप", "डेस्कटॉप", "ડેસ્કટોપ", "ডেস্কটপ", "டெஸ்க்டாப்", "డెస్క్‌టాప్", "డెస్క్టాప్",
+                 "ಡೆಸ್ಕ್‌ಟಾಪ್", "ഡെസ്ക്ടോപ്പ്", "ਡੈਸਕਟਾਪ", "ଡେସ୍କଟପ", "ڈیسک ٹاپ")
+
+
 def unclear(name: str) -> bool:
     """True when a file or folder name may be misheard: one or two letters, or
     no letters at all ("Ed", "x", "123")."""
