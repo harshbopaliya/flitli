@@ -531,9 +531,12 @@ class Overlay:  # pragma: no cover - a window
         from .voice.ear import should_listen
 
         now = time.monotonic()
-        if self.live.busy or self.kind not in ("idle", "listening", "done", "error"):
+        # a line still playing after its task (the talker's answer) counts as work: the
+        # microphone would hear flitli's own voice (#176)
+        busy = self.live.busy or bool(getattr(self.live, "speaking", False))
+        if busy or self.kind not in ("idle", "listening", "done", "error"):
             self.last_work = now
-        want = should_listen(self.always_listen, self.live.busy, self.recorder is not None,
+        want = should_listen(self.always_listen, busy, self.recorder is not None,
                              self.answer_rec is not None, self.entry_win is not None, self.kind,
                              now - self.last_work)
         if want and self.ear_stream is None:
@@ -567,8 +570,8 @@ class Overlay:  # pragma: no cover - a window
 
     def _ear_heard(self, pcm: bytes) -> None:
         """A spoken task from the always-on microphone: the same as a click, then a pause."""
-        if self.live.busy or self.recorder is not None or not self.always_listen:
-            return  # something else started meanwhile
+        if self.live.busy or getattr(self.live, "speaking", False) or self.recorder is not None or not self.always_listen:
+            return  # something else started meanwhile, or flitli is speaking (#176)
         self.live.start_audio(pcm, RATE, by_ear=True)
         self.last_work = time.monotonic()
         self._set("hearing")

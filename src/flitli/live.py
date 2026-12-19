@@ -250,6 +250,7 @@ class Live:
         self._heard_turn = None  # the talker's answer to the spoken task (reply and tool calls)
         self.by_ear = False  # the task being heard came from the always-on microphone (#166)
         self._line_lock = threading.Lock()  # one spoken line at a time
+        self._lines, self._lines_lock = 0, threading.Lock()  # lines waiting or playing (speaking, #176)
         self._lane = self._first_lane() if self.lanes_on else None  # gemini-live, openai-live or sarvam (#126)
         self._empty = 0  # spoken tasks in a row the live talker heard nothing in
         self._refused: set[str] = set()  # live talkers whose server refused the session (#157)
@@ -844,6 +845,32 @@ class Live:
             talker.on_audio = self._reply_started  # its own voice plays from the first chunk (#168)
         return talker
 
+    @property
+    def speaking(self) -> bool:
+        """True while one of flitli's lines is waiting to play or playing in the
+        background (a talker's answer after its task ended): the always-on
+        microphone stays shut, so it doesn't hear flitli's own voice (#176)."""
+        with self._lines_lock:
+            return self._lines > 0
+
+    def _play_line(self, fn: Callable[[], None]) -> None:
+        """Run `fn` (one spoken line) on its own thread, after any line still
+        playing; `speaking` is True from now until it ends."""
+        with self._lines_lock:
+            self._lines += 1
+
+        def run() -> None:
+            try:
+                with self._line_lock:
+                    fn()
+            except Exception:
+                pass
+            finally:
+                with self._lines_lock:
+                    self._lines -= 1
+
+        threading.Thread(target=run, daemon=True).start()
+
     def _reply_started(self, reply) -> None:
         """The talker began to speak (its first audio chunk, on its network
         thread): play it as it streams in, after any line still playing."""
@@ -852,11 +879,7 @@ class Live:
         if not self.speak_enabled or self._stopped.is_set() or not self._own_voice_for(lang) or not reply.claim():
             return  # not spoken now: _say_line still gets it with the words, and decides then
 
-        def play() -> None:
-            with self._line_lock:
-                self._speak_own(reply, "")
-
-        threading.Thread(target=self._quietly, args=(play,), daemon=True).start()
+        self._play_line(lambda: self._speak_own(reply, ""))
 
     @staticmethod
     def _own_voice_for(language: str) -> bool:
@@ -960,11 +983,7 @@ class Live:
             if not self._own_voice_for(language or self._task_language or self.language):
                 audio.cancel()  # a language its voice doesn't cover: shown, and read out where flitli can
             elif audio.has_audio and audio.claim():
-                def own() -> None:
-                    with self._line_lock:
-                        self._speak_own(audio, text)
-
-                threading.Thread(target=self._quietly, args=(own,), daemon=True).start()
+                self._play_line(lambda: self._speak_own(audio, text))
                 return
         lang = language or self._task_language or self.language
         if self.speak_enabled and lang and lang not in self._no_voice:
@@ -975,11 +994,7 @@ class Live:
                 self.post(("state", "speaking", text,
                            f"Spoken replies in {languages.name(lang)} aren't available yet, so they show here"))
 
-        def speak() -> None:
-            with self._line_lock:
-                self._speak_plain(text, lang)
-
-        threading.Thread(target=self._quietly, args=(speak,), daemon=True).start()
+        self._play_line(lambda: self._speak_plain(text, lang))
 
     def _ask_yes(self, question: str, language: str, replies, stopped: Callable[[], bool]) -> bool:
         """Ask aloud and on the bar; True only for their own yes (spoken or a click)."""
