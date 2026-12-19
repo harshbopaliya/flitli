@@ -31,6 +31,7 @@ from . import languages
 from .config import Config
 from .voice import mic
 from .voice.audio import RATE
+from .voice.vad import noise_floor
 
 Post = Callable[[tuple], None]
 Listen = Callable[[], bytes]  # records one spoken answer; b"" when nobody spoke
@@ -241,7 +242,7 @@ class Live:
         early, self._early = self._early, None
         if early is None or rate != RATE or not pcm.startswith(early.pcm):
             return None
-        if mic.has_speech(pcm[len(early.pcm):], rate):
+        if mic.has_speech(pcm[len(early.pcm):], rate, floor_db=noise_floor(pcm, rate)):
             return None
         early.done.wait(EARLY_WAIT_S)
         return early.heard
