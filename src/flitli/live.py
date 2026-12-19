@@ -897,7 +897,10 @@ class Live:
 
         hush = self._hush = threading.Event()
         try:
-            tts.say_audio(reply, text, stop=hush)
+            if self._can_overhear():  # speech over it stops it and is the next request (#178)
+                self._next_turn(self._overheard(lambda echo: tts.say_audio(reply, text, stop=hush, echo=echo), hush))
+            else:
+                tts.say_audio(reply, text, stop=hush)
         except Exception:  # the answer is on screen even if it can't be played
             pass
         finally:
@@ -1209,12 +1212,66 @@ class Live:
 
         hush = self._hush = threading.Event()
         try:
-            if tts.can_say(language, self.cfg):
+            if not tts.can_say(language, self.cfg):
+                pass
+            elif self._can_overhear():  # speech over it stops it and is the next request (#178)
+                self._next_turn(self._overheard(
+                    lambda echo: tts.say(text, language, self.cfg, stop=hush, echo=echo), hush))
+            else:
                 tts.say(text, language, self.cfg, stop=hush)
         except Exception:  # the answer is on screen even if it can't be spoken
             pass
         finally:
             self._hush = None
+
+    def _can_overhear(self) -> bool:
+        """Listen over a talker's line: barge-in is on, there is a microphone,
+        and no task runs in the foreground (then the microphone already goes to
+        the talker, as a correction)."""
+        return bool(self.barge_in and self.overhear is not None and self._task is None
+                    and not self._stopped.is_set())
+
+    def _overheard(self, play: Callable, hush: threading.Event) -> bytes:
+        """Run `play(echo)` (one spoken line) while overhear() feeds the
+        microphone to a BargeIn: if the person talks over it, it stops (hush)
+        and what they said is returned once they pause, else b""."""
+        from .voice.barge import MAX_SECONDS, BargeIn, Echo
+
+        echo, until = Echo(), threading.Event()
+        cut = BargeIn(echo=echo, stop=hush, floor_db=self._floor, silence_s=mic.silence_s())
+        overhear = self.overhear
+        ear = threading.Thread(target=self._quietly, args=(lambda: overhear(cut, until),), daemon=True)
+        ear.start()
+        try:
+            play(echo)
+        finally:
+            until.set()
+        if not cut.cut_in:
+            ear.join(1.0)
+            return b""
+        self.post(("state", "listening", "", ""))
+        ear.join(MAX_SECONDS + 2)  # until they pause
+        return cut.audio()
+
+    def _next_turn(self, pcm: bytes) -> None:
+        """What the person said over a line: the next request, now if nothing
+        runs, else right after the task that is ending (the worker's _pending)."""
+        if not pcm:
+            return
+        if not self.busy:
+            self.start_audio(pcm, RATE)
+            return
+        self._pending = pcm
+
+        def later() -> None:  # the worker may already be past the point where it takes _pending
+            deadline = time.monotonic() + 10.0
+            while self.busy and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if not self.busy and self._pending is pcm:
+                self._pending = b""
+                self.start_audio(pcm, RATE)
+
+        threading.Thread(target=self._quietly, args=(later,), daemon=True).start()
 
     def _hide_overlay(self, hidden: bool) -> None:
         """Ask the overlay to withdraw (or restore) its windows around the
