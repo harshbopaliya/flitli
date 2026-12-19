@@ -354,7 +354,7 @@ class DoAgent:
     def __init__(self, provider, hooks: Hooks, data_dir: str, language: str = "", cwd: str | None = None,
                  max_turns: int = MAX_TURNS, tree: FileTree | None = None,
                  browser_profile: bool = False, browser_cdp: str = "", camera=None,
-                 own_words: Callable[[], str] | None = None, instructions: str = ""):
+                 own_words: Callable[[], str] | None = None, instructions: str = "", checkpoint=None):
         self.provider = provider
         self.hooks = hooks
         self.language = language
@@ -371,6 +371,8 @@ class DoAgent:
         # their own words when the task text is someone else's (the talker's English brief, lanes.py)
         self.own_words = own_words
         self.instructions = instructions  # the person's standing instructions (#132), never a safety switch
+        # a checkpoint.Checkpoint: progress saved after each turn, so a dropped connection can resume (#90)
+        self.checkpoint = checkpoint
         self._frames: list[bytes] = []  # webcam frames for the next results message, sent once
 
     def execute(self, action: Action) -> str | None:
@@ -486,16 +488,51 @@ class DoAgent:
         out.recompute_cost()
 
     async def run(self, task: str) -> Outcome:
+        """Do `task` (or, with a saved checkpoint, go on with the saved one).
+        The checkpoint is deleted when the task ends, done or stopped; when a
+        request fails (a dropped connection), it stays for "continue"."""
+        import asyncio
+
+        cp = self.checkpoint
+        try:
+            out = await self._run(task)
+        except asyncio.CancelledError:  # stopped by the person
+            if cp is not None:
+                cp.delete()
+            raise
+        if cp is not None:
+            cp.delete()
+        return out
+
+    async def _run(self, task: str) -> Outcome:
+        from .checkpoint import resumed_note
+
         out = Outcome()
+        cp = self.checkpoint
+        first = 1
+        if cp is not None and cp.resumable:  # "continue": the saved task, from its next turn
+            task, messages, out.steps, first = cp.task, list(cp.messages), list(cp.steps), cp.turn + 1
+            again = bool(cp.started) and self.hooks.confirm(
+                f"Before the connection dropped, this step had started and may not have finished:\n  {cp.started}\n"
+                "Run it again if it is still needed?")
+            note = resumed_note(cp.started, again)
+            if messages and messages[-1].role == "user":
+                messages[-1] = Message("user", messages[-1].content + "\n\n" + note)
+            else:
+                messages.append(Message("user", note))
+            cp.started = ""
+        else:
+            system = system_prompt(self.language, self.found_apps, self.has_browser, self.tree.summary(), self.cwd,
+                                   has_screen=self.hooks.gui is not None, has_camera=self.camera is not None,
+                                   has_wait=self.hooks.wait is not None, instructions=self.instructions)
+            messages = [Message("system", system), Message("user", task)]
+            if cp is not None:  # held, written at the first step: a drop in turn 1 can resume too
+                cp.task, cp.messages, cp.turn = task, list(messages), 0
         self.task, self._frames = task, []
-        system = system_prompt(self.language, self.found_apps, self.has_browser, self.tree.summary(), self.cwd,
-                               has_screen=self.hooks.gui is not None, has_camera=self.camera is not None,
-                               has_wait=self.hooks.wait is not None, instructions=self.instructions)
-        messages = [Message("system", system), Message("user", task)]
         recent: list[tuple[str, ...]] = []
         cost_known = True
         total_cost = 0.0
-        for turn in range(1, self.max_turns + 1):
+        for turn in range(first, self.max_turns + 1):
             if self.hooks.stopped():
                 out.summary = "Stopped by the user."
                 self._finalize(out)
@@ -545,6 +582,8 @@ class DoAgent:
                 return out
             if not actions:
                 messages.append(Message("user", "Write actions only, one per line (run, write, app, browser, find, tree, gui, ask, say, done)."))
+                if cp is not None:
+                    cp.save(task, messages, out.steps, turn)
                 continue
             results: list[str] = []
             for i, action in enumerate(actions, 1):
@@ -563,7 +602,11 @@ class DoAgent:
                     break
                 self.hooks.log(action.raw)
                 out.steps.append(action.raw)
+                if cp is not None and action.verb != "done":
+                    cp.start(action.raw)
                 result = self.execute(action)
+                if cp is not None and action.verb != "done":
+                    cp.finish(action.raw)
                 if result is None:
                     out.done = True
                     out.summary = action.arg
@@ -574,6 +617,8 @@ class DoAgent:
                 self.hooks.note(f"{action.raw} -> {result.strip().splitlines()[0][:120] if result.strip() else 'done'}")
             frames, self._frames = self._frames, []
             messages.append(Message("user", "Results:\n\n" + "\n\n".join(results), images=frames))
+            if cp is not None:  # this turn is kept: a dropped connection resumes from the next one
+                cp.save(task, messages, out.steps, turn)
         out.summary = "Stopped: the turn limit was reached before the task was done."
         self._finalize(out)
         return out

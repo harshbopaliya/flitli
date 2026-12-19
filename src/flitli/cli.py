@@ -157,6 +157,11 @@ def run_task(args, cfg: Config, task: str) -> int:
         gui = make_gui(cfg, replies.model_language, confirm, log=log, dry_run=bool(getattr(args, "dry_run", False)))
     browser_profile = bool(getattr(args, "browser_profile", False)) or os.environ.get("FLITLI_BROWSER_PROFILE", "") == "1"
     browser_cdp = (getattr(args, "browser_cdp", None) or os.environ.get("FLITLI_BROWSER_CDP", "") or "").strip()
+    from .hands.checkpoint import Checkpoint, is_continue, latest
+
+    checkpoint = latest(cfg.data_dir) if is_continue(task) else None
+    if checkpoint is not None:  # "continue": the task a dropped connection stopped (#90)
+        print(f"Continuing: {checkpoint.task.splitlines()[0][:100]}", flush=True)
     standing = cfg.standing()
     if standing.warning() and not getattr(args, "_warned", False):
         print(standing.warning(), file=sys.stderr)
@@ -164,7 +169,7 @@ def run_task(args, cfg: Config, task: str) -> int:
     agent = DoAgent(model, Hooks(confirm=confirm, say=say, log=log, gui=gui), cfg.data_dir, language=replies.model_language,
                     cwd=args.cwd or os.getcwd(), max_turns=cfg.max_turns,
                     browser_profile=browser_profile, browser_cdp=browser_cdp, camera=make_camera(cfg),
-                    instructions=standing.text)
+                    instructions=standing.text, checkpoint=checkpoint or Checkpoint.new(cfg.data_dir))
     print(f"Model: {model.name}" + (f"  |  Language: {languages.name(language)}" if language else ""), flush=True)
     try:
         outcome = asyncio.run(agent.run(task))
@@ -173,6 +178,8 @@ def run_task(args, cfg: Config, task: str) -> int:
         return 130
     except Exception as exc:  # a failed request ends the task with a plain message, not a traceback
         print(f"error: {friendly(exc)}", file=sys.stderr)
+        if agent.checkpoint is not None and agent.checkpoint.path.is_file():
+            print('Progress is saved: run flitli do "continue" to pick it up.', file=sys.stderr)
         return 1
     outcome.add_voice_usage(voice_usage.read())
     if not args.quiet:
