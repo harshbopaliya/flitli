@@ -81,3 +81,93 @@ def test_live_translates_replies_but_never_the_command_to_approve(tmp_path, monk
     question = f"Replace the file {tmp_path / 'a.txt'}?"
     assert states["asking"][2:] == (f"<{question}>", question)
     assert states["done"][2] == "<All done>"
+
+
+# ------------------------------------------------------------ any model translates
+def test_translator_setting_is_checked(monkeypatch):
+    from flitli.config import ConfigError
+
+    assert load(None).translator == "" and load(None).translate == "rare"
+    assert load(None, translator="Gemini:gemini-3.5-flash").translator == "Gemini:gemini-3.5-flash"
+    assert load(None, translator="OFF").translator == "off"
+    with pytest.raises(ConfigError, match="unknown provider"):
+        load(None, translator="nosuch:model")
+    with pytest.raises(ConfigError, match="translate must be"):
+        load(None, translate="some")
+
+
+def test_any_chat_model_can_translate(monkeypatch):
+    from flitli.llm.fake import Fake
+    from flitli.voice import usage
+
+    usage.reset()
+    model = Fake(replies=["काम हो गया (notes.txt)"])
+    model.usage.input_tokens, model.usage.output_tokens = 40, 12
+    r = tr.Replies("sat", load(None, provider="fake"), translator=tr.ModelTranslator(model))
+    assert r.model_language == "en"
+    assert r.text("Saved notes.txt.") == "काम हो गया (notes.txt)"
+    sent = model.seen[0]
+    assert sent[0].role == "system" and "Santali" in sent[0].content and sent[1].content == "Saved notes.txt."
+    tally = usage.read()
+    assert tally.translate_chars == len("Saved notes.txt.") and tally.translate_model == "fake:demo"
+    assert tally.translate_input_tokens == 40 and tally.translate_output_tokens == 12
+
+
+def test_translator_spec_picks_that_model(monkeypatch):
+    monkeypatch.setenv("FLITLI_FAKE_REPLIES", "अनुवाद")
+    r = tr.Replies("mai", load(None, provider="fake", translator="fake:translator"))
+    assert isinstance(r.translator, tr.ModelTranslator) and r.translator.model.name == "fake:translator"
+    assert r.text("Done.") == "अनुवाद"
+
+
+def test_translate_all_uses_the_brain_with_no_extra_key(monkeypatch):
+    cfg = load(None, provider="fake:brain", translate="all")
+    r = tr.Replies("gu", cfg)
+    assert r.model_language == "en" and r.translator.model.name == "fake:brain"
+    assert tr.Replies("en", cfg).translator is None  # English needs no translation
+    assert tr.Replies("gu", load(None, provider="fake")).model_language == "gu"  # rare: the model writes Gujarati itself
+
+
+def test_sarvam_stays_first_when_its_key_is_set(cfg, monkeypatch):
+    monkeypatch.setattr(tr, "translate", lambda text, lang, *a: f"<{lang}:{text}>")
+    all_cfg = load(None, provider="fake", translate="all")
+    assert tr.Replies("ta", all_cfg).text("Done.") == "<ta:Done.>"
+    r = tr.Replies("fr", all_cfg)  # Sarvam can't do French: the brain translates
+    assert isinstance(r.translator, tr.ModelTranslator)
+
+
+def test_translator_off_and_failures_keep_english(cfg, monkeypatch):
+    assert tr.Replies("sat", load(None, provider="fake", translator="off")).model_language == "sat"
+
+    def boom(text, lang):
+        raise RuntimeError("down")
+
+    assert tr.Replies("sat", cfg, translator=boom).text("Done.") == "Done."
+
+
+def test_model_translation_is_priced_by_tokens(monkeypatch):
+    from flitli.hands.agent import Outcome
+    from flitli.voice.usage import VoiceUsage
+
+    monkeypatch.setenv("FLITLI_INR_PER_USD", "100")
+    tally = VoiceUsage(translate_chars=100, translate_model="anthropic:claude-haiku-5-5", translate_model_chars=100,
+                       translate_input_tokens=1_000_000, translate_output_tokens=0)
+    out = Outcome()
+    out.add_voice_usage(tally)
+    assert out.translate_cost_inr == pytest.approx(10.0)  # $0.10 per 1M input tokens
+    assert "translating" not in out.cost_missing
+    tally.translate_model = "nosuch:model"
+    out = Outcome()
+    out.add_voice_usage(tally)
+    assert out.translate_cost_inr is None and "translating" in out.cost_missing
+
+
+def test_model_translation_works_inside_a_running_event_loop():
+    import asyncio
+
+    from flitli.llm.fake import Fake
+
+    async def agent_step():  # say() is called from the agent's own loop
+        return tr.ModelTranslator(Fake(replies=["ठीक"]))("OK", "hi")
+
+    assert asyncio.run(agent_step()) == "ठीक"
