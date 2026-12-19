@@ -217,6 +217,9 @@ class Live:
         self._lane = self._first_lane() if self.lanes_on else None  # gemini-live, openai-live or sarvam (#126)
         self._empty = 0  # spoken tasks in a row the live talker heard nothing in
         self._refused: set[str] = set()  # live talkers whose server refused the session (#157)
+        from .screen.front import front_folder
+
+        self.front_folder = front_folder  # () -> the folder open in the front window (#160); tests replace it
         self._no_voice: set[str] = set()  # languages already told they are shown, not spoken
         mic.hooks.speech, mic.hooks.pause = self.prepare, self.early_hear
 
@@ -295,6 +298,13 @@ class Live:
         self._warming.start()
         if self.prefetch is not None:
             threading.Thread(target=self._quietly, args=(self.prefetch,), daemon=True).start()
+
+    def _front(self) -> str:
+        """The folder open in the front window (File Explorer or a VS Code workspace), or "" (#160)."""
+        try:
+            return self.front_folder() or ""
+        except Exception:  # no window to read: the usual place
+            return ""
 
     def _note_pointer(self) -> None:
         self._pointed = self.pointer()
@@ -638,9 +648,12 @@ class Live:
                 hooks.interject = lambda: lanes.take_correction(task_id)
             if self.screen or self.until_changed is not None:
                 hooks.wait = lambda what: lanes.wait(what, self._until_changed, task_id)
+        # no place named: new folders go in the folder open in front, else the Desktop (#160)
+        here = self._front()
         agent = DoAgent(model, hooks,
                         self.cfg.data_dir,
-                        language=replies.model_language, cwd=self.cwd, max_turns=self.cfg.max_turns,
+                        language=replies.model_language, cwd=here or self.cwd, max_turns=self.cfg.max_turns,
+                        new_place=here or None,
                         camera=self.camera,
                         own_words=(lambda: lanes.own_words(task_id)) if lanes is not None else None,
                         instructions=self._standing(), checkpoint=checkpoint or self._new_checkpoint(),
