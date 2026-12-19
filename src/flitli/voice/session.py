@@ -39,7 +39,7 @@ import re
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 
 from .. import languages
@@ -81,6 +81,7 @@ class Heard:
     text: str
     language: str = ""
     reply: str = ""  # the session model's answer; "OK" when it was not a question
+    calls: list = field(default_factory=list)  # a talker's tool calls (lanes.Call), #125
 
 
 def kind(heard: Heard) -> str:
@@ -366,6 +367,27 @@ class Link:
         heard = self._submit(hear, session, hearing=True).result(WAIT_S + 30)
         self._last = self.clock()
         return heard
+
+    def ask(self, method: str, *args, wait: float = WAIT_S + 30):
+        """Run `session.<method>(*args)` (a talker's say, results or note,
+        lanes.py) after everything sent before it, opening a session if needed.
+        Waits for and returns its answer; a note is sent without waiting."""
+        self.ensure_open()
+        session = self.session
+
+        async def call(s):
+            if getattr(s, "open_error", None) is not None:
+                raise s.open_error
+            return await getattr(s, method)(*args)
+
+        if method == "note":
+            if args and isinstance(args[0], str):
+                self._notes.append(" ".join(args[0].split()))
+            self._submit(call, session)
+            return None
+        answer = self._submit(call, session, hearing=True).result(wait)
+        self._last = self.clock()
+        return answer
 
     # ------------------------------------------------------------ the microphone
     def feed(self, pcm: bytes) -> None:

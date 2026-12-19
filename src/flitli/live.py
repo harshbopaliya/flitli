@@ -138,7 +138,8 @@ class Live:
                  prefetch: Callable[[], None] | None = None, dry_run: bool = False,
                  overhear: Callable[..., None] | None = None, barge_in: bool | None = None,
                  stay: bool | None = None, session: Callable[[], object] | None = None,
-                 follow: Callable[..., None] | None = None, clock: Callable[[], float] = time.monotonic):
+                 follow: Callable[..., None] | None = None, clock: Callable[[], float] = time.monotonic,
+                 lanes: bool = False, talker: Callable[[], object] | None = None):
         self.cfg = cfg
         self.post = post
         self.speak_enabled = speak
@@ -175,6 +176,14 @@ class Live:
         self._lock = OnsetLock()
         self._asking = False  # waiting for a yes or no: what is said then is the answer
         self._task_language = ""
+        # two lanes (#125): a live talker in front, the agent as the doer behind it
+        self.make_talker = talker  # () -> an unopened talker; tests pass a fake
+        self.lanes_on = bool(lanes) and self._can_talk()
+        if self.lanes_on:
+            self.stay = True  # the talker's session stays open, and hears the person mid-task
+        self._lanes = None  # a lanes.Lanes while lanes are on
+        self._heard_turn = None  # the talker's answer to the spoken task (reply and tool calls)
+        self._line_lock = threading.Lock()  # one spoken line at a time
         mic.hooks.speech, mic.hooks.pause = self.prepare, self.early_hear
 
     @property
@@ -310,7 +319,10 @@ class Live:
                 self._stopped.clear()
                 rate, text = RATE, None
         finally:
-            self._end_link()  # the task ended: so does its voice session
+            if self.lanes_on:
+                self._close_when_idle()  # the talker keeps the conversation between tasks (Esc ends it)
+            else:
+                self._end_link()  # the task ended: so does its voice session
 
     def _work_once(self, pcm: bytes | None, rate: int, text: str | None) -> None:
         from .cli import friendly
@@ -337,6 +349,8 @@ class Live:
 
                 if self.stay:  # through the session that stays open for the task
                     heard = self._link_for_task().hear_now(pcm, rate)
+                    if self.lanes_on:  # the talker already answered it: keep its reply and calls
+                        self._heard_turn = heard
                 else:
                     heard = self._early_text(pcm, rate)
                     turn.early = heard is not None
@@ -404,6 +418,20 @@ class Live:
             if self.turn is not None:
                 self.turn.what = "reflex"
             return
+        lanes = None
+        if self.lanes_on:
+            lanes = self._lanes_for(language)
+            heard, self._heard_turn = self._heard_turn, None
+            if heard is not None and heard.text.strip() == task.strip():
+                brief = lanes.turn(heard, language)
+            else:
+                brief = lanes.said(task, language)
+            if brief is None:  # the talker answered, or did it at once: no task for the doer
+                if self.turn is not None:
+                    self.turn.what = "talker"
+                self.post(("state", "done", "", "talker"))
+                return
+            task = brief
         if self.turn is not None:
             self.turn.what = "agent"
         from .hands.agent import DoAgent, Hooks
@@ -426,7 +454,10 @@ class Live:
             if step.split(" ", 1)[0].lower().rstrip(":") in ("say", "ask", "done"):
                 return  # these show as the reply, the question or the summary
             self.post(("state", "acting", pretty_step(step), task))
-            if link is not None:
+            if lanes is not None:  # the talker hears it as data, and now and then says a line about it
+                threading.Thread(target=self._quietly, args=(lambda: lanes.progress(pretty_step(step)),),
+                                 daemon=True).start()
+            elif link is not None:
                 link.note(pretty_step(step))
 
         def say(text: str) -> None:
@@ -434,7 +465,11 @@ class Live:
             if link is not None:
                 link.note(f"told the user: {text}")
             self.post(("state", "speaking", text, ""))
-            over = self._speak(text, language, task)
+            if lanes is not None:  # after any line the talker is still saying
+                with self._line_lock:
+                    over = self._speak(text, language, task)
+            else:
+                over = self._speak(text, language, task)
             if over and not self._stopped.is_set():  # they talked over the reply: theirs is the next task
                 self._pending = over
                 self.stop()
@@ -477,6 +512,8 @@ class Live:
         hooks = Hooks(confirm=confirm, say=say, log=log, gui=gui, stopped=self._stopped.is_set)
         if link is not None:
             hooks.interject, hooks.note = self._interject, link.note
+        if lanes is not None:
+            hooks.note = lambda s: None  # progress notes already reach the talker
         agent = DoAgent(model, hooks,
                         self.cfg.data_dir,
                         language=replies.model_language, cwd=self.cwd, max_turns=self.cfg.max_turns)
@@ -491,6 +528,8 @@ class Live:
             self._task = loop.create_task(agent.run(self._with_cut(task)))
             outcome = loop.run_until_complete(self._task)
         except asyncio.CancelledError:
+            if lanes is not None:
+                self._quietly(lambda: lanes.finished("stopped by the user", False))
             if not self._pending:
                 self.post(("state", "idle", "Stopped", "Nothing more will run"))
             return
@@ -501,6 +540,8 @@ class Live:
         from .voice import usage as voice_usage
 
         outcome.add_voice_usage(voice_usage.read())
+        if lanes is not None:
+            self._quietly(lambda: lanes.finished(outcome.summary, outcome.done))
         if self._pending:
             return  # they talked over the reply; their new task comes next
         if self._stopped.is_set():
@@ -530,16 +571,75 @@ class Live:
             try:
                 max_s = live_session.MAX_SESSION_S.get(self.cfg.session_layer())
             except ConfigError:
-                if self.make_session is None:
+                if (self.make_talker if self.lanes_on else self.make_session) is None:
                     raise
                 max_s = None
-            make = self.make_session or (lambda: live_session.make_session(self.cfg, self.language))
+            if self.lanes_on:
+                from .voice.talker import make_talker
+
+                make = self.make_talker or (lambda: make_talker(self.cfg, self.language))
+            else:
+                make = self.make_session or (lambda: live_session.make_session(self.cfg, self.language))
             self._lock = OnsetLock()
             self._link = live_session.Link(
                 make, self._lock, on_heard=self._heard_mid_task, idle_s=self.cfg.session_idle_s, max_s=max_s,
                 silence_s=mic.silence_s(), floor_db=self._floor, busy=self._quiet_now,
                 on_status=lambda text: self.post(("session", text)), clock=self.clock)
         return self._link
+
+    # ------------------------------------------------------------ two lanes (#125)
+    def _can_talk(self) -> bool:
+        """True when a talker can be made: a fake one, or a live voice layer with its key."""
+        if self.make_talker is not None:
+            return True
+        from .config import ConfigError
+
+        try:
+            self.cfg.session_layer()
+            return True
+        except ConfigError:
+            return False
+
+    def _lanes_for(self, language: str):
+        """The conversation's Lanes (kept between tasks, like the talker's session)."""
+        from .lanes import Lanes
+
+        if self._lanes is None:
+            self._lanes = Lanes(lambda method, *args: self._link_for_task().ask(method, *args),
+                                speak=self._say_line, on_stop=self._stop_doer, post=lambda e: self.post(e),
+                                language=language or self.language, clock=self.clock)
+        return self._lanes
+
+    def _say_line(self, text: str, language: str) -> None:
+        """Say one of the talker's lines in the background, after any line
+        still playing (never two at once), so the doer starts at once."""
+        def speak() -> None:
+            with self._line_lock:
+                self._speak_plain(text, language or self._task_language or self.language)
+
+        threading.Thread(target=self._quietly, args=(speak,), daemon=True).start()
+
+    def _stop_doer(self) -> None:
+        """The talker's stop_task: the doer stops before its next step; the talker stays."""
+        self._stopped.set()
+        self.answer(False)
+        loop, task = self._loop, self._task
+        if loop is not None and task is not None and not task.done():
+            loop.call_soon_threadsafe(task.cancel)
+
+    def _close_when_idle(self) -> None:
+        """Close the talker after session_idle_s with no new task (a new one keeps it)."""
+        link = self._link
+        if link is None:
+            return
+
+        def later() -> None:
+            if not self.busy and self._link is link and self.clock() - getattr(link, "_last", 0.0) >= self.cfg.session_idle_s - 0.5:
+                self._end_link()
+
+        timer = threading.Timer(self.cfg.session_idle_s, later)
+        timer.daemon = True
+        timer.start()
 
     def _end_link(self) -> None:
         """Close the task's voice session. Returns once it is closed, even when
@@ -563,7 +663,11 @@ class Live:
     def _interject(self) -> str:
         """Before each step: wait while the person talks, then what they said ('' for nothing)."""
         self._lock.wait(stopped=self._stopped.is_set)
-        return self._lock.take()
+        said = self._lock.take()
+        lanes = self._lanes
+        if lanes is not None:  # a correction the talker passed on by itself
+            said = " ".join(t for t in (said, lanes.take_correction()) if t)
+        return said
 
     def _hold(self) -> bool:
         """Before each screen step: wait while the person talks; True when they said a change."""
@@ -577,6 +681,9 @@ class Live:
         if heard is None or not heard.text.strip():
             return ""
         self.post(("heard", heard.text))
+        if self.lanes_on and self._lanes is not None:  # the talker decides: correct, stop, answer, act
+            self._lanes.turn(heard, heard.language or self._task_language or self.language)
+            return self._lanes.take_correction()
         what = kind(heard)
         if what == "stop":
             self.stop()
