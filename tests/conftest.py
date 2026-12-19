@@ -31,6 +31,9 @@ def clean_env(monkeypatch, tmp_path):
 
     monkeypatch.setattr(instructions, "DEFAULT_FILE", tmp_path / "no-instructions.md")
     monkeypatch.setenv("FLITLI_DATA_DIR", str(tmp_path / "data"))
+    # nor their own app plugins (#103), or an always-on microphone setting (#125)
+    monkeypatch.setenv("FLITLI_APPS_DIR", str(tmp_path / "no-app-plugins"))
+    monkeypatch.delenv("FLITLI_ALWAYS_LISTEN", raising=False)
     # Which thinking step each model accepted is remembered per process; tests start fresh.
     from flitli.llm.base import reset_reasoning_cache
 

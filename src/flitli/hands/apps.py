@@ -2,7 +2,21 @@
 
 Using an app's CLI (LibreOffice converting a document, Godot exporting a
 game, Blender rendering a scene) is faster and surer than clicking through its
-window. `installed()` lists the ones on this computer for the planner."""
+window. `installed()` lists the ones on this computer for the planner.
+
+Apps that aren't in CATALOG can be added without touching this file (#103):
+put one TOML file per app in ~/.flitli/apps (FLITLI_APPS_DIR changes the
+folder). It has the fields of AppCLI, for example:
+
+    name = "audacity"
+    what = "Audio editing: record, cut and export audio"
+    example = '--help'
+    commands = ["audacity"]
+    windows = ['%ProgramFiles%\\Audacity\\Audacity.exe']
+    mac = ["/Applications/Audacity.app/Contents/MacOS/Audacity"]
+
+A file with a problem is skipped with a message naming it, and the other apps
+still load. A plugin can't replace a built-in app or alias."""
 
 from __future__ import annotations
 
@@ -11,7 +25,9 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from .shell import ShellResult, clip
 
@@ -158,6 +174,82 @@ CATALOG: tuple[AppCLI, ...] = (
 )
 
 
+PLUGIN_DIR = Path.home() / ".flitli" / "apps"
+FIELDS = ("name", "what", "example", "commands", "windows", "mac", "linux", "aliases")
+LISTS = ("commands", "windows", "mac", "linux", "aliases")
+_told: set[str] = set()  # plugin problems already printed, so each is shown once
+
+
+def plugin_dir() -> Path:
+    return Path(os.environ.get("FLITLI_APPS_DIR") or PLUGIN_DIR).expanduser()
+
+
+def _plugin(data: dict) -> AppCLI:
+    """An AppCLI from one plugin file's fields; ValueError says what is wrong."""
+    unknown = sorted(set(data) - set(FIELDS))
+    if unknown:
+        raise ValueError(f"unknown field(s) {', '.join(unknown)} (allowed: {', '.join(FIELDS)})")
+    for key in ("name", "what", "example"):
+        if not isinstance(data.get(key), str) or not data[key].strip():
+            raise ValueError(f"{key} must be a non-empty text")
+    name = data["name"].strip().lower()
+    if any(c.isspace() for c in name):
+        raise ValueError(f"name {data['name']!r} must be one word (it is typed as: app {name.split()[0]} ...)")
+    lists: dict[str, tuple[str, ...]] = {}
+    for key in LISTS:
+        value = data.get(key, [])
+        if isinstance(value, str):
+            value = [value]
+        if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
+            raise ValueError(f"{key} must be a list of texts")
+        lists[key] = tuple(v.strip() for v in value)
+    if not (lists["commands"] or lists["windows"] or lists["mac"] or lists["linux"]):
+        raise ValueError("give commands (names on PATH) or install paths (windows, mac, linux)")
+    for key in ("windows", "mac", "linux"):  # %LOCALAPPDATA%, $HOME and ~ in install paths
+        lists[key] = tuple(os.path.expanduser(os.path.expandvars(v)) for v in lists[key])
+    return AppCLI(name, data["what"].strip(), data["example"].strip(), lists["commands"],
+                  lists["windows"], lists["mac"], lists["linux"],
+                  tuple(a.lower() for a in lists["aliases"]))
+
+
+def load_plugins(folder: str | Path | None = None) -> tuple[list[AppCLI], list[str]]:
+    """The plugin apps in `folder` (default plugin_dir()), and one message per
+    file that was skipped or app that was left out, each naming its file."""
+    root = Path(folder) if folder is not None else plugin_dir()
+    try:
+        files = sorted(root.glob("*.toml")) if root.is_dir() else []
+    except OSError:
+        files = []
+    taken = {key for app in CATALOG for key in (app.name, *app.aliases)}
+    found: list[AppCLI] = []
+    problems: list[str] = []
+    for path in files:
+        try:
+            app = _plugin(tomllib.loads(path.read_text(encoding="utf-8")))
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, ValueError) as exc:
+            problems.append(f"{path}: skipped, {exc}")
+            continue
+        clash = sorted({app.name, *app.aliases} & taken)
+        if clash:
+            builtin = {k for a in CATALOG for k in (a.name, *a.aliases)}
+            whose = "a built-in app" if set(clash) & builtin else "another plugin"
+            problems.append(f"{path}: skipped, {', '.join(clash)} is already {whose}")
+            continue
+        taken.update({app.name, *app.aliases})
+        found.append(app)
+    return found, problems
+
+
+def catalog(warn: bool = True) -> tuple[AppCLI, ...]:
+    """CATALOG and the plugin apps; each plugin problem is printed once."""
+    found, problems = load_plugins()
+    for problem in problems:
+        if warn and problem not in _told:
+            _told.add(problem)
+            print(f"flitli: app plugin {problem}", file=sys.stderr)
+    return CATALOG + tuple(found)
+
+
 def _platform_globs(app: AppCLI) -> tuple[str, ...]:
     if sys.platform == "win32":
         return app.windows
@@ -180,7 +272,7 @@ def locate(app: AppCLI) -> str | None:
 
 def lookup(name: str) -> AppCLI | None:
     key = name.strip().lower()
-    for app in CATALOG:
+    for app in catalog():
         if key == app.name or key in app.aliases:
             return app
     return None
@@ -189,7 +281,7 @@ def lookup(name: str) -> AppCLI | None:
 def installed() -> dict[str, str]:
     """name -> path of every catalog app found on this computer."""
     out: dict[str, str] = {}
-    for app in CATALOG:
+    for app in catalog():
         path = locate(app)
         if path:
             out[app.name] = path
@@ -198,7 +290,7 @@ def installed() -> dict[str, str]:
 
 def describe(found: dict[str, str]) -> str:
     lines = []
-    for app in CATALOG:
+    for app in catalog():
         if app.name in found:
             lines.append(f"- {app.name}: {app.what}. Example: app {app.name} {app.example}")
     return "\n".join(lines) or "- (none found)"
@@ -208,7 +300,7 @@ def run(name: str, args: list[str], cwd: str | None = None, timeout_s: float = 3
     line = f"app {name} " + " ".join(args)
     app = lookup(name)
     if app is None:
-        return ShellResult(line, 2, f"no app CLI named {name!r}; known: {', '.join(a.name for a in CATALOG)}")
+        return ShellResult(line, 2, f"no app CLI named {name!r}; known: {', '.join(a.name for a in catalog())}")
     path = locate(app)
     if path is None:
         return ShellResult(line, 127, f"{app.name} is not installed on this computer")
