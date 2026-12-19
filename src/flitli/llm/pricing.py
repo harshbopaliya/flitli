@@ -68,6 +68,20 @@ PRICES: dict[str, ModelPrice] = {
 }
 
 
+@dataclass(frozen=True)
+class SpeechPrice:
+    stt_per_min: float  # per minute of audio sent to speech-to-text (in `currency`)
+    tts_per_k_chars: float  # per 1,000 characters sent to text-to-speech
+    translate_per_k_chars: float  # per 1,000 characters sent to translate
+    currency: str = "INR"
+
+
+# Sarvam AI pay-as-you-go. An estimate. Checked 2026-12-19 from https://www.sarvam.ai/api-pricing
+SPEECH_PRICES: dict[str, SpeechPrice] = {
+    "sarvam": SpeechPrice(stt_per_min=0.49, tts_per_k_chars=2.00, translate_per_k_chars=2.00),
+}
+
+
 def inr_per_usd() -> float:
     raw = os.environ.get("FLITLI_INR_PER_USD", "").strip()
     if raw:
@@ -122,6 +136,44 @@ def cost_inr(spec: str, input_tokens: int, output_tokens: int, cached_tokens: in
     return total if price.currency == "INR" else total * inr_per_usd()
 
 
+def speech_price(vendor: str) -> SpeechPrice | None:
+    """SpeechPrice for a speech vendor (e.g. 'sarvam'), a free price for free
+    vendors, or None when the vendor's price is not known."""
+    if not vendor or not vendor.strip():
+        return None
+    name = vendor.strip().lower()
+    if name in FREE_VENDORS:
+        return SpeechPrice(0.0, 0.0, 0.0)
+    return SPEECH_PRICES.get(name)
+
+
+def _speech_part_inr(vendor: str, units: float, per_unit_in_currency, divisor: float) -> float | None:
+    """One speech part's cost in INR, or None when the vendor's price is unknown.
+
+    None (not 0) is how an unknown price is reported, so callers never show it
+    as zero. A known vendor with no usage returns 0.0."""
+    price = speech_price(vendor)
+    if price is None:
+        return None
+    total = (max(0.0, units) / divisor) * per_unit_in_currency(price)
+    return total if price.currency == "INR" else total * inr_per_usd()
+
+
+def stt_cost_inr(vendor: str, seconds: float) -> float | None:
+    """Listening cost in INR for `seconds` of audio, or None if price unknown."""
+    return _speech_part_inr(vendor, seconds, lambda p: p.stt_per_min, 60.0)
+
+
+def tts_cost_inr(vendor: str, chars: int) -> float | None:
+    """Speaking cost in INR for `chars` characters spoken, or None if price unknown."""
+    return _speech_part_inr(vendor, chars, lambda p: p.tts_per_k_chars, 1000.0)
+
+
+def translate_cost_inr(vendor: str, chars: int) -> float | None:
+    """Translation cost in INR for `chars` characters, or None if price unknown."""
+    return _speech_part_inr(vendor, chars, lambda p: p.translate_per_k_chars, 1000.0)
+
+
 def format_inr(amount: float) -> str:
     """Format an INR amount cleanly, keeping sub-paisa cloud costs visible."""
     if amount <= 0:
@@ -129,3 +181,27 @@ def format_inr(amount: float) -> str:
     if round(amount, 2) >= 0.01:
         return f"₹{amount:.2f}"
     return f"₹{amount:.4f}"
+
+
+def cost_breakdown(outcome) -> str:
+    """One line showing the task's total cost and its parts (model, listening,
+    speaking, translating, screen), plus any part whose price is not known. An
+    empty string when nothing is known and no part is missing a price."""
+    labels = [
+        ("model", outcome.model_cost_inr),
+        ("listening", outcome.listen_cost_inr),
+        ("speaking", outcome.speak_cost_inr),
+        ("translating", outcome.translate_cost_inr),
+        ("screen", outcome.screen_cost_inr),
+    ]
+    missing = set(getattr(outcome, "cost_missing", []))
+    parts = [f"{name} {format_inr(cost)}" for name, cost in labels if name not in missing and cost]
+    if outcome.cost_inr is None:
+        # Nothing priced; name the missing parts rather than show a false zero.
+        return f"Cost: price not known for {', '.join(sorted(missing))}" if missing else ""
+    line = f"Cost: {format_inr(outcome.cost_inr)} (estimate)"
+    if parts:
+        line += "  (" + ", ".join(parts) + ")"
+    if missing:
+        line += f"  [price unknown: {', '.join(sorted(missing))}]"
+    return line

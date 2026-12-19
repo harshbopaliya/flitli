@@ -8,11 +8,11 @@ dynamic = ["version"]
 description = "Speak to your computer in any of 22 Indian languages or English, and it does the task: command line first, browser next, any AI model"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = { text = "Apache-2.0" }
 authors = [{ name = "Harsh Bopaliya and Flitli contributors" }]
 keywords = ["ai-agent", "voice-assistant", "indian-languages", "sarvam", "computer-use", "llm"]
 classifiers = [
-  "License :: OSI Approved :: MIT License",
+  "License :: OSI Approved :: Apache Software License",
   "Operating System :: Microsoft :: Windows",
   "Operating System :: MacOS",
   "Operating System :: POSIX :: Linux",

@@ -17,6 +17,7 @@ import httpx
 from .. import languages
 from ..constants import SARVAM_TTS_MODEL
 from ..llm.base import USER_AGENT, error_message
+from . import usage
 
 VOICES = ("bn", "en", "gu", "hi", "kn", "ml", "mr", "or", "pa", "ta", "te")
 MAX_CHARS = 2500
@@ -85,12 +86,15 @@ def say(text: str, language: str, config) -> None:
     if config.voice() == "gemini-live":
         from . import gemini_live
 
+        usage.add_tts_chars(len(text), "gemini-live")
         play(gemini_live.speak(text, language, config.api_key("gemini")))
     elif config.voice() == "openai-live":
         from . import openai_live
 
+        usage.add_tts_chars(len(text), "openai-live")
         play(openai_live.speak(text, language, config.api_key("openai")))
     else:
+        usage.add_tts_chars(len(text[:MAX_CHARS]), "sarvam")
         play(synthesize(text, language, config.api_key("sarvam"), config.base_url("sarvam")))
 
 

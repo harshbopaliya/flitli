@@ -229,6 +229,22 @@ class ScreenAgent:
     screen_debug: bool = False  # never write screenshots to disk unless debug mode is on
     debug_dir: str = ""  # folder for redacted debug PNGs when screen_debug=True
     front_title: Callable[[], str] | None = None  # lightweight foreground window title check
+    screen_input_tokens: int = 0  # the screen model's tokens over all gui calls in one task
+    screen_output_tokens: int = 0
+    screen_model_name: str = ""  # vendor:model last used by the screen model, for pricing
+
+    def _tally_screen_usage(self) -> None:
+        """Add this turn's screen-model tokens to the task totals. The adapters
+        set usage per request, so this runs once per turn (in a finally, so a
+        turn that ends in done or fail still counts)."""
+        su = getattr(self.model, "usage", None)
+        if su is None:
+            return
+        self.screen_input_tokens += getattr(su, "input_tokens", 0)
+        self.screen_output_tokens += getattr(su, "output_tokens", 0)
+        name = getattr(getattr(self.model, "last", None) or self.model, "name", "")
+        if name:
+            self.screen_model_name = name
 
     def _read(self):
         """(the front window's controls or None, how they were got)."""
@@ -364,43 +380,49 @@ class ScreenAgent:
             ran, error, looked, taken = 0, "", False, []
             parser = ActionStream()
             t_first = None
-            async with contextlib.aclosing(self.model.stream(messages, max_tokens=700)) as chunks:
-                async for chunk in chunks:
-                    t_first = t_first or time.monotonic()
-                    for data in parser.feed(chunk):
-                        try:
-                            act = action_from(data)
-                        except ValueError as exc:
-                            error = str(exc)
-                            break
-                        if act.action in ("done", "fail") and ran:
-                            break  # finish only after seeing the screen again
-                        if act.action == "done":
-                            if self.dry_run:
-                                return self._finish_dry_run(act.summary or "done")
-                            return act.summary or "done"
-                        if act.action == "fail":
-                            if self.dry_run:
-                                return self._finish_dry_run(act.summary or act.why)
-                            return f"could not do it on screen: {act.summary or act.why}"
-                        if act.action == "look":
-                            self._want_look = looked = True
+            su = getattr(self.model, "usage", None)
+            if su is not None:  # count this turn's screen-model request only
+                su.input_tokens = su.output_tokens = 0
+            try:
+                async with contextlib.aclosing(self.model.stream(messages, max_tokens=700)) as chunks:
+                    async for chunk in chunks:
+                        t_first = t_first or time.monotonic()
+                        for data in parser.feed(chunk):
+                            try:
+                                act = action_from(data)
+                            except ValueError as exc:
+                                error = str(exc)
+                                break
+                            if act.action in ("done", "fail") and ran:
+                                break  # finish only after seeing the screen again
+                            if act.action == "done":
+                                if self.dry_run:
+                                    return self._finish_dry_run(act.summary or "done")
+                                return act.summary or "done"
+                            if act.action == "fail":
+                                if self.dry_run:
+                                    return self._finish_dry_run(act.summary or act.why)
+                                return f"could not do it on screen: {act.summary or act.why}"
+                            if act.action == "look":
+                                self._want_look = looked = True
+                                taken.append(data)
+                                break
+                            problem = self._resolve(act, shot, snap)
+                            if problem:
+                                error = problem
+                                break
+                            end = await self._step(act, shot)
+                            if end:
+                                return end
                             taken.append(data)
-                            break
-                        problem = self._resolve(act, shot, snap)
-                        if problem:
-                            error = problem
-                            break
-                        end = await self._step(act, shot)
-                        if end:
-                            return end
-                        taken.append(data)
-                        ran += 1
-                        if ran >= MAX_BATCH or self.steps >= self.max_steps:
-                            break
-                    else:
-                        continue
-                    break
+                            ran += 1
+                            if ran >= MAX_BATCH or self.steps >= self.max_steps:
+                                break
+                        else:
+                            continue
+                        break
+            finally:
+                self._tally_screen_usage()
             if TIMING:
                 end = time.monotonic()
                 size = sum(len(m.content) for m in messages)

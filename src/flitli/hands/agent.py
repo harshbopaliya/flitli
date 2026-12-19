@@ -27,7 +27,7 @@ from typing import Callable
 
 from .. import languages
 from ..llm.base import Message
-from ..llm.pricing import cost_inr
+from ..llm.pricing import cost_inr, stt_cost_inr, translate_cost_inr, tts_cost_inr
 from . import apps, browser, shell
 from .filetree import FileTree, user_folders
 
@@ -167,7 +167,52 @@ class Outcome:
     input_tokens: int = 0
     output_tokens: int = 0
     cached_tokens: int = 0
-    cost_inr: float | None = None
+    # screen agent's own model usage, summed over this task's gui steps
+    screen_input_tokens: int = 0
+    screen_output_tokens: int = 0
+    # voice usage this task (filled by the voice layer after the agent runs)
+    stt_seconds: float = 0.0
+    tts_chars: int = 0
+    translate_chars: int = 0
+    # cost of each part in INR; None means the price for that part is not known
+    model_cost_inr: float | None = None
+    screen_cost_inr: float | None = None
+    listen_cost_inr: float | None = None
+    speak_cost_inr: float | None = None
+    translate_cost_inr: float | None = None
+    cost_missing: list[str] = field(default_factory=list)  # parts that ran but have no price
+    cost_inr: float | None = None  # total of the known parts, None when none is known
+
+    def recompute_cost(self) -> None:
+        """Set cost_inr (sum of known parts) and cost_missing (parts that ran
+        but have no price) from the per-part costs. A part counts only when it
+        actually ran, so a task with no voice or screen use still totals to the
+        model cost alone, and an unknown price is listed, never shown as zero."""
+        model_ran = bool(self.input_tokens or self.output_tokens or self.model_cost_inr is not None)
+        parts = {
+            "model": (self.model_cost_inr, model_ran),
+            "screen": (self.screen_cost_inr, self.screen_input_tokens or self.screen_output_tokens),
+            "listening": (self.listen_cost_inr, self.stt_seconds),
+            "speaking": (self.speak_cost_inr, self.tts_chars),
+            "translating": (self.translate_cost_inr, self.translate_chars),
+        }
+        known = [cost for cost, used in parts.values() if used and cost is not None]
+        self.cost_missing = [name for name, (cost, used) in parts.items() if used and cost is None]
+        self.cost_inr = sum(known) if known else None
+
+    def add_voice_usage(self, usage) -> None:
+        """Fold a voice.usage.VoiceUsage tally (listening, speaking, translating)
+        into the cost, then recompute the total. Call once after the agent runs."""
+        self.stt_seconds = usage.stt_seconds
+        self.tts_chars = usage.tts_chars
+        self.translate_chars = usage.translate_chars
+        if usage.stt_seconds:
+            self.listen_cost_inr = stt_cost_inr(usage.stt_vendor, usage.stt_seconds)
+        if usage.tts_chars:
+            self.speak_cost_inr = tts_cost_inr(usage.tts_vendor, usage.tts_chars)
+        if usage.translate_chars:
+            self.translate_cost_inr = translate_cost_inr(usage.translate_vendor, usage.translate_chars)
+        self.recompute_cost()
 
 
 def compact(messages: list[Message], full_turns: int = FULL_TURNS, keep_chars: int = OLD_RESULT_CHARS) -> list[Message]:
@@ -337,6 +382,19 @@ class DoAgent:
             return f"could not write {target}: {exc}"
         return f"wrote {target} ({content.count(chr(10))} lines)"
 
+    def _finalize(self, out: Outcome) -> None:
+        """Fold the screen model's tokens into the cost, then recompute the total.
+        make_gui returns ScreenAgent.run (a bound method), so its __self__ is the
+        screen agent that holds the token counts; a plain fallback gui has none."""
+        screen = getattr(self.hooks.gui, "__self__", None)
+        if screen is not None and hasattr(screen, "screen_input_tokens"):
+            out.screen_input_tokens = screen.screen_input_tokens
+            out.screen_output_tokens = screen.screen_output_tokens
+            if screen.screen_input_tokens or screen.screen_output_tokens:
+                out.screen_cost_inr = cost_inr(
+                    screen.screen_model_name, screen.screen_input_tokens, screen.screen_output_tokens)
+        out.recompute_cost()
+
     async def run(self, task: str) -> Outcome:
         out = Outcome()
         system = system_prompt(self.language, self.found_apps, self.has_browser, self.tree.summary(), self.cwd,
@@ -369,13 +427,14 @@ class DoAgent:
                     cost_known = False
                 else:
                     total_cost += turn_cost
-                out.cost_inr = total_cost if cost_known else None
+                out.model_cost_inr = total_cost if cost_known else None
             actions = parse(reply)[:MAX_ACTIONS_PER_TURN]
             messages.append(Message("assistant", reply))
             signature = tuple(a.raw for a in actions)
             recent = (recent + [signature])[-REPEAT_LIMIT:]
             if actions and len(recent) == REPEAT_LIMIT and len(set(recent)) == 1:
                 out.summary = "Stopped: the same steps kept repeating without progress."
+                self._finalize(out)
                 return out
             if not actions:
                 messages.append(Message("user", "Write actions only, one per line (run, write, app, browser, find, tree, gui, ask, say, done)."))
@@ -389,8 +448,10 @@ class DoAgent:
                     out.done = True
                     out.summary = action.arg
                     self.hooks.say(action.arg)
+                    self._finalize(out)
                     return out
                 results.append(f"[{i}] {action.raw}\n{result}")
             messages.append(Message("user", "Results:\n\n" + "\n\n".join(results)))
         out.summary = "Stopped: the turn limit was reached before the task was done."
+        self._finalize(out)
         return out
