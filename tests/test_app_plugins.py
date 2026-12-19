@@ -52,8 +52,8 @@ def test_install_paths_are_searched_too(tmp_path, monkeypatch):
     text = f'name = "mytool"\nwhat = "My tool"\nexample = "x"\nwindows = ["{paths}"]\nmac = ["{paths}"]\nlinux = ["{paths}"]\n'
     plugins(tmp_path, monkeypatch, mytool=text)
     monkeypatch.setattr(apps.shutil, "which", lambda cmd: None)
-    found = apps.installed()
-    assert list(found) == ["mytool"]
+    found = apps.installed()  # a built-in app's usual install path may be on this computer too
+    assert "mytool" in found
     assert os.path.normcase(os.path.normpath(found["mytool"])) == os.path.normcase(os.path.normpath(str(exe)))
 
 
