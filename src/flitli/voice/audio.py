@@ -19,9 +19,9 @@ def to_wav(pcm: bytes, rate: int = RATE) -> bytes:
     return out.getvalue()
 
 
-def read_wav(path: str) -> tuple[bytes, int]:
-    """(mono 16-bit PCM, sample rate) of a WAV file; stereo is mixed down."""
-    with wave.open(path, "rb") as w:
+def read_wav(path: str | bytes) -> tuple[bytes, int]:
+    """(mono 16-bit PCM, sample rate) of a WAV file, or of WAV bytes; stereo is mixed down."""
+    with wave.open(io.BytesIO(path) if isinstance(path, bytes) else path, "rb") as w:
         if w.getsampwidth() != 2:
             raise ValueError("only 16-bit WAV files are supported")
         channels, rate = w.getnchannels(), w.getframerate()

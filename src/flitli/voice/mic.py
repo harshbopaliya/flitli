@@ -5,6 +5,7 @@ from __future__ import annotations
 import array
 import math
 import os
+import queue
 import sys
 import threading
 import time
@@ -207,3 +208,24 @@ class Recorder:  # pragma: no cover - needs a microphone
         self._stream.stop()
         self._stream.close()
         return self._vad.audio(b"".join(self._chunks))
+
+
+def overhear(cut, until: threading.Event) -> None:  # pragma: no cover - needs a microphone
+    """Feed the microphone to `cut` (a barge.BargeIn) while a reply plays.
+    Returns once `until` is set, or, if the person talked over the reply,
+    once they pause."""
+    import sounddevice
+
+    blocks: queue.Queue[bytes] = queue.Queue()
+    with sounddevice.RawInputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=RATE // 20,
+                                    callback=lambda data, frames, when, status: blocks.put(bytes(data))):
+        while True:
+            try:
+                cut.feed(blocks.get(timeout=0.1))
+            except queue.Empty:
+                pass
+            if cut.cut_in:
+                if cut.finished():
+                    return
+            elif until.is_set():
+                return

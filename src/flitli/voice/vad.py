@@ -11,7 +11,9 @@ The gate works on 16-bit mono PCM in 10 ms frames and keeps time by counting
 samples, never with a clock, so it gives the same answer on every computer.
 mic.Recorder uses it to start and end a recording; anything else that has to
 notice speech (for example stopping a spoken reply when the person talks)
-can use it the same way.
+can use it the same way: voice/barge.py does, giving the gate the level of
+the reply's own echo so that flitli's voice coming back through the
+microphone is not taken for the person.
 """
 
 from __future__ import annotations
@@ -95,6 +97,7 @@ class SpeechGate:
         self.started = False
         self.start_byte = 0
         self._last = 0  # frames seen when speech last ended
+        self._echo: float | None = None  # loudness the reply's own echo may reach, for this feed
 
     @property
     def quiet_s(self) -> float:
@@ -118,8 +121,13 @@ class SpeechGate:
             return None
         return mean
 
-    def feed(self, pcm: bytes) -> bool:
-        """Add audio; True when a recording has started (now or before)."""
+    def feed(self, pcm: bytes, echo_db: float | None = None) -> bool:
+        """Add audio; True when a recording has started (now or before).
+
+        `echo_db` is how loud flitli's own spoken reply may be in this audio
+        (see barge.py): sound up to that level is taken for the echo, not
+        for the person, and does not move the noise level either."""
+        self._echo = echo_db
         data = self._rest + pcm
         size = self.step * 2
         whole = len(data) // size * size
@@ -143,12 +151,15 @@ class SpeechGate:
 
         # this frame is that same steady sound, not someone talking over it
         steady = hum is not None and db < hum + STEADY_DB * 2
-        speech = db >= MIN_DB and db > self.floor_db + MARGIN_DB and not steady
+        echo = self._echo is not None and db <= self._echo
+        speech = db >= MIN_DB and db > self.floor_db + MARGIN_DB and not steady and not echo
         if not speech:
             if self.speaking:
                 self._last = self.frames - 1  # the speech ended before this frame
             self.speaking = False
             self.run = 0
+            if echo:
+                return  # the reply's own voice says nothing about the room
             rate = FALL if db < self.floor_db else RISE_STEADY if steady else RISE
             self.floor_db += (db - self.floor_db) * rate
             return
