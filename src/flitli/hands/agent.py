@@ -295,8 +295,9 @@ CAMERA_ON = """  camera "what to look at" one picture from the user's webcam, on
 
 def system_prompt(language: str, found_apps: dict[str, str], has_browser: bool, tree_summary: str, cwd: str,
                   has_screen: bool = False, has_camera: bool = False, has_wait: bool = False,
-                  instructions: str = "") -> str:
+                  instructions: str = "", new_place: str = "", words: list[str] | None = None) -> str:
     from ..instructions import block
+    from .names import words_block
 
     lang = languages.name(language) if language else (
         "the same language and the same script as the user's own message (first work out which language it is; "
@@ -340,7 +341,10 @@ Rules:
   (app vscode "path"; Notepad if VS Code is not installed, even when they named Notepad), then start it so they
   see it running.
 - Prefer run and app over browser, and browser over gui. Never use gui for files, folders, documents or settings.
-- Write files with write, in the folder the user named; if none, use the working folder.
+- Write files with write, in the folder the user named; if none, new folders and documents go in
+  {new_place or cwd}.
+- Before you create a folder or a document, say its name and where it goes in one short line
+  ("I am making a folder called Demo on your Desktop"). Spell names exactly as the user said them.
 - Start programs that keep running (a game, an app window, a server) without waiting for them:
   {'Start-Process' if shell.shell_name() == 'PowerShell' else 'nohup ... &'}. A run that waits more than {int(shell.TIMEOUT_S)} s is stopped.
 - Up to {MAX_ACTIONS_PER_TURN} actions a turn; you see all their results next turn. When one fails, read the error and fix it.
@@ -353,7 +357,7 @@ Apps with a CLI on this computer:
 
 The user's folders (find and tree search these):
 {tree_summary}
-{block(instructions)}"""
+{words_block(words or [])}{block(instructions)}"""
 
 
 class DoAgent:
@@ -361,7 +365,7 @@ class DoAgent:
                  max_turns: int = MAX_TURNS, tree: FileTree | None = None,
                  browser_profile: bool = False, browser_cdp: str = "", camera=None,
                  own_words: Callable[[], str] | None = None, instructions: str = "", checkpoint=None,
-                 journal=None):
+                 journal=None, new_place: str | None = None, words: list[str] | None = None):
         self.provider = provider
         self.hooks = hooks
         self.language = language
@@ -383,6 +387,10 @@ class DoAgent:
         # a journal.Journal: what the task created, moved, replaced or binned, for flitli undo (#15)
         self.journal = journal
         self.data_dir = data_dir
+        # where new folders and documents go when the user names no place (#86); live: the Desktop
+        self.new_place = new_place or self.cwd
+        self.words = list(words or [])  # the user's own words, spelled their way
+        self._said: list[str] = []  # what the agent told the user in this task
         self._frames: list[bytes] = []  # webcam frames for the next results message, sent once
 
     def execute(self, action: Action) -> str | None:
@@ -393,6 +401,12 @@ class DoAgent:
             why = shell.needs_confirmation(arg)
             if why and not self.hooks.confirm(f"This command {why}:\n  {arg}\nRun it?"):
                 return "the user said no; do not run it. Find another way or ask what they want."
+            from .names import made_folders
+
+            for folder in made_folders(arg):
+                stop = self._before_making(folder, is_folder=True)
+                if stop:
+                    return stop
             return shell.run(arg, cwd=self.cwd).text()
         if action.cut_off:
             return "this block had no end line (your reply may have been cut off), so nothing ran. Send it again, shorter if needed."
@@ -439,6 +453,7 @@ class DoAgent:
         if verb == "ask":
             return "the user said yes" if self.hooks.confirm(arg) else "the user said no"
         if verb == "say":
+            self._said.append(arg)
             self.hooks.say(arg)
             return "said"
         if verb == "done":
@@ -489,12 +504,42 @@ class DoAgent:
         except OSError as exc:
             return f"could not move {target} to the bin: {exc}"
 
+    def _resolve_new(self, path: str) -> Path:
+        target = Path(path).expanduser()
+        return target if target.is_absolute() else Path(self.new_place) / target
+
+    def _before_making(self, path: str | Path, is_folder: bool = False) -> str:
+        """Before creating a folder or document (#86): say its name and place
+        (unless already said), and ask once when a folder's name looks misheard.
+        Returns a reason to stop, or ""."""
+        from .filetree import user_folders
+        from .names import place, unclear
+
+        target = self._resolve_new(str(path))
+        if target.exists():
+            return ""
+        new_folder = target if is_folder else next(
+            (p for p in reversed(target.parents) if not p.exists()), None)  # the first folder it makes
+        name = target.name
+        where = place(target.parent, user_folders())
+        if new_folder is not None and unclear(new_folder.name):
+            if not self.hooks.confirm(f'Make a folder called "{new_folder.name}" in '
+                                      f'{place(new_folder.parent, user_folders())}? The name may be misheard.'):
+                return (f'the user said "{new_folder.name}" is not the right name. Tell them with say that you '
+                        "will use the name they say next, then finish with done.")
+        if not any(name.lower() in s.lower() for s in self._said):
+            line = f'Making the {"folder" if is_folder else "file"} "{name}" in {where}'
+            self._said.append(line)
+            self.hooks.say(line)
+        return ""
+
     def write(self, path: str, content: str) -> str:
         if not path:
             return 'write needs a path: write "folder/file.py" <<EOF'
-        target = Path(path).expanduser()
-        if not target.is_absolute():
-            target = Path(self.cwd) / target
+        target = self._resolve_new(path)
+        stop = self._before_making(target)
+        if stop:
+            return stop
         if target.is_dir():
             return f"{target} is a folder, not a file"
         if target.exists() and not self.hooks.confirm(f"Replace the file {target}?"):
@@ -566,7 +611,8 @@ class DoAgent:
         else:
             system = system_prompt(self.language, self.found_apps, self.has_browser, self.tree.summary(), self.cwd,
                                    has_screen=self.hooks.gui is not None, has_camera=self.camera is not None,
-                                   has_wait=self.hooks.wait is not None, instructions=self.instructions)
+                                   has_wait=self.hooks.wait is not None, instructions=self.instructions,
+                                   new_place=self.new_place if self.new_place != self.cwd else "", words=self.words)
             messages = [Message("system", system), Message("user", task)]
             if cp is not None:  # held, written at the first step: a drop in turn 1 can resume too
                 cp.task, cp.messages, cp.turn = task, list(messages), 0
