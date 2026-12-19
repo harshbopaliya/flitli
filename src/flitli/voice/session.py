@@ -135,6 +135,34 @@ def refused(exc: BaseException) -> bool:
     return False
 
 
+DROPPED_CODES = (1001, 1006, 1011, 1012, 1013, 1014)  # going away, no close frame, server error, restart, try later
+DROPPED_WORDS = ("keepalive ping timeout", "no close frame", "connection reset", "connection closed",
+                 "connection aborted", "broken pipe", "the voice session has ended")
+
+
+def dropped(exc: BaseException) -> bool:
+    """True when a live session's connection was lost (a weak network, a
+    server restart), so a new session may work where this one failed (#163).
+    A session the server refused (see refused) is not a drop."""
+    if refused(exc):
+        return False
+    seen = 0
+    while exc is not None and seen < 5:
+        for attr in ("rcvd", "sent"):
+            frame = getattr(exc, attr, None)
+            if getattr(frame, "code", None) in DROPPED_CODES:
+                return True
+        if type(exc).__name__ in ("ConnectionClosed", "ConnectionClosedError", "ConnectionResetError",
+                                  "ConnectionAbortedError", "BrokenPipeError"):
+            return True
+        text = str(exc).lower()
+        if any(word in text for word in DROPPED_WORDS) or any(f"{c} (" in text for c in DROPPED_CODES):
+            return True
+        exc = exc.__cause__ or exc.__context__
+        seen += 1
+    return False
+
+
 def status_text(open_: bool, seconds: float = 0.0) -> str:
     """The small status shown in the caption while a session is open ('' when closed)."""
     if not open_:

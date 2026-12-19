@@ -26,6 +26,12 @@ from .audio import RATE, seconds, to_wav
 SARVAM_MAX_SECONDS = 30.0
 
 
+# Live websockets (#163): keep pinging, so a quiet connection stays open through
+# routers and phone hotspots, but never close it because an answer to a ping was
+# slow. A connection that is really gone shows when flitli sends or waits for a reply.
+KEEPALIVE = {"ping_interval": 20, "ping_timeout": None}
+
+
 class STTError(RuntimeError):
     pass
 
