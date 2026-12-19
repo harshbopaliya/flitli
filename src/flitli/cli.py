@@ -15,6 +15,7 @@ import argparse
 import asyncio
 import os
 import sys
+import time
 
 from . import __version__, languages
 from .config import REASONING_LEVELS, SPEEDS, VENDORS, VOICE_LAYERS, Config, ConfigError, load
@@ -260,6 +261,43 @@ def cmd_live(args) -> int:
     return overlay.run(lambda post, listen: Live(cfg, post, speak=not args.mute, cwd=cwd, listen=listen,
                                                  screen=not args.no_screen, dry_run=bool(getattr(args, "dry_run", False)),
                                                  lanes=cfg.lanes))
+
+
+def cmd_audit(args) -> int:
+    """List the last task's screen steps (#56); with --undo, reverse what can be reversed."""
+    from .screen import audit
+
+    cfg = load(args.config)
+    steps = audit.last_task(cfg.data_dir)
+    if not steps:
+        off = "" if cfg.audit_log else " (the log is off: audit_log = false)"
+        print(f"No screen steps logged yet{off}.")
+        return 0
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(steps[0].get("time", 0)))
+    print(f"The last task's screen steps ({when}):")
+    for i, entry in enumerate(steps, 1):
+        print(f"  {i}. {audit.describe(entry)}")
+    if not args.undo:
+        if any(e.get("reversible") for e in steps):
+            print("\nRun flitli audit --undo to reverse what can be reversed, newest first.")
+        return 0
+    if sys.platform != "win32":
+        print("\nUndo works on Windows for now; nothing was changed.")
+        return 1
+    from .screen.control import Windows
+
+    control = Windows()
+
+    def confirm(question: str) -> bool:
+        try:
+            return languages.is_yes(input(f"? {question} [y/N] "))
+        except EOFError:
+            return False
+
+    print("\nUndoing, newest first:")
+    for entry, what, why in audit.undo(steps, control, confirm, focus=control.focus):
+        print(f"  {what}: {audit.describe(entry)}" + (f" ({why})" if why else ""))
+    return 0
 
 
 def cmd_search(args) -> int:
@@ -524,6 +562,11 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--demo", action="store_true", help="show the pointer on a scripted tour: no model, no keys, nothing is clicked or typed")
     lv.add_argument("--config", help="config file (default ~/.config/flitli/config.toml)")
     lv.set_defaults(func=cmd_live)
+
+    aud = sub.add_parser("audit", help="list the last task's screen steps; --undo reverses what it can")
+    aud.add_argument("--undo", action="store_true", help="reverse the reversible steps, newest first, and say what stayed")
+    aud.add_argument("--config")
+    aud.set_defaults(func=cmd_audit)
 
     search = sub.add_parser("search", help="find local files and folders offline by name")
     search.add_argument("pattern", nargs="?", help='words or a quoted wildcard pattern such as "*.pdf"')

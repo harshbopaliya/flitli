@@ -276,6 +276,7 @@ class ScreenAgent:
     printer: Callable[[str], None] = print  # where the dry-run plan is printed
     drag_pause_s: float = control_mod.DRAG_PAUSE_S  # between a drag's small moves (drag_pause_ms)
     instructions: str = ""  # the person's standing instructions (#132)
+    audit: object = None  # an audit.AuditLog: one local line per screen step, with undo (#56)
     guard: object | None = None  # RiskGuard; defaults to offline rules-only check
     private_apps: tuple[str, ...] = DEFAULT_PRIVATE_APPS
     screen_debug: bool = False  # never write screenshots to disk unless debug mode is on
@@ -417,6 +418,8 @@ class ScreenAgent:
             t0 = time.monotonic()
             snap, how = self._read()
             t_read = time.monotonic()
+            self._app = app_name(snap.title if snap is not None else
+                                 ((self.front_title() if self.front_title else "") or ""))
             if snap is not None:
                 private_match = is_private_app(snap, self.private_apps)
             elif self.reader_factory is not None:
@@ -696,9 +699,11 @@ class ScreenAgent:
         verdict = combine(act.risky, await guard.check(act, label_for_guard))
         if verdict.decision == "block":
             reason = verdict.reason or label
+            self._audit(act, f"blocked: {reason}")
             return f"blocked by safety guard: {reason}. Nothing more was done on screen."
         if verdict.decision == "ask":
             if not self.hooks.confirm(label):
+                self._audit(act, "the user said no")
                 return f"the user said no to: {label}. Nothing more was done on screen."
             self._left_at = None  # answering may move the mouse; that is not a take-over
         elif self._taken_over():
@@ -711,6 +716,7 @@ class ScreenAgent:
         t_do = time.monotonic()
         self._gen += 1  # whatever the step does, the controls read before it are old now
         self._do(act, shot)
+        self._audit(act, "done", risky=verdict.decision == "ask")
         if act.action == "drag" and act.ex is not None:
             self._left_at = (act.ex, act.ey)  # the pointer ends where it was dropped
         elif act.sx is not None:
@@ -761,6 +767,14 @@ class ScreenAgent:
             if spot:
                 self.hooks.point(int(spot[0]), int(spot[1]), act.why or "type")
         except Exception:
+            pass
+
+    def _audit(self, act: Action, result: str, risky: bool = False) -> None:
+        if self.audit is None:
+            return
+        try:
+            self.audit.step(act, getattr(self, "_app", ""), result, risky)
+        except Exception:  # the log never stops a task
             pass
 
     def _quiet_release(self) -> None:
@@ -853,6 +867,12 @@ def format_planned_step(n: int, act: Action) -> str:
     if act.risky:
         base += " [risky]"
     return base
+
+
+def app_name(title: str) -> str:
+    """The app's part of a window title ("Inbox - Gmail - Google Chrome" -> "Google Chrome"),
+    so the log keeps no document or mail titles."""
+    return (title or "").rsplit(" - ", 1)[-1].strip()[:80]
 
 
 def _place(target, x, y, label: str = "") -> str:
