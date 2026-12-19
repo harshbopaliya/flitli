@@ -19,7 +19,7 @@ Flitli is an open-source voice agent for your computer. Say what you want in Hin
 
 It is built for people who are not technical. They never see a terminal, a command or a model name. Under the hood Flitli works through the command line and the browser's text wherever it can, because that is faster and far cheaper than reading screenshots.
 
-It works with any AI model: Claude (the default, `claude-haiku-5-5`, the fastest Claude), OpenAI, Gemini, Sarvam, DeepSeek, Kimi, Mistral, Grok, MiniMax, models on Azure or Amazon Bedrock, anything on OpenRouter, or a free model on your own computer with Ollama.
+It works with any AI model: Claude (the default, `claude-haiku-5-5`, the fastest Claude), OpenAI, Gemini, Sarvam, DeepSeek, Kimi, Mistral, Grok, MiniMax, models on Azure, Amazon Bedrock or Google Cloud Vertex AI, anything on OpenRouter, or a free model on your own computer with Ollama.
 
 > **Status: early preview.** Flitli is young and changes quickly. Please [open an issue](https://github.com/harshbopaliya/flitli/issues) when something breaks.
 
@@ -241,6 +241,7 @@ The screen agent (for apps with no command line) uses `--screen` or `FLITLI_SCRE
 | Anthropic Claude | `anthropic:claude-haiku-5-5` (or `claude-sonnet-5-5` for harder tasks) | `ANTHROPIC_API_KEY` |
 | OpenAI | `openai:<model>` | `OPENAI_API_KEY` |
 | Azure OpenAI / AI Foundry | `azure:<deployment>` | `AZURE_OPENAI_API_KEY` and `FLITLI_AZURE_BASE_URL` |
+| Google Cloud Vertex AI | `vertex:<model>`, e.g. `vertex:gemini-3.5-flash` or `vertex:meta/llama-4-maverick-17b-128e-instruct-maas` | A service-account file in `GOOGLE_APPLICATION_CREDENTIALS` (with `pip install -e ".[vertex]"`), or `gcloud auth login`, or `VERTEX_ACCESS_TOKEN`; `GOOGLE_CLOUD_PROJECT`, and `GOOGLE_CLOUD_LOCATION` (default `global`) |
 | Amazon Bedrock (any model: Claude, Llama, Mistral, Nova...) | `bedrock:<model id>`, e.g. `bedrock:anthropic.claude-haiku-5-5-v1:0` | `AWS_BEARER_TOKEN_BEDROCK`, or your normal AWS credentials (`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` or `aws configure`, `AWS_PROFILE`); region from `AWS_REGION` or `~/.aws/config` |
 | DeepSeek | `deepseek:<model>` | `DEEPSEEK_API_KEY` |
 | Mistral | `mistral:mistral-large-latest` | `MISTRAL_API_KEY` |
@@ -271,7 +272,7 @@ src/flitli/
   cli.py          the flitli command: do, live, search, bench, models, doctor, languages
   config.py       settings, providers and their keys
   languages.py    22 Indian languages and their codes
-  llm/            one small adapter per API format (OpenAI-style, Claude, Gemini, Sarvam, Azure)
+  llm/            one small adapter per API format (OpenAI-style, Claude, Gemini, Sarvam, Azure, Bedrock, Vertex)
   voice/          speech-to-text, spoken replies, microphone
   hands/          the agent loop, shell, app CLIs, browser, folder index
 vendor/agent-browser/   browser automation CLI by Vercel Labs (Apache-2.0)

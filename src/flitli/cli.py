@@ -452,6 +452,11 @@ def cmd_doctor(args) -> int:
     if not cfg.key_env("bedrock") and aws.find_credentials():  # bedrock: also signs with AWS credentials (#9)
         found = True
         print(f"  {'bedrock':<10} AWS credentials, region {aws.find_region()}")
+    for env in ("VERTEX_ACCESS_TOKEN", "GOOGLE_APPLICATION_CREDENTIALS"):  # vertex (#4)
+        if os.environ.get(env):
+            found = True
+            print(f"  {'vertex':<10} {env}")
+            break
     if not found:
         print("  none. Set at least one, e.g. GEMINI_API_KEY, or use a local model: --provider ollama:qwen3")
     for label, pick in (("Model (the brain)", cfg.model_spec), ("Voice layer", cfg.voice), ("Speech-to-text", cfg.stt_spec),
