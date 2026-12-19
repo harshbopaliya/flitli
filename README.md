@@ -142,6 +142,8 @@ flitli bench --speed fast --speed balanced --speed smart                        
 
 `flitli bench` runs a set of real tasks in a temporary folder (risky steps are declined) and shows, per task, the total time, model calls, time to the first word, tokens and cost in rupees, then one line per model and reasoning setting to compare. `--tasks my_tasks.json` uses your own tasks, `--output run.json` saves the numbers, and `flitli bench --compare run1.json run2.json` compares two saved runs. `flitli bench --dry-run` runs the same tasks offline with a scripted model, no key needed.
 
+`flitli eval` checks whether tasks really get done: 10 everyday file tasks in 10 Indian languages, each in a throwaway folder that is checked afterwards, with the success rate, time and cost per model. See [BENCHMARKS.md](BENCHMARKS.md).
+
 ## Search local files offline
 
 Search file and folder names without a model, API key or internet connection.
