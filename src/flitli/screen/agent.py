@@ -230,6 +230,7 @@ class ScreenAgent:
     screen_input_tokens: int = 0  # the screen model's tokens over all gui calls in one task
     screen_output_tokens: int = 0
     screen_model_name: str = ""  # vendor:model last used by the screen model, for pricing
+    hide_overlay: Callable[[bool], None] | None = None  # withdraw the overlay around each model screenshot (show_in_recordings)
 
     def _tally_screen_usage(self) -> None:
         """Add this turn's screen-model tokens to the task totals. The adapters
@@ -270,12 +271,21 @@ class ScreenAgent:
 
     def _look(self, picture: bool = True, redact_boxes: list | None = None):
         try:
-            if self.watcher:
-                # no encode when no picture is sent; password boxes are blacked out before encoding
-                shot = (self.watcher.look(encode=picture, redact_boxes=redact_boxes) if redact_boxes
-                        else self.watcher.look(encode=picture))
-            else:
-                shot = self.take_shot() if picture else Shot(b"", 0, 0, 1.0)
+            # With show_in_recordings on, the overlay is visible to capture; hide
+            # it just for the model's own screenshot so the model never sees it.
+            hide = self.hide_overlay if (picture and self.hide_overlay is not None) else None
+            if hide is not None:
+                hide(True)
+            try:
+                if self.watcher:
+                    # no encode when no picture is sent; password boxes are blacked out before encoding
+                    shot = (self.watcher.look(encode=picture, redact_boxes=redact_boxes) if redact_boxes
+                            else self.watcher.look(encode=picture))
+                else:
+                    shot = self.take_shot() if picture else Shot(b"", 0, 0, 1.0)
+            finally:
+                if hide is not None:
+                    hide(False)
             return shot if shot is not None else Shot(b"", 0, 0, 1.0)
         except Exception:
             return Shot(b"", 0, 0, 1.0)

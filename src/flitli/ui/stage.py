@@ -8,20 +8,25 @@ import sys
 import tkinter as tk
 
 KEY = "#010203"  # painted, then made see-through (Windows)
+WDA_NONE = 0x00  # visible to capture, so screen recorders can see it
+WDA_EXCLUDEFROMCAPTURE = 0x11  # hidden from all capture (Windows 10 2004 and later)
 
 
-def _ghost(win: tk.Misc) -> None:  # pragma: no cover - Windows only
-    """Click-through, no focus, and excluded from screenshots."""
-    if sys.platform != "win32":
-        return
-    import ctypes
+def _ghost(win: tk.Misc, exclude_from_capture: bool = True, user32=None) -> None:
+    """Click-through, no focus, and hidden from screenshots unless
+    exclude_from_capture is False (show_in_recordings). Pass user32 to test
+    without a real window."""
+    if user32 is None:
+        if sys.platform != "win32":  # pragma: no cover - Windows only
+            return
+        import ctypes
 
-    user32 = ctypes.windll.user32
+        user32 = ctypes.windll.user32
     win.update_idletasks()
     hwnd = user32.GetAncestor(win.winfo_id(), 2)
     ex = user32.GetWindowLongW(hwnd, -20)
     user32.SetWindowLongW(hwnd, -20, ex | 0x80000 | 0x20 | 0x80 | 0x08000000)
-    user32.SetWindowDisplayAffinity(hwnd, 0x11)
+    user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE if exclude_from_capture else WDA_NONE)
 
 
 def screen_rect(root: tk.Misc) -> tuple[int, int, int, int]:  # pragma: no cover - needs a display
@@ -39,7 +44,7 @@ def screen_rect(root: tk.Misc) -> tuple[int, int, int, int]:  # pragma: no cover
 class Stage:  # pragma: no cover - a window
     KEY = KEY
 
-    def __init__(self, root: tk.Tk) -> None:
+    def __init__(self, root: tk.Tk, exclude_from_capture: bool = True) -> None:
         self.root = root
         self.left, self.top, self.width, self.height = screen_rect(root)
         win = tk.Toplevel(root)
@@ -54,7 +59,7 @@ class Stage:  # pragma: no cover - a window
         self.canvas.pack(fill="both", expand=True)
         self.win = win
         self._visible = False
-        _ghost(win)
+        _ghost(win, exclude_from_capture=exclude_from_capture)
 
     @property
     def visible(self) -> bool:

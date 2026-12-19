@@ -63,20 +63,27 @@ PARK_EVERY_S = 0.4  # how often the resting arrow checks which window is in fron
 POINT_HOLD_S = 2.0  # after the agent points somewhere, leave the arrow there this long
 
 
-def ghost(win: tk.Misc, click_through: bool) -> None:  # pragma: no cover - Windows only
-    """Hide a window from screenshots (so the model never sees Flitli itself)
-    and, for the flying pointer, let clicks pass through to the app below."""
-    if sys.platform != "win32":
-        return
-    import ctypes
+WDA_NONE = 0x00  # visible to capture, so screen recorders can see it
+WDA_EXCLUDEFROMCAPTURE = 0x11  # exclude from all capture (Windows 10 2004 and later)
 
-    user32 = ctypes.windll.user32
+
+def ghost(win: tk.Misc, click_through: bool, exclude_from_capture: bool = True, user32=None) -> None:
+    """Hide a window from screenshots (so the model never sees Flitli itself),
+    unless exclude_from_capture is False (show_in_recordings, for demo
+    recordings). For the flying pointer, let clicks pass through to the app
+    below. Pass user32 to test without a real window."""
+    if user32 is None:
+        if sys.platform != "win32":  # pragma: no cover - Windows only
+            return
+        import ctypes
+
+        user32 = ctypes.windll.user32
     win.update_idletasks()
     hwnd = user32.GetAncestor(win.winfo_id(), 2)  # the top-level window
     if click_through:
         ex = user32.GetWindowLongW(hwnd, -20)
         user32.SetWindowLongW(hwnd, -20, ex | 0x80000 | 0x20 | 0x80 | 0x08000000)  # layered, transparent, tool, no-activate
-    user32.SetWindowDisplayAffinity(hwnd, 0x11)  # exclude from capture (Windows 10 2004 and later)
+    user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE if exclude_from_capture else WDA_NONE)
 
 
 def key_down(code: int) -> bool:  # pragma: no cover - Windows only
@@ -166,9 +173,11 @@ class Overlay:  # pragma: no cover - a window
         self.canvas.bind("<ButtonRelease-1>", self._on_release)
         self.canvas.bind("<Button-3>", lambda e: self.menu.tk_popup(e.x_root, e.y_root))
         self.esc_was_down = False  # Esc is read from the keyboard state in _tick, in any app
+        self._show_in_recordings = bool(getattr(getattr(self.live, "cfg", None), "show_in_recordings", False))
+        self._stage_shown_before = False  # was the stage visible before we hid it for a screenshot
         self.stage = self.pointer = self.caption = self.glow = None
         try:
-            self.stage = Stage(self.root)  # hidden until needed
+            self.stage = Stage(self.root, exclude_from_capture=not self._show_in_recordings)  # hidden until needed
             self.pointer = AgentPointer(self.stage, self.fly_frames)
             self.caption = Caption(self.stage)
             self.glow = EdgeGlow(self.stage)
@@ -184,7 +193,7 @@ class Overlay:  # pragma: no cover - a window
         self.last_point = 0.0  # when the agent last pointed at a spot
         self.last_park = 0.0
         self.park_rect: tuple[int, int, int, int] | None = None
-        ghost(self.root, click_through=False)
+        ghost(self.root, click_through=False, exclude_from_capture=not self._show_in_recordings)
         self.root.after(TICK_MS, self._tick)
 
     # ------------------------------------------------------------ the on-screen stage
@@ -275,6 +284,25 @@ class Overlay:  # pragma: no cover - a window
             self._ui(self.glow.set_mode, mode)
         elif kind in ("idle", "done", "error"):
             self._ui(self.glow.set_mode, "off")
+
+    def _on_hide(self, hidden: bool, done) -> None:  # ("hide_overlay", hidden, done_event)
+        """Withdraw the overlay while the model takes its own screenshot, so it
+        stays out of that shot even when show_in_recordings leaves it in capture.
+        Only used when show_in_recordings is on."""
+        try:
+            if hidden:
+                self._stage_shown_before = self.stage is not None and self.stage.visible
+                self.root.withdraw()
+                if self.stage is not None:
+                    self.stage.hide()
+            else:
+                self.root.deiconify()
+                if self.stage is not None and self._stage_shown_before:
+                    self.stage.show()
+                self._stage_shown_before = False
+        finally:
+            if done is not None:
+                done.set()
 
     def _on_point(self, event) -> None:  # ("point", x, y, why, done_event)
         _, x, y, why, done = event
@@ -527,6 +555,8 @@ class Overlay:  # pragma: no cover - a window
                         self._on_state(event)
                     elif event[0] == "point":
                         self._on_point(event)
+                    elif event[0] == "hide_overlay":
+                        self._on_hide(event[1], event[2])
                     elif event[0] == "show":
                         self._on_show(event[1])
                     elif event[0] == "heard":
