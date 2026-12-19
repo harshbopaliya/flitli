@@ -187,7 +187,7 @@ def cmd_live(args) -> int:
     from .live import Live
 
     cfg = load(args.config, provider=args.provider, stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
-               screen=args.screen)
+               screen=args.screen, barge_in=getattr(args, "barge_in", None))
     cfg.model_spec()  # a missing key is reported here, before the window opens
     from .screen.control import dpi_aware
 
@@ -403,6 +403,8 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--cwd", help="folder new files go in (default: your home folder)")
     lv.add_argument("--max-turns", type=int, help="most steps per task (default 15)")
     lv.add_argument("--mute", action="store_true", help="show replies without speaking them")
+    lv.add_argument("--no-barge-in", dest="barge_in", action="store_false", default=None,
+                    help="don't stop a spoken reply when you talk over it (for loud speakers without headphones)")
     lv.add_argument("--screen", help="model that looks at the screen, e.g. anthropic:claude-sonnet-5-5 (default: Claude or Gemini)")
     lv.add_argument("--no-screen", action="store_true", help="never use the mouse and keyboard; commands and browser only")
     lv.add_argument("--dry-run", action="store_true", help="plan and highlight screen steps without clicking or typing")

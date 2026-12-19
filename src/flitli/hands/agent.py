@@ -156,6 +156,7 @@ class Hooks:
     say: Callable[[str], None]  # text for the user (printed and maybe spoken)
     log: Callable[[str], None] = lambda s: None  # step-by-step trace
     gui: Callable[[str], str] | None = None  # goal -> result text
+    stopped: Callable[[], bool] = lambda: False  # True once the user stopped the task (no more steps run)
 
 
 @dataclass
@@ -404,6 +405,10 @@ class DoAgent:
         cost_known = True
         total_cost = 0.0
         for turn in range(1, self.max_turns + 1):
+            if self.hooks.stopped():
+                out.summary = "Stopped by the user."
+                self._finalize(out)
+                return out
             out.turns = turn
             reply = ""
             usage = getattr(self.provider, "usage", None)
@@ -441,6 +446,10 @@ class DoAgent:
                 continue
             results: list[str] = []
             for i, action in enumerate(actions, 1):
+                if self.hooks.stopped():
+                    out.summary = "Stopped by the user."
+                    self._finalize(out)
+                    return out
                 self.hooks.log(action.raw)
                 out.steps.append(action.raw)
                 result = self.execute(action)

@@ -2,15 +2,24 @@
 
 Sarvam's voices cover 11 languages: Bengali, English, Gujarati, Hindi,
 Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil and Telugu. For other
-languages `can_speak` is False and Flitli only prints the reply."""
+languages `can_speak` is False and Flitli only prints the reply.
+
+A reply is spoken sentence by sentence: while one sentence plays, the next
+is already being made, so a long reply starts as soon as its first sentence
+is ready. Given a `stop` event, say() plays through barge.play_chunks and
+stops mid-sentence once it is set, and reports how much was heard."""
 
 from __future__ import annotations
 
 import base64
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import threading
+from dataclasses import dataclass
+from typing import Callable
 
 import httpx
 
@@ -81,21 +90,147 @@ def can_say(language: str, config) -> bool:
     return can_speak(language)
 
 
-def say(text: str, language: str, config) -> None:
-    """Speak `text` with the chosen voice layer (Sarvam, Gemini Live or OpenAI live)."""
+_SENTENCE_END = re.compile(r"(?<=[.!?।॥])\s+|\n+")  # . ! ? and the danda । ॥
+SHORTEST = 12  # a piece shorter than this ("Dr.", "Ok.") is joined to the next one
+
+
+def sentences(text: str) -> list[str]:
+    """`text` split into sentences, each spoken on its own (very short ones are joined)."""
+    out: list[str] = []
+    for part in _SENTENCE_END.split(text.strip()):
+        part = part.strip()
+        if not part:
+            continue
+        if out and len(out[-1]) < SHORTEST:
+            out[-1] += " " + part
+        else:
+            out.append(part)
+    return out
+
+
+def heard_part(text: str, share: float) -> str:
+    """The start of `text` that `share` (0..1) of its audio covers, cut back to a whole word."""
+    if share >= 1.0:
+        return text
+    n = max(0, int(len(text) * share))
+    head = text[:n]
+    if n < len(text) and not text[n].isspace():
+        head = head.rsplit(None, 1)[0] if len(head.split()) > 1 else ""
+    return head.rstrip()
+
+
+@dataclass
+class Spoken:
+    """What say() spoke: `heard` is the part that played before it was stopped."""
+
+    text: str
+    heard: str
+    cut: bool = False
+
+
+def _voice(language: str, config) -> Callable[[str], bytes]:
+    """A function that turns one sentence into WAV bytes with the chosen voice layer."""
     if config.voice() == "gemini-live":
         from . import gemini_live
 
-        usage.add_tts_chars(len(text), "gemini-live")
-        play(gemini_live.speak(text, language, config.api_key("gemini")))
+        def one(text: str) -> bytes:
+            usage.add_tts_chars(len(text), "gemini-live")
+            return gemini_live.speak(text, language, config.api_key("gemini"))
     elif config.voice() == "openai-live":
         from . import openai_live
 
-        usage.add_tts_chars(len(text), "openai-live")
-        play(openai_live.speak(text, language, config.api_key("openai")))
+        def one(text: str) -> bytes:
+            usage.add_tts_chars(len(text), "openai-live")
+            return openai_live.speak(text, language, config.api_key("openai"))
     else:
-        usage.add_tts_chars(len(text[:MAX_CHARS]), "sarvam")
-        play(synthesize(text, language, config.api_key("sarvam"), config.base_url("sarvam")))
+        def one(text: str) -> bytes:
+            usage.add_tts_chars(len(text[:MAX_CHARS]), "sarvam")
+            return synthesize(text, language, config.api_key("sarvam"), config.base_url("sarvam"))
+    return one
+
+
+class _Ahead:
+    """Makes the next sentence's audio on a background thread while this one plays."""
+
+    def __init__(self, fn: Callable[[str], bytes], text: str) -> None:
+        self._done = threading.Event()
+        self._value: bytes = b""
+        self._error: BaseException | None = None
+        threading.Thread(target=self._run, args=(fn, text), daemon=True).start()
+
+    def _run(self, fn: Callable[[str], bytes], text: str) -> None:
+        try:
+            self._value = fn(text)
+        except BaseException as exc:  # handed to the thread that plays it
+            self._error = exc
+        finally:
+            self._done.set()
+
+    def result(self, stop: threading.Event | None = None) -> bytes | None:
+        """The audio, or None if `stop` is set first."""
+        while not self._done.wait(0.02 if stop is not None else None):
+            if stop.is_set():
+                return None
+        if self._error is not None:
+            raise self._error
+        return self._value
+
+
+def say(text: str, language: str, config, stop: threading.Event | None = None, echo=None) -> Spoken:
+    """Speak `text` with the chosen voice layer (Sarvam, Gemini Live or OpenAI live).
+
+    With `stop`, it stops within one short chunk once `stop` is set, even
+    mid-sentence, and makes no more audio. `echo` (a barge.Echo) is told what
+    is played, so the microphone can tell the person from the reply."""
+    parts = sentences(text)
+    heard: list[str] = []
+    if not parts:
+        return Spoken(text, "")
+    one = _voice(language, config)
+    ahead = _Ahead(one, parts[0])
+    for i, part in enumerate(parts):
+        wav = ahead.result(stop)
+        if wav is None or stop is not None and stop.is_set():
+            return Spoken(text, " ".join(heard), cut=True)
+        if i + 1 < len(parts):
+            ahead = _Ahead(one, parts[i + 1])  # made while this sentence plays
+        if stop is None and echo is None:
+            play(wav)
+            share = 1.0
+        else:
+            share = play_stoppable(wav, stop, echo)
+        if share < 1.0 or (stop is not None and stop.is_set()):
+            heard.append(heard_part(part, share))
+            return Spoken(text, " ".join(h for h in heard if h), cut=True)
+        heard.append(part)
+    return Spoken(text, text)
+
+
+def play_stoppable(wav: bytes, stop: threading.Event | None, echo=None) -> float:  # pragma: no cover - needs a speaker
+    """Play WAV bytes in short chunks, stopping once `stop` is set. Returns the
+    share of it that played (0..1). Without the voice extra (sounddevice) it
+    plays the whole WAV with play() and can only stop between sentences."""
+    try:
+        import sounddevice
+    except ImportError:
+        play(wav)
+        return 1.0
+    from .audio import read_wav
+    from .barge import play_chunks
+
+    pcm, rate = read_wav(wav)
+    out = sounddevice.RawOutputStream(samplerate=rate, channels=1, dtype="int16", latency="low")
+    out.start()
+    played = 0
+    try:
+        played = play_chunks(pcm, rate, out.write, stop, echo)
+    finally:
+        if stop is not None and stop.is_set():
+            out.abort()  # drop what is still buffered: stop now, not after it
+        else:
+            out.stop()  # let the last chunk finish
+        out.close()
+    return played / max(1, len(pcm) // 2)
 
 
 def play(wav: bytes) -> None:

@@ -13,6 +13,13 @@ the audio so far is sent to speech-to-text (early_hear). If the person says
 nothing more, that transcript is the final one and the wait for
 speech-to-text after they stop is gone. If they say more, it is dropped.
 FLITLI_TIMING=1 prints how long each spoken task took to show its first step.
+
+Barge-in (#47): while a reply is spoken the microphone stays open (barge.py).
+If the person talks over it, the reply stops at once, the running task stops
+before its next step, and what they say becomes the next task. The model is
+told the earlier task and how much of the reply they heard. Esc or a click
+(stop) also stops a reply mid-sentence. `--no-barge-in` or barge_in = false
+turns the listening off.
 """
 
 from __future__ import annotations
@@ -117,7 +124,8 @@ class Live:
 
     def __init__(self, cfg: Config, post: Post, speak: bool = True, cwd: str | None = None,
                  listen: Listen | None = None, screen: bool = True,
-                 prefetch: Callable[[], None] | None = None, dry_run: bool = False):
+                 prefetch: Callable[[], None] | None = None, dry_run: bool = False,
+                 overhear: Callable[..., None] | None = None, barge_in: bool | None = None):
         self.cfg = cfg
         self.post = post
         self.speak_enabled = speak
@@ -138,6 +146,13 @@ class Live:
         self._model = None  # warmed up while the person talked
         self._warming: threading.Thread | None = None
         self.turn: Turn | None = None
+        # barge-in: overhear(cut, until) feeds the microphone to a barge.BargeIn while a reply plays
+        self.barge_in = cfg.barge_in if barge_in is None else barge_in
+        self.overhear = overhear if overhear is not None else (mic.overhear if listen is not None else None)
+        self._hush: threading.Event | None = None  # set to stop the reply being spoken
+        self._floor: float | None = None  # the room's noise level, from the last spoken task
+        self._pending: bytes = b""  # speech over a reply, waiting to become the next task
+        self._cut: tuple[str, str] | None = None  # (earlier task, what they heard of its reply)
         mic.hooks.speech, mic.hooks.pause = self.prepare, self.early_hear
 
     @property
@@ -166,6 +181,9 @@ class Live:
         """Stop the task at its next step (a command already running finishes first)."""
         self._stopped.set()
         self.answer(False)
+        hush = self._hush
+        if hush is not None:
+            hush.set()  # stop the reply mid-sentence
         loop, task = self._loop, self._task
         if loop is not None and task is not None and not task.done():
             loop.call_soon_threadsafe(task.cancel)
@@ -249,7 +267,17 @@ class Live:
 
     # ------------------------------------------------------------ the work
     def work(self, pcm: bytes | None = None, rate: int = 16000, text: str | None = None) -> None:
-        """Hear (if audio), then do the task. Runs on the worker thread; tests call it directly."""
+        """Hear (if audio), then do the task. Runs on the worker thread; tests call it directly.
+        Speech over a reply (barge-in) is the next task, done right after on this thread."""
+        while True:
+            self._work_once(pcm, rate, text)
+            pcm, self._pending = self._pending, b""
+            if not pcm:
+                return
+            self._stopped.clear()
+            rate, text = RATE, None
+
+    def _work_once(self, pcm: bytes | None, rate: int, text: str | None) -> None:
         from .cli import friendly
         from .voice import usage as voice_usage
 
@@ -257,6 +285,7 @@ class Live:
         turn = self.turn = Turn(time.perf_counter())
         if pcm:
             turn.speech_end = turn.start - mic.trailing_silence(pcm, rate)
+            self._floor = noise_floor(pcm, rate)
         post = self.post
 
         def timed(event: tuple) -> None:
@@ -350,7 +379,10 @@ class Live:
         def say(text: str) -> None:
             text = replies.text(text)
             self.post(("state", "speaking", text, ""))
-            self._speak(text, language)
+            over = self._speak(text, language, task)
+            if over and not self._stopped.is_set():  # they talked over the reply: theirs is the next task
+                self._pending = over
+                self.stop()
 
         def confirm(question: str) -> bool:
             if self._stopped.is_set():
@@ -362,8 +394,10 @@ class Live:
             if self._stopped.is_set():
                 return False
             self.post(("state", "asking", title, question))
-            self._speak(title, language)
-            if self.listen is not None and not self._answer.is_set():
+            over = self._speak(title, language)
+            if over:  # they answered over the question
+                threading.Thread(target=self._hear_answer, args=(over,), daemon=True).start()
+            elif self.listen is not None and not self._answer.is_set():
                 threading.Thread(target=self._hear_answer, daemon=True).start()
             self._answer.wait(ANSWER_WAIT_S)
             return self._yes and not self._stopped.is_set()
@@ -378,16 +412,18 @@ class Live:
             gui = make_gui(self.cfg, replies.model_language, confirm, log=screen_log, point=self._point,
                            stopped=self._stopped.is_set, show=lambda e: self.post(("show", e)),
                            dry_run=self.dry_run)
-        agent = DoAgent(model, Hooks(confirm=confirm, say=say, log=log, gui=gui), self.cfg.data_dir,
+        agent = DoAgent(model, Hooks(confirm=confirm, say=say, log=log, gui=gui, stopped=self._stopped.is_set),
+                        self.cfg.data_dir,
                         language=replies.model_language, cwd=self.cwd, max_turns=self.cfg.max_turns)
         self.post(("state", "thinking", "Thinking…", task))
         loop = asyncio.new_event_loop()
         self._loop = loop
         try:
-            self._task = loop.create_task(agent.run(task))
+            self._task = loop.create_task(agent.run(self._with_cut(task)))
             outcome = loop.run_until_complete(self._task)
         except asyncio.CancelledError:
-            self.post(("state", "idle", "Stopped", "Nothing more will run"))
+            if not self._pending:
+                self.post(("state", "idle", "Stopped", "Nothing more will run"))
             return
         finally:
             self._loop = self._task = None
@@ -395,6 +431,8 @@ class Live:
         from .voice import usage as voice_usage
 
         outcome.add_voice_usage(voice_usage.read())
+        if self._pending:
+            return  # they talked over the reply; their new task comes next
         if self._stopped.is_set():
             self.post(("state", "idle", "Stopped", "Nothing more will run"))
         elif outcome.done:
@@ -416,11 +454,23 @@ class Live:
         self.post(("point", x, y, why, landed))
         landed.wait(1.5)
 
-    def _hear_answer(self) -> None:
-        """Listen for a spoken yes or no. Clicking (answer()) still works meanwhile."""
+    def _with_cut(self, task: str) -> str:
+        """The task for the model, with a note when it was said over an earlier reply."""
+        cut, self._cut = self._cut, None
+        if cut is None:
+            return task
+        earlier, heard = cut
+        what = f'they heard only: "{heard}"' if heard else "they heard none of it"
+        return (f"{task}\n\n(The user said this while you were speaking a reply during an earlier task, "
+                f'"{earlier}". That task was stopped. Of your reply, {what}.)')
+
+    def _hear_answer(self, pcm: bytes | None = None) -> None:
+        """Listen for a spoken yes or no (or use `pcm`, said over the question).
+        Clicking (answer()) still works meanwhile."""
         try:
             self.post(("state", "listening", "", ""))
-            pcm = self.listen() if self.listen else b""
+            if pcm is None:
+                pcm = self.listen() if self.listen else b""
             if not pcm or self._answer.is_set():
                 self.post(("state", "asking", "", ""))
                 return
@@ -432,14 +482,47 @@ class Live:
         except Exception:  # an answer that can't be heard leaves the question open
             self.post(("state", "asking", "", ""))
 
-    def _speak(self, text: str, language: str) -> None:
+    def _speak(self, text: str, language: str, task: str = "") -> bytes:
+        """Say `text` aloud; stop() cuts it off mid-sentence. With barge-in the
+        microphone stays open meanwhile: if the person talks over the reply, it
+        stops at once and what they said is returned (else b"")."""
         if not self.speak_enabled or not text.strip() or self._stopped.is_set():
-            return
+            return b""
         from .voice import tts
 
+        hush = self._hush = threading.Event()
         try:
             if not tts.can_say(language, self.cfg):
-                return
-            tts.say(text, language, self.cfg)
+                return b""
+            if not (self.barge_in and self.overhear is not None):
+                tts.say(text, language, self.cfg, stop=hush)
+                return b""
+            return self._speak_over(text, language, task, hush)
         except Exception:  # the words are on screen even if they can't be spoken
-            pass
+            return b""
+        finally:
+            self._hush = None
+
+    def _speak_over(self, text: str, language: str, task: str, hush: threading.Event) -> bytes:
+        """Speak while overhear() feeds the microphone to a BargeIn."""
+        from .voice import tts
+        from .voice.barge import MAX_SECONDS, BargeIn, Echo
+
+        echo, until = Echo(), threading.Event()
+        cut = BargeIn(echo=echo, stop=hush, floor_db=self._floor, silence_s=mic.silence_s())
+        overhear = self.overhear
+        ear = threading.Thread(target=self._quietly, args=(lambda: overhear(cut, until),), daemon=True)
+        ear.start()
+        spoken = None
+        try:
+            spoken = tts.say(text, language, self.cfg, stop=hush, echo=echo)
+        finally:
+            until.set()
+        if not cut.cut_in:
+            ear.join(1.0)
+            return b""
+        self.post(("state", "listening", "", ""))
+        ear.join(MAX_SECONDS + 2)  # until they pause
+        if task:  # what the model is told with the next task
+            self._cut = (task, spoken.heard if spoken is not None else "")
+        return cut.audio()
