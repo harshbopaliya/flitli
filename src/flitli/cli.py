@@ -541,6 +541,14 @@ def cmd_models(args) -> int:
     return 1 if all(status == "error" for _, status, _ in results) else 0
 
 
+def cmd_eval(args) -> int:
+    from . import evals
+
+    cfg = load(args.config)
+    return evals.main(cfg, args.provider or [], languages=args.language, task_names=args.task, suite=args.tasks,
+                      dry_run=args.dry_run, output=args.output, markdown=args.markdown, use_json=args.json)
+
+
 def cmd_bench(args) -> int:
     from . import bench
 
@@ -704,6 +712,19 @@ def build_parser() -> argparse.ArgumentParser:
                     help="how much the model thinks (default off); repeat it to compare, e.g. --reasoning off --reasoning default")
     bn.add_argument("--config", help="config file (default ~/.config/flitli/config.toml)")
     bn.set_defaults(func=cmd_bench)
+
+    ev = sub.add_parser("eval", help="real-world tasks in 10 languages, checked in a throwaway folder: success rate, time, cost")
+    ev.add_argument("--provider", action="append",
+                    help="model to test, e.g. anthropic:claude-haiku-5-5; repeat it to compare models on the same tasks")
+    ev.add_argument("--language", action="append", help="only these languages, e.g. --language hi --language ta")
+    ev.add_argument("--task", action="append", help="only these tasks, by name (e.g. move-pdfs)")
+    ev.add_argument("--tasks", help="a JSON suite of your own (default: the bundled eval_tasks.json)")
+    ev.add_argument("--dry-run", action="store_true", help="replay each task's scripted steps, no model: checks the suite itself")
+    ev.add_argument("-o", "--output", help="save every result as JSON")
+    ev.add_argument("--markdown", help="write the results as a Markdown page, e.g. BENCHMARKS.md")
+    ev.add_argument("--json", action="store_true", help="print the results as JSON")
+    ev.add_argument("--config", help="config file (default ~/.config/flitli/config.toml)")
+    ev.set_defaults(func=cmd_eval)
     return p
 
 

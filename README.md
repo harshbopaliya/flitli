@@ -38,7 +38,8 @@ It works with any AI model: Claude (the default, `claude-haiku-5-5`, the fastest
 | Instant window moves and settings on every monitor, no model call ("4 windows banao", "dusri screen pe le jao", "awaaz kam karo"), Windows | preview |
 | Choice of voice layer: Sarvam, Gemini Live or OpenAI live | preview |
 | A live talker answers at once and passes the work to the agent, which you can correct or stop by voice (two lanes) | preview |
-| Always listening, answers within a second while it works (Skydive speed) | [on the roadmap](ROADMAP.md) |
+| Always listening between tasks: just speak, no click (`flitli live --always-listen`) | preview |
+| Answers within a second while it works, on every talker (Skydive speed) | [on the roadmap](ROADMAP.md) |
 | A one-click installer | [on the roadmap](https://github.com/harshbopaliya/flitli/issues/5) |
 
 ## Quick start
@@ -141,6 +142,8 @@ flitli bench --speed fast --speed balanced --speed smart                        
 ```
 
 `flitli bench` runs a set of real tasks in a temporary folder (risky steps are declined) and shows, per task, the total time, model calls, time to the first word, tokens and cost in rupees, then one line per model and reasoning setting to compare. `--tasks my_tasks.json` uses your own tasks, `--output run.json` saves the numbers, and `flitli bench --compare run1.json run2.json` compares two saved runs. `flitli bench --dry-run` runs the same tasks offline with a scripted model, no key needed.
+
+`flitli eval` checks whether tasks really get done: 10 everyday file tasks in 10 Indian languages, each in a throwaway folder that is checked afterwards, with the success rate, time and cost per model. See [BENCHMARKS.md](BENCHMARKS.md).
 
 ## Search local files offline
 
