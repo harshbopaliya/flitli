@@ -38,7 +38,8 @@ It works with any AI model: Claude (the default, `claude-haiku-5-5`, the fastest
 | Instant window moves and settings on every monitor, no model call ("4 windows banao", "dusri screen pe le jao", "awaaz kam karo"), Windows | preview |
 | Choice of voice layer: Sarvam, Gemini Live or OpenAI live | preview |
 | A live talker answers at once and passes the work to the agent, which you can correct or stop by voice (two lanes) | preview |
-| Always listening, answers within a second while it works (Skydive speed) | [on the roadmap](ROADMAP.md) |
+| Always listening between tasks: just speak, no click (`flitli live --always-listen`) | preview |
+| Answers within a second while it works, on every talker (Skydive speed) | [on the roadmap](ROADMAP.md) |
 | A one-click installer | [on the roadmap](https://github.com/harshbopaliya/flitli/issues/5) |
 
 ## Quick start
