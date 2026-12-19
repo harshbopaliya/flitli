@@ -252,6 +252,7 @@ def cmd_live(args) -> int:
                talker=getattr(args, "talker", None),
                show_in_recordings=args.show_in_recordings, reasoning=args.reasoning, speed=args.speed,
                translate=_translate(args), camera=getattr(args, "camera", None),
+               always_listen=getattr(args, "always_listen", None),
                instructions_file=getattr(args, "instructions_file", None))
     cfg.model_spec()  # a missing key is reported here, before the window opens
     warning = cfg.standing().warning()
@@ -616,6 +617,9 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--screen", help="model that looks at the screen, e.g. anthropic:claude-haiku-5-5 (default: Claude or Gemini)")
     lv.add_argument("--no-screen", action="store_true", help="never use the mouse and keyboard; commands and browser only")
     lv.add_argument("--camera", action="store_true", default=None, help=CAMERA_HELP)
+    lv.add_argument("--always-listen", action="store_true", default=None,
+                    help="keep the microphone open between tasks, so you just speak instead of clicking first; "
+                         "nothing is sent until a whole spoken task is heard (right-click the butterfly to turn it off)")
     lv.add_argument("--instructions-file", help=INSTRUCTIONS_HELP)
     lv.add_argument("--show-in-recordings", action="store_true", default=None, help="let the Flitli overlay appear in screen recordings; it stays out of the model's own screenshots")
     lv.add_argument("--dry-run", action="store_true", help="plan and highlight screen steps without clicking or typing")
