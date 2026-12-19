@@ -360,8 +360,8 @@ class Live:
                 print(turn.line(), file=sys.stderr, flush=True)
 
     def _reflex(self, task: str) -> bool:
-        """Do a plain command ("scroll down", "ctrl s dabao") at once, with no
-        model call. False when the task needs the agent."""
+        """Do a plain command ("scroll down", "ctrl s dabao", "dusri screen pe
+        le jao") at once, with no model call. False when the task needs the agent."""
         if not self.screen or sys.platform != "win32":
             return False
         from .screen.reflex import format_plan, match
@@ -374,6 +374,17 @@ class Live:
             print(f"Dry-run plan (no clicks or keys ran):\n{plan_line}", flush=True)
             self.post(("show", {"kind": "plan", "steps": [plan_line]}))
             self.post(("state", "done", f"Dry run: {r.why}", "dry-run"))
+            return True
+        if r.kind == "instant":
+            from .screen import instant
+
+            done = instant.do(r.action, r.target)
+            if not done.ok and r.action == "switch_to":
+                return False  # not open yet: the agent can open it
+            if done.ok:
+                self.post(("state", "done", done.said, f"instant, {done.ms:.0f} ms"))
+            else:
+                self.post(("state", "error", done.said, "instant"))
             return True
         from .screen.control import Windows
 

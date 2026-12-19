@@ -1,0 +1,49 @@
+{
+  "language": "en",
+  "name": "English",
+  "reviewed": true,
+  "fillers": ["it", "this", "that", "these", "those", "the", "a", "an", "my", "all", "now", "can", "you", "could", "just"],
+  "words": {
+    "number": {"two": "2", "three": "3", "four": "4"},
+    "screen": {
+      "next": "next", "other": "other", "another": "other", "left": "left", "right": "right",
+      "centre": "centre", "center": "centre", "middle": "centre", "top": "top", "bottom": "bottom",
+      "main": "primary", "primary": "primary", "first": "1", "second": "2", "third": "3"
+    }
+  },
+  "actions": {
+    "maximize": ["maximize", "maximise", "maximize window", "maximise window", "full screen window",
+                 "make window full screen", "make full screen", "make window bigger", "fill screen", "make window fill screen"],
+    "minimize": ["minimize", "minimise", "minimize window", "minimise window", "hide window"],
+    "restore": ["restore", "restore window", "unmaximize", "normal size", "back to normal size"],
+    "snap_left": ["snap left", "snap to left", "left half", "move to left half", "put on left half", "put on left"],
+    "snap_right": ["snap right", "snap to right", "right half", "move to right half", "put on right half", "put on right"],
+    "tile": [["tile windows", "2"], ["split screen", "2"], ["side by side", "2"], ["windows side by side", "2"],
+             "tile {number}", "tile {number} windows", "tile into {number}", "{number} windows",
+             "{number} windows side by side", "show {number} windows", "make {number} windows",
+             "create {number} windows", "arrange {number} windows"],
+    "move_to_screen": ["move to {screen} screen", "move to {screen} monitor", "move to {screen} display",
+                       "bring to {screen} screen", "bring to {screen} monitor", "bring to {screen} display",
+                       "send to {screen} screen", "send to {screen} monitor", "send to {screen} display",
+                       "put on {screen} screen", "put on {screen} monitor", "put on {screen} display",
+                       "{screen} screen", "{screen} monitor", "{screen} display",
+                       "move window to {screen} screen", "move window to {screen} monitor", "take to {screen} screen",
+                       "take to {screen} monitor", "take to {screen} display", "take window to {screen} screen",
+                       "move window to {screen} display",
+                       "move to screen {screen}", "move to monitor {screen}", "move to display {screen}"],
+    "switch_to": ["switch to {app}", "go to {app}", "bring up {app}", "go back to {app}", "switch back to {app}"],
+    "zoom_in": ["zoom in", "make bigger", "bigger", "larger", "make text bigger", "make larger", "zoom"],
+    "zoom_out": ["zoom out", "make smaller", "smaller", "make text smaller"],
+    "zoom_reset": ["reset zoom", "zoom reset", "normal zoom", "actual size"],
+    "volume_up": ["volume up", "louder", "turn up volume", "turn volume up", "increase volume", "raise volume", "increase sound", "raise sound"],
+    "volume_down": ["volume down", "quieter", "softer", "turn down volume", "turn volume down", "lower volume",
+                    "decrease volume", "reduce volume", "reduce sound", "decrease sound", "lower sound"],
+    "mute": ["mute", "unmute", "mute sound", "mute volume", "unmute sound", "turn off sound", "stop sound"],
+    "brightness_up": ["brightness up", "brighter", "increase brightness", "make screen brighter", "turn up brightness"],
+    "brightness_down": ["brightness down", "dimmer", "dim screen", "decrease brightness", "lower brightness",
+                        "reduce brightness", "make screen dimmer", "turn down brightness"],
+    "dark_mode_on": ["dark mode", "dark mode on", "turn on dark mode", "switch to dark mode", "enable dark mode"],
+    "dark_mode_off": ["light mode", "light mode on", "dark mode off", "turn off dark mode", "turn on light mode",
+                      "switch to light mode", "disable dark mode"]
+  }
+}

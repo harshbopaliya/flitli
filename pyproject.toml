@@ -47,7 +47,7 @@ version = { attr = "flitli.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-flitli = ["data/*.png", "data/*.json"]
+flitli = ["data/*.png", "data/*.json", "screen/reflex_phrases/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

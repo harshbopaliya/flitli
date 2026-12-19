@@ -256,8 +256,10 @@ class Overlay:  # pragma: no cover - a window
         if now - self.last_point < POINT_HOLD_S or self.pointer.busy and self.pointer.position is not None:
             return
         rect = foreground_rect()
-        if rect is None:
-            rect = (self.stage.left, self.stage.top, self.stage.width, self.stage.height)
+        if rect is None:  # no window in front: rest on the main monitor, not across all of them
+            from .screen.monitors import stage_area
+
+            rect = stage_area(self.stage)
         if not force and rect == self.park_rect and self.pointer.position is not None:
             return
         self.park_rect = rect

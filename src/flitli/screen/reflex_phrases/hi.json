@@ -1,0 +1,47 @@
+{
+  "language": "hi",
+  "name": "Hindi and Hinglish",
+  "reviewed": false,
+  "note": "Written by the maintainers, not yet checked by a wider group of native speakers.",
+  "fillers": ["isko", "isse", "ise", "isey", "usko", "use", "yeh", "ye", "wo", "woh", "ko", "abhi", "jaldi",
+              "इसे", "इसको", "उसे", "उसको", "यह", "ये", "वो", "को", "अभी"],
+  "words": {
+    "number": {"do": "2", "teen": "3", "tin": "3", "char": "4", "chaar": "4", "दो": "2", "तीन": "3", "चार": "4"},
+    "screen": {
+      "dusri": "other", "doosri": "other", "dusre": "other", "doosre": "other", "dusra": "other", "doosra": "other",
+      "agli": "next", "agle": "next", "baayi": "left", "bayi": "left", "baaye": "left", "daayi": "right",
+      "dayi": "right", "daaye": "right", "beech": "centre", "beech wali": "centre", "pehli": "1", "pahli": "1",
+      "दूसरी": "other", "दूसरे": "other", "अगली": "next", "बाईं": "left", "बायीं": "left", "दाईं": "right",
+      "दायीं": "right", "बीच": "centre", "बीच वाली": "centre", "पहली": "1"
+    }
+  },
+  "actions": {
+    "maximize": ["full screen karo", "window full screen karo", "window badi karo", "window bada karo", "maximize karo",
+                 "poori screen pe karo", "फुल स्क्रीन करो", "विंडो बड़ी करो", "पूरी स्क्रीन पर करो"],
+    "minimize": ["minimize karo", "window chhupao", "window chupao", "मिनिमाइज़ करो", "विंडो छुपाओ"],
+    "restore": ["pehle jaisa karo", "pahle jaisa karo", "normal size karo", "पहले जैसा करो"],
+    "snap_left": ["left mein rakho", "baayi taraf rakho", "bayi taraf rakho", "left side rakho", "बाईं तरफ रखो"],
+    "snap_right": ["right mein rakho", "daayi taraf rakho", "dayi taraf rakho", "right side rakho", "दाईं तरफ रखो"],
+    "tile": [["split screen karo", "2"], ["saath saath dikhao", "2"], "{number} windows banao", "{number} window banao",
+             "{number} windows saath mein dikhao", "{number} विंडो बनाओ", "{number} विंडो साथ में दिखाओ"],
+    "move_to_screen": ["{screen} screen pe le jao", "{screen} screen par le jao", "{screen} screen pe bhejo",
+                       "{screen} screen par bhejo", "{screen} monitor pe le jao", "{screen} monitor par le jao",
+                       "{screen} display pe le jao", "{screen} screen pe dikhao", "{screen} screen mein le jao",
+                       "{screen} स्क्रीन पर ले जाओ", "{screen} स्क्रीन पे ले जाओ", "{screen} स्क्रीन पर भेजो",
+                       "{screen} मॉनिटर पर ले जाओ"],
+    "switch_to": ["{app} pe jao", "{app} par jao", "{app} pe switch karo", "{app} par switch karo",
+                  "{app} पर जाओ", "{app} पे जाओ"],
+    "zoom_in": ["bada karo", "text bada karo", "zoom in karo", "बड़ा करो", "ज़ूम इन करो"],
+    "zoom_out": ["chhota karo", "chota karo", "text chhota karo", "zoom out karo", "छोटा करो", "ज़ूम आउट करो"],
+    "zoom_reset": ["zoom normal karo", "ज़ूम नॉर्मल करो"],
+    "volume_up": ["awaaz badhao", "awaz badhao", "aawaz badhao", "volume badhao", "आवाज़ बढ़ाओ", "वॉल्यूम बढ़ाओ"],
+    "volume_down": ["awaaz kam karo", "awaz kam karo", "aawaz kam karo", "awaaz ghatao", "volume kam karo",
+                    "आवाज़ कम करो", "वॉल्यूम कम करो"],
+    "mute": ["awaaz band karo", "awaz band karo", "mute karo", "आवाज़ बंद करो", "म्यूट करो"],
+    "brightness_up": ["brightness badhao", "roshni badhao", "screen roshan karo", "ब्राइटनेस बढ़ाओ", "रोशनी बढ़ाओ"],
+    "brightness_down": ["brightness kam karo", "roshni kam karo", "ब्राइटनेस कम करो", "रोशनी कम करो"],
+    "dark_mode_on": ["dark mode on karo", "dark mode chalu karo", "dark mode lagao", "डार्क मोड चालू करो", "डार्क मोड ऑन करो"],
+    "dark_mode_off": ["dark mode band karo", "dark mode off karo", "light mode on karo", "light mode chalu karo",
+                      "डार्क मोड बंद करो", "लाइट मोड चालू करो"]
+  }
+}
