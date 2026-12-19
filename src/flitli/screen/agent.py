@@ -257,6 +257,7 @@ class ScreenHooks:
     # lock, voice/session.py). True when they said a correction, so this goal ends here and
     # the main agent hears it.
     hold: Callable[[], bool] = lambda: False
+    gate: Callable[[], bool] = lambda: True  # the status pill (#42): waits while paused, False when stopping
 
 
 @dataclass
@@ -704,7 +705,7 @@ class ScreenAgent:
             return TAKEN_OVER
         if self.hooks.hold():
             return CORRECTED
-        if self.hooks.stopped():
+        if self.hooks.stopped() or not self.hooks.gate():
             return "stopped by the user"
         before = self._signature()
         t_do = time.monotonic()

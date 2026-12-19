@@ -166,6 +166,9 @@ class Hooks:
     # The next step depends on something slow outside Flitli (#131): wait for the window to change,
     # with no model call, while other tasks work. "what for" -> what came of it. None: no waiting here.
     wait: Callable[[str], str] | None = None
+    # The status pill (#42): before each step, wait while paused; False when stopping, so no step starts.
+    gate: Callable[[], bool] = lambda: True
+    progress: Callable[[int, int], None] = lambda step, total: None  # "Step 3 of 6"
 
 
 @dataclass
@@ -537,6 +540,10 @@ class DoAgent:
                 out.summary = "Stopped by the user."
                 self._finalize(out)
                 return out
+            if not self.hooks.gate():  # paused: no new model call until resumed
+                out.summary = "Stopped by the user."
+                self._finalize(out)
+                return out
             said = self.hooks.interject()  # said while the model was thinking
             if self.hooks.stopped():
                 out.summary = "Stopped by the user."
@@ -592,7 +599,7 @@ class DoAgent:
                     self._finalize(out)
                     return out
                 said = self.hooks.interject()  # the onset lock: wait while they talk
-                if self.hooks.stopped():
+                if self.hooks.stopped() or not self.hooks.gate():  # Pause waits here; Stop ends here
                     out.summary = "Stopped by the user."
                     self._finalize(out)
                     return out
@@ -600,6 +607,7 @@ class DoAgent:
                     self.task += "\n" + said
                     results.append(f"[{i}] and the actions after it did not run. " + said_note(said))
                     break
+                self.hooks.progress(len(out.steps) + 1, len(out.steps) + len(actions) - i + 1)
                 self.hooks.log(action.raw)
                 out.steps.append(action.raw)
                 if cp is not None and action.verb != "done":

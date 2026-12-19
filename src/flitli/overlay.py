@@ -184,6 +184,18 @@ class Overlay:  # pragma: no cover - a window
         except Exception as exc:
             print(f"flitli: the on-screen pointer is unavailable: {exc}", file=sys.stderr)
             self.stage = None
+        # the status pill (#42): the step count, Pause and Stop, while a task runs
+        self.pill = None
+        self.run_state, self.step, self.total = "running", 0, 0
+        cfg = getattr(self.live, "cfg", None)
+        if getattr(cfg, "status_pill", True) and hasattr(self.live, "toggle_pause"):
+            try:
+                from .ui.status import StatusPill
+
+                self.pill = StatusPill(self.root, on_pause=self._pause_clicked, on_stop=self._stop_clicked,
+                                       exclude_from_capture=not self._show_in_recordings)
+            except Exception as exc:
+                print(f"flitli: the status pill is unavailable: {exc}", file=sys.stderr)
         if hasattr(self.live, "size"):  # the demo tours the real screen
             self.live.size = (sw, sh)
         self.fast_on = False
@@ -295,10 +307,14 @@ class Overlay:  # pragma: no cover - a window
             if hidden:
                 self._stage_shown_before = self.stage is not None and self.stage.visible
                 self.root.withdraw()
+                if self.pill is not None:
+                    self.pill.win.withdraw()
                 if self.stage is not None:
                     self.stage.hide()
             else:
                 self.root.deiconify()
+                if self.pill is not None and self.pill.shown:
+                    self.pill.win.deiconify()
                 if self.stage is not None and self._stage_shown_before:
                     self.stage.show()
                 self._stage_shown_before = False
@@ -374,6 +390,12 @@ class Overlay:  # pragma: no cover - a window
             print(f"flitli: {title}: {detail}", file=sys.stderr)
         self._set("idle" if kind == "idle" else kind)
         if kind in ("idle", "done", "error"):
+            self.step = self.total = 0
+            if self.pill is not None:
+                self._ui_pill(self.pill.hide)
+        elif kind in ("thinking", "acting", "speaking", "asking"):
+            self._update_pill()
+        if kind in ("idle", "done", "error"):
             self.park_rect = None
             self._land()
             if kind != "idle" and (title or detail):
@@ -393,6 +415,25 @@ class Overlay:  # pragma: no cover - a window
             if title:
                 self._say(title, accent=PINK)
 
+    # ------------------------------------------------------------ the status pill (#42)
+    def _ui_pill(self, fn, *args) -> None:
+        try:
+            fn(*args)
+        except Exception as exc:
+            print(f"flitli: status pill error: {exc}", file=sys.stderr)
+
+    def _update_pill(self) -> None:
+        if self.pill is None or self.kind in ("idle", "done", "error", "listening"):
+            return
+        self._ui_pill(self.pill.show, self.run_state, self.step, self.total, (self.x, self.y, SIZE))
+
+    def _pause_clicked(self) -> None:
+        self.run_state = self.live.toggle_pause()
+        self._update_pill()
+
+    def _stop_clicked(self) -> None:
+        self.live.stop()
+
     # ------------------------------------------------------------ input
     def _on_press(self, event) -> None:
         self.press = (event.x_root, event.y_root)
@@ -406,6 +447,8 @@ class Overlay:  # pragma: no cover - a window
         self.press = (event.x_root, event.y_root)
         self.x, self.y = self.x + dx, self.y + dy
         self.root.geometry(f"+{self.x}+{self.y}")
+        if self.pill is not None and self.pill.shown:
+            self._update_pill()  # the pill stays above the butterfly
 
     def _on_release(self, event) -> None:
         if not self.dragged:
@@ -573,6 +616,12 @@ class Overlay:  # pragma: no cover - a window
                     elif event[0] == "session":  # the live voice session's status (#48)
                         if self.stage is not None:
                             self._ui(self.caption.set_badge, event[1])
+                    elif event[0] == "run":  # running, paused or stopping (#42)
+                        self.run_state = event[1]
+                        self._update_pill()
+                    elif event[0] == "progress":  # Step 3 of 6 (#42)
+                        self.step, self.total = event[1], event[2]
+                        self._update_pill()
                     elif event[0] == "task":  # a task's state when several run (#131): task 2 waiting
                         if self.stage is not None:
                             self._ui(self.caption.set_badge, f"Task {event[1]}: {event[2]}")
