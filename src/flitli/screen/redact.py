@@ -7,7 +7,7 @@ import re
 from typing import Iterable
 
 from ..config import DEFAULT_PRIVATE_APPS
-from .capture import Shot
+from .capture import Shot, encode_image, image_format
 
 _PASSWORD_NAME = re.compile(r"\b(password|passcode|pin|cvv|passphrase)\b", re.I)
 
@@ -89,31 +89,30 @@ def black_out_image(
     return out, applied
 
 
-def redact_png(
-    png_bytes: bytes,
+def redact_image(
+    data: bytes,
     boxes: Iterable[tuple[int, int, int, int]],
     left: int = 0,
     top: int = 0,
     scale: float = 1.0,
 ) -> tuple[bytes, int]:
-    """Black out `boxes` inside encoded PNG bytes in memory."""
+    """Black out `boxes` inside an encoded picture (JPEG or PNG) in memory,
+    and encode it again in the same format."""
     box_list = list(boxes)
-    if not png_bytes or not box_list:
-        return png_bytes, 0
+    if not data or not box_list:
+        return data, 0
     from PIL import Image
 
     try:
-        with Image.open(io.BytesIO(png_bytes)) as opened:
+        with Image.open(io.BytesIO(data)) as opened:
             rgb = opened.convert("RGB")
     except (OSError, ValueError):
         # Fail closed if an image containing password fields cannot be decoded/redacted.
         return b"", len(box_list)
     redacted, count = black_out_image(rgb, box_list, left=left, top=top, scale=scale)
     if not count:
-        return png_bytes, 0
-    buf = io.BytesIO()
-    redacted.save(buf, "PNG", optimize=True)
-    return buf.getvalue(), count
+        return data, 0
+    return encode_image(redacted, image_format(data) or "png"), count
 
 
 def redact_shot(
@@ -125,7 +124,8 @@ def redact_shot(
     """Hide or redact `shot` locally before it can be sent to a model.
 
     Returns (safe_shot, user_note). Fails closed when `snap is None` or a private
-    app is in front by clearing `png`; otherwise blacks out password boxes."""
+    app is in front by clearing `image`; otherwise blacks out password boxes
+    (or only reports them when the watcher blacked them out before encoding)."""
     if snap is None:
         matched = match_window_title(title, private_apps)
         hidden = Shot(b"", shot.width, shot.height, shot.scale, shot.left, shot.top)
@@ -135,11 +135,16 @@ def redact_shot(
     if matched is not None:
         hidden = Shot(b"", shot.width, shot.height, shot.scale, shot.left, shot.top)
         return hidden, f"Screenshot hidden ({matched})"
+    if shot.redacted:  # already blacked out before encoding
+        return shot, _blacked_out(shot.redacted)
     boxes = password_boxes(snap)
-    if not boxes or not shot.png:
+    if not boxes or not shot.image:
         return shot, ""
-    png, count = redact_png(shot.png, boxes, left=shot.left, top=shot.top, scale=shot.scale)
+    data, count = redact_image(shot.image, boxes, left=shot.left, top=shot.top, scale=shot.scale)
     if not count:
         return shot, ""
-    note = f"Blacked out {count} password field{'s' if count != 1 else ''} in screenshot"
-    return Shot(png, shot.width, shot.height, shot.scale, shot.left, shot.top), note
+    return Shot(data, shot.width, shot.height, shot.scale, shot.left, shot.top, count), _blacked_out(count)
+
+
+def _blacked_out(count: int) -> str:
+    return f"Blacked out {count} password field{'s' if count != 1 else ''} in screenshot"

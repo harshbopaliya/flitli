@@ -12,13 +12,12 @@ sleeping a fixed time, and knows whether a step changed anything at all.
 
 from __future__ import annotations
 
-import io
 import threading
 import time
 from dataclasses import dataclass
 from typing import Callable
 
-from .capture import MAX_WIDTH, Shot
+from .capture import DEFAULT_FORMAT, MAX_WIDTH, Shot, encode_image
 
 FPS = 8
 SIG_SIZE = (64, 40)  # fingerprint: 64x40 grey pixels
@@ -62,8 +61,9 @@ def grab_screen():  # pragma: no cover - needs a screen
 class Watcher:
     """Grabs the screen `fps` times a second while open."""
 
-    def __init__(self, grab: Callable = grab_screen, fps: float = FPS, max_width: int = MAX_WIDTH):
-        self.grab, self.period, self.max_width = grab, 1.0 / fps, max_width
+    def __init__(self, grab: Callable = grab_screen, fps: float = FPS, max_width: int = MAX_WIDTH,
+                 fmt: str = DEFAULT_FORMAT):
+        self.grab, self.period, self.max_width, self.fmt = grab, 1.0 / fps, max_width, fmt
         self._frame: Frame | None = None
         self._changed_at = 0.0
         self._lock = threading.Lock()
@@ -131,9 +131,11 @@ class Watcher:
                     self._new.wait(min(self.period * 2, end - now))
 
     def look(self, encode: bool = True, redact_boxes: list[tuple[int, int, int, int]] | None = None) -> Shot:
-        """The newest frame, shrunk and encoded for the model. With
-        `encode=False` only its size and place (png is empty): enough to map
-        positions, without the ~150-250 ms PNG encode a text-only turn does not need."""
+        """The newest frame, shrunk and encoded for the model (JPEG unless
+        `fmt` is png). `redact_boxes` (screen pixels) are blacked out before
+        encoding, so the encoded bytes never hold them. With `encode=False`
+        only its size and place (image is empty): enough to map positions,
+        without an encode a text-only turn does not need."""
         with self._lock:
             frame = self._frame
         if frame is None:
@@ -148,10 +150,9 @@ class Watcher:
             from PIL import Image
 
             img = img.resize(size, Image.LANCZOS)
+        redacted = 0
         if redact_boxes:
             from .redact import black_out_image
 
-            img, _ = black_out_image(img, redact_boxes, left=frame.left, top=frame.top, scale=scale)
-        buf = io.BytesIO()
-        img.save(buf, "PNG", optimize=True)
-        return Shot(buf.getvalue(), img.width, img.height, scale, frame.left, frame.top)
+            img, redacted = black_out_image(img, redact_boxes, left=frame.left, top=frame.top, scale=scale)
+        return Shot(encode_image(img, self.fmt), img.width, img.height, scale, frame.left, frame.top, redacted)
