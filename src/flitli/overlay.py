@@ -10,7 +10,8 @@ what it does, and a glowing screen edge; none of it shows up in Flitli's own
 screenshots. `flitli live --demo` replays a scripted tour. When it needs a yes or no it asks
 aloud and listens (clicking the butterfly also means yes). To stop: move the
 mouse while it works on screen, press Esc twice in any app, or click the
-butterfly. Drag it anywhere. Right-click: type a task, or quit.
+butterfly. Drag it anywhere. Right-click: type a task, turn Always listen on or
+off (just speak between tasks, no click: --always-listen), or quit.
 
 Everything here runs on Tk's own thread (a 40 ms tick, plus a 16 ms loop for
 the animation while the stage is visible); the task runs on a worker thread
@@ -136,6 +137,11 @@ class Overlay:  # pragma: no cover - a window
         self.recorder = None  # the task being spoken
         self.answer_rec = None  # a yes/no being spoken (recorded by the worker)
         self.live = live_factory(self.events.put, self._listen_for_answer)
+        # always listening between tasks (#125): just speak, no click; the menu turns it off and on
+        self.always_listen = bool(getattr(getattr(self.live, "cfg", None), "always_listen", False))
+        self.ear = None  # the ear.Ear that finds spoken tasks
+        self.ear_stream = None  # the open microphone while nothing runs
+        self.last_work = time.monotonic()  # when flitli last worked or spoke
         self.root = tk.Tk()
         self.root.title("Flitli")
         self.root.overrideredirect(True)  # no frame, no taskbar button
@@ -167,6 +173,8 @@ class Overlay:  # pragma: no cover - a window
         self.root.geometry(f"{SIZE}x{SIZE}+{self.x}+{self.y}")
         self.menu = tk.Menu(self.root, tearoff=0)
         self.menu.add_command(label="Type a task", command=self._type)
+        self.listen_var = tk.BooleanVar(value=self.always_listen)
+        self.menu.add_checkbutton(label="Always listen", variable=self.listen_var, command=self._toggle_listen)
         self.menu.add_command(label="Last task's screen steps", command=self._show_audit)
         self.menu.add_command(label="Quit", command=self.root.destroy)
         self.canvas.bind("<ButtonPress-1>", self._on_press)
@@ -513,6 +521,58 @@ class Overlay:  # pragma: no cover - a window
         else:
             self._set("idle")
 
+    def _toggle_listen(self) -> None:
+        self.always_listen = bool(self.listen_var.get())
+        self._say("Always listening: just speak" if self.always_listen else "Click me or press Ctrl+Alt+O to speak",
+                  accent=PINK, for_s=FLASH_S)
+
+    def _ear_tick(self) -> None:
+        """Open the always-on microphone while nothing runs, close it otherwise (#125)."""
+        from .voice.ear import should_listen
+
+        now = time.monotonic()
+        if self.live.busy or self.kind not in ("idle", "listening", "done", "error"):
+            self.last_work = now
+        want = should_listen(self.always_listen, self.live.busy, self.recorder is not None,
+                             self.answer_rec is not None, self.entry_win is not None, self.kind,
+                             now - self.last_work)
+        if want and self.ear_stream is None:
+            from .voice import mic
+            from .voice.ear import Ear
+
+            if self.ear is None:
+                self.ear = Ear(silence_s=mic.silence_s(), on_speech=lambda: mic._fire(mic.hooks.speech))
+            try:
+                self.ear_stream = mic.EarStream(self.ear, lambda pcm: self.events.put(("ear", pcm)))
+            except Exception as exc:
+                print(f"flitli: always listening is off, the microphone didn't start: {exc}", file=sys.stderr)
+                self.always_listen = False
+                self.listen_var.set(False)
+                return
+        elif not want and self.ear_stream is not None:
+            stream, self.ear_stream = self.ear_stream, None
+            try:
+                stream.close()
+            except Exception:
+                pass
+            if self.kind == "listening" and self.recorder is None:
+                self._set("idle")
+            return
+        if self.ear_stream is not None and self.recorder is None and self.answer_rec is None:
+            hearing = self.ear.hearing
+            if hearing and self.kind != "listening":
+                self._set("listening")
+            elif not hearing and self.kind == "listening":
+                self._set("idle")
+
+    def _ear_heard(self, pcm: bytes) -> None:
+        """A spoken task from the always-on microphone: the same as a click, then a pause."""
+        if self.live.busy or self.recorder is not None or not self.always_listen:
+            return  # something else started meanwhile
+        self.live.start_audio(pcm, RATE)
+        self.last_work = time.monotonic()
+        self._set("hearing")
+
     def _listen_for_answer(self) -> bytes:
         """Called on the worker thread: record one spoken yes/no. The window
         only reads its loudness to draw the ring."""
@@ -581,7 +641,7 @@ class Overlay:  # pragma: no cover - a window
         """Beat the wings: faster while working, with the voice while listening."""
         speed = {"hearing": 0.5, "thinking": 0.5, "acting": 0.6, "speaking": 0.35, "asking": 0.2, "done": 0.25}.get(kind, 0.0)
         if kind == "listening":
-            rec = self.answer_rec or self.recorder
+            rec = self.answer_rec or self.recorder or self.ear_stream
             speed = 0.15 + 0.6 * (rec.level if rec is not None else 0.0)
         if speed:
             self.frame = (self.frame + speed) % FRAMES
@@ -607,7 +667,7 @@ class Overlay:  # pragma: no cover - a window
             return
         width = 3
         if kind == "listening":
-            rec = self.answer_rec or self.recorder
+            rec = self.answer_rec or self.recorder or self.ear_stream
             level = rec.level if rec is not None else 0.0
             width = 2 + round(6 * level)
         elif kind in ("speaking", "asking"):
@@ -630,6 +690,8 @@ class Overlay:  # pragma: no cover - a window
                         self._on_hide(event[1], event[2])
                     elif event[0] == "show":
                         self._on_show(event[1])
+                    elif event[0] == "ear":  # always listening: a spoken task (#125)
+                        self._ear_heard(event[1])
                     elif event[0] == "heard":
                         self._say("You said", event[1], PINK, HEARD_S, dock=True)
                     elif event[0] == "session":  # the live voice session's status (#48)
@@ -656,6 +718,11 @@ class Overlay:  # pragma: no cover - a window
                 self._set("idle")
             elif why:
                 self._send()
+        if self.always_listen or self.ear_stream is not None:
+            try:
+                self._ear_tick()
+            except Exception as exc:
+                print(f"flitli: always listening: {exc}", file=sys.stderr)
         down = shortcut_down()
         if down and not self.shortcut_was_down:
             self._activate()

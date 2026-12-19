@@ -244,3 +244,31 @@ def follow(feed: Callable[[bytes], None], until: threading.Event) -> None:  # pr
                 feed(blocks.get(timeout=0.1))
             except queue.Empty:
                 feed(b"")  # still lets an idle session close
+
+
+class EarStream:  # pragma: no cover - needs a microphone
+    """The always-open microphone between tasks (#125): feeds an ear.Ear and
+    calls `on_task(pcm)` (on the audio thread) for each spoken task it hears.
+    `level` (0..1) is the current loudness, for drawing."""
+
+    def __init__(self, ear, on_task: Callable[[bytes], None]) -> None:
+        try:
+            import sounddevice
+        except ImportError:
+            raise RuntimeError('the microphone needs the voice extra: pip install -e ".[voice]"') from None
+        self.ear, self.on_task, self.level = ear, on_task, 0.0
+        self._stream = sounddevice.RawInputStream(samplerate=RATE, channels=1, dtype="int16",
+                                                  blocksize=RATE // 20, callback=self._on_audio)
+        self._stream.start()
+
+    def _on_audio(self, data, frames, when, status) -> None:
+        raw = bytes(data)
+        self.level = level(raw)
+        task = self.ear.feed(raw)
+        if task:
+            self.on_task(task)
+
+    def close(self) -> None:
+        self._stream.stop()
+        self._stream.close()
+        self.ear.reset()

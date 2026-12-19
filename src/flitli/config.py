@@ -190,6 +190,7 @@ class Config:
     session_idle_s: float = 120.0  # with stay_connected: close the session after this long with nobody speaking
     lanes: bool = True  # in flitli live, a live talker answers at once and the agent works behind it (#125); needs a live voice layer
     show_in_recordings: bool = False  # let the live overlay appear in screen recordings; off by default
+    always_listen: bool = False  # flitli live: the microphone stays open between tasks, so you just speak (#125)
     camera: bool = False  # one webcam frame when the person asks (#129); off by default, never saved
     drag_pause_ms: int = 20  # between a screen drag's small moves (#94): raise it for apps that miss fast drags
     instructions: str = ""  # your standing instructions for every task (#132): the text, or a path to a file
@@ -367,7 +368,7 @@ class Config:
 FIELDS = (
     "provider", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
     "private_apps", "screen_debug", "screenshot_format", "barge_in", "stay_connected", "session_idle_s", "lanes", "talker", "speed", "prompt_cache",
-    "show_in_recordings", "camera", "drag_pause_ms", "instructions", "instructions_file", "status_pill", "audit_log", "voice_layer", "language", "data_dir", "max_turns", "reasoning", "translate",
+    "show_in_recordings", "always_listen", "camera", "drag_pause_ms", "instructions", "instructions_file", "status_pill", "audit_log", "voice_layer", "language", "data_dir", "max_turns", "reasoning", "translate",
 )
 
 REASONING_LEVELS = ("off", "low", "medium", "high", "default")
@@ -565,6 +566,13 @@ def load(path: str | Path | None = None, **overrides) -> Config:
         cfg.status_pill = low in {"1", "true", "yes", "on"}
     else:
         cfg.status_pill = bool(cfg.status_pill)
+    if isinstance(cfg.always_listen, str):
+        low = cfg.always_listen.strip().lower()
+        if low not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            raise ConfigError("always_listen must be true or false")
+        cfg.always_listen = low in {"1", "true", "yes", "on"}
+    else:
+        cfg.always_listen = bool(cfg.always_listen)
     if isinstance(cfg.camera, str):
         low = cfg.camera.strip().lower()
         if low not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
