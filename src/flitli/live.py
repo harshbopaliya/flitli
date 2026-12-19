@@ -771,7 +771,10 @@ class Live:
                                 speak=self._say_line, on_stop=self._stop_doer, post=lambda e: self.post(e),
                                 language=language or self.language, clock=self.clock,
                                 camera=self.camera.frame if self.camera is not None else None,
-                                on_stop_task=self._stop_task, speaking=self._lock_held)
+                                on_stop_task=self._stop_task, speaking=self._lock_held,
+                                parallel=True,  # the doer starts while the talker answers the tool call (#125)
+                                on_started=lambda brief, tid: self._start_background(
+                                    brief, self._task_language or self.language, tid))
         return self._lanes
 
     def _say_line(self, text: str, language: str) -> None:

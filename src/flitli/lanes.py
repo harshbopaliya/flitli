@@ -210,7 +210,8 @@ class Lanes:
                  clock: Callable[[], float] = time.monotonic, progress_gap_s: float = PROGRESS_GAP_S,
                  instant: Callable[[dict], str] | None = None, camera: Callable[[], bytes] | None = None,
                  on_stop_task: Callable[[str], None] | None = None, speaking: Callable[[], bool] = lambda: False,
-                 sleep: Callable[[float], None] = time.sleep, quiet_wait_s: float = QUIET_WAIT_S) -> None:
+                 sleep: Callable[[float], None] = time.sleep, quiet_wait_s: float = QUIET_WAIT_S,
+                 parallel: bool = False, on_started: Callable[[str, str], None] | None = None) -> None:
         self.ask, self.speak, self.on_stop, self.post = ask, speak, on_stop, post
         self.language, self.clock, self.progress_gap_s = language, clock, progress_gap_s
         self.instant = instant
@@ -225,7 +226,11 @@ class Lanes:
         self._next = 0
         self.started_id = ""  # the number of the task the last turn started
         self.on_stop_task, self.speaking, self.sleep, self.quiet_wait_s = on_stop_task, speaking, sleep, quiet_wait_s
-        self._started: str | None = None
+        # parallel: once do_task starts a task, turn() returns at once and the talker's follow-up
+        # round trip runs beside the doer (#125); a task started in that follow-up goes to on_started
+        self.parallel, self.on_started = parallel, on_started
+        self.follow_up: threading.Thread | None = None
+        self._local = threading.local()  # the tasks a turn (or a follow-up) started, per thread
         self._last_line = -1e9
         self._lock = threading.RLock()
 
@@ -259,26 +264,50 @@ class Lanes:
         when do_task started a new task during this turn, else None."""
         if language:
             self.language = language
-        with self._lock:
-            self._started, self.started_id = None, ""
+        self._local.started = []
         said = (getattr(heard, "text", "") or "").strip()
         if said and not said.startswith("["):
             self.said_lines.append(f"user: {said}")
             self._person_said(said)
-        rounds = 0
+        try:
+            self._rounds(heard, 0, self.parallel)
+        finally:
+            mine, self._local.started = self._local.started, None
+        with self._lock:
+            self.started_id = mine[-1][1] if mine else ""
+        return mine[-1][0] if mine else None
+
+    def _rounds(self, heard, rounds: int, parallel: bool) -> None:
+        """Speak each reply and run its calls, until the talker just talks. With
+        `parallel`, a round that started a task hands the rest to a thread."""
         while heard is not None:
             self._say(getattr(heard, "reply", ""))
             calls = list(getattr(heard, "calls", []) or [])
             if not calls or rounds >= MAX_ROUNDS:
-                break
+                return
             rounds += 1
             results = [(c, self.run(c)) for c in calls]
             with self._lock:
                 frames, self._frames = self._frames, []
+            if parallel and getattr(self._local, "started", None):  # the doer starts now; the talker's follow-up goes on beside it
+                self.follow_up = threading.Thread(target=self._follow, args=(results, frames, rounds),
+                                                  name="flitli-talker-follow-up", daemon=True)
+                self.follow_up.start()
+                return
             heard = self.ask("results", results, frames) if frames else self.ask("results", results)
-        with self._lock:
-            started, self._started = self._started, None
-        return started
+
+    def _follow(self, results, frames, rounds: int) -> None:
+        """The talker's answer to the tool results, while the doer already works.
+        A task it starts here is handed to on_started."""
+        self._local.started = []
+        try:
+            heard = self.ask("results", results, frames) if frames else self.ask("results", results)
+            self._rounds(heard, rounds, False)
+            for brief, tid in self._local.started:
+                if self.on_started is not None:
+                    self.on_started(brief, tid)
+        except Exception:  # a dropped follow-up never stops the task
+            pass
 
     def _person_said(self, said: str) -> None:
         """Their own words this turn: whether they asked for the camera, and
@@ -333,7 +362,9 @@ class Lanes:
                 task = Task(full, own=[self._said] if self._said else [], id=str(self._next), label=label(brief),
                             background=bool(active))
                 self.tasks[task.id] = task
-                self._started, self.started_id = full, task.id
+                started = getattr(self._local, "started", None)
+                if started is not None:
+                    started.append((full, task.id))
                 if not active:
                     return "started"
                 return f"started as task {task.id}; also running: {self._names(active)}"
