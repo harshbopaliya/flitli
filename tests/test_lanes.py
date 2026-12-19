@@ -145,15 +145,19 @@ def test_with_context_keeps_the_brief_alone_without_history():
 
 
 # ------------------------------------------------------------ the tools
-def test_one_task_at_a_time_and_status_from_the_doers_steps():
+def test_tasks_get_numbers_and_status_comes_from_the_doers_steps():
     script = Script(Heard("a", calls=[call("do_task", brief="Task A")]), Heard("", reply=""),
                     Heard("b", calls=[call("do_task", brief="Task B"), call("task_status")]), Heard("", reply="Abhi A chal raha hai."))
     lanes, spoken, _ = lanes_with(script, progress_gap_s=float("inf"))
-    assert lanes.said("a") == "Task A"
+    assert lanes.said("a") == "Task A" and lanes.started_id == "1"
     lanes.progress("Opening Chrome")
-    assert lanes.said("b") is None  # busy: no second task
+    assert lanes.said("b") == "Task B" and lanes.started_id == "2"  # a second task while the first runs (#131)
     results = script.asked[-1][1][0]
-    assert results[0][1].startswith("busy") and "Opening Chrome" in results[1][1]
+    assert results[0][1] == "started as task 2; also running: task 1 (Task A, working)"
+    assert "task 1 (Task A): working; latest steps (data): Opening Chrome" in results[1][1]
+    assert "task 2 (Task B): working; latest steps (data): planning" in results[1][1]
+    lanes.run(call("do_task", brief="Task C"))
+    assert lanes.run(call("do_task", brief="Task D")).startswith("busy: 3 tasks are running")
     assert lanes.run(call("nothing")).startswith("error")
     assert lanes.run(call("do_task", brief="")) == "error: the brief is empty"
 

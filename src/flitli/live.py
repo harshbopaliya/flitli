@@ -127,6 +127,10 @@ def pretty_step(raw: str) -> str:
         return f"Looking in {target.rsplit('/', 1)[-1] or target}"
     if a.verb == "gui":
         return f"On screen: {target[:60]}"
+    if a.verb == "wait":
+        return f"Waiting for {target[:58]}" if target else "Waiting"
+    if a.verb == "camera":
+        return "Looking through the webcam"
     return target[:70]
 
 
@@ -139,7 +143,8 @@ class Live:
                  overhear: Callable[..., None] | None = None, barge_in: bool | None = None,
                  stay: bool | None = None, session: Callable[[], object] | None = None,
                  follow: Callable[..., None] | None = None, clock: Callable[[], float] = time.monotonic,
-                 lanes: bool = False, talker: Callable[[], object] | None = None, camera=None):
+                 lanes: bool = False, talker: Callable[[], object] | None = None, camera=None,
+                 until_changed: Callable[..., bool] | None = None):
         self.cfg = cfg
         self.post = post
         self.speak_enabled = speak
@@ -152,6 +157,15 @@ class Live:
 
             camera = Camera()
         self.camera = camera
+        # several tasks (#131): one screen lock, one question at a time, and background doers
+        from .screen.lock import ScreenLock
+
+        self._screen = ScreenLock()
+        self._question = threading.Lock()
+        self._closing = threading.Event()  # Esc: background tasks stop too
+        self._background: dict[str, threading.Thread] = {}
+        self._fg_id = ""  # the foreground task's number
+        self.until_changed = until_changed  # (limit_s, stopped) -> True when the waiting task's window changed
         self._thread: threading.Thread | None = None
         self._answer = threading.Event()
         self._yes = False
@@ -209,6 +223,8 @@ class Live:
         if self.busy:
             return
         self._stopped.clear()
+        if not any(t.is_alive() for t in self._background.values()):
+            self._closing.clear()
         self._thread = threading.Thread(target=fn, daemon=True)
         self._thread.start()
 
@@ -221,6 +237,9 @@ class Live:
         self._stopped.set()
         self.answer(False)
         if not self._pending:  # Esc: the session closes (a barge-in goes on to the next task)
+            self._closing.set()  # and every task stops, the background ones too (#131)
+            if self._lanes is not None:
+                self._lanes.stop_all()
             self._end_link()
         hush = self._hush
         if hush is not None:
@@ -447,12 +466,29 @@ class Live:
             task = brief
         if self.turn is not None:
             self.turn.what = "agent"
+        self._run_doer(task, language, lanes, lanes.started_id if lanes is not None else "")
+
+    def _run_doer(self, task: str, language: str, lanes, task_id: str = "", background: bool = False) -> None:
+        """Run Flitli's agent on `task`. In the foreground it owns the reply,
+        the microphone and Esc; a background task (#131, started while another
+        ran) only shows its steps, waits for the screen lock, and its finish is
+        said by the talker in one line."""
         from .hands.agent import DoAgent, Hooks
         from .llm import get_task_model
 
         from .voice.translate import Replies
 
-        warmed = self._take_model()
+        if lanes is not None and task_id:
+            lanes.foreground(task_id, not background)
+        if background:
+            stopped = lambda: self._closing.is_set() or lanes.stopped(task_id)  # noqa: E731
+        elif lanes is not None and task_id:
+            stopped = lambda: self._stopped.is_set() or lanes.stopped(task_id)  # noqa: E731
+        else:
+            stopped = self._stopped.is_set
+        if not background:
+            self._fg_id = task_id
+        warmed = None if background else self._take_model()
         model = get_task_model(
             self.cfg,
             task,
@@ -460,7 +496,8 @@ class Live:
             on_fallback=lambda old, new: self.post(("state", "acting", f"{old} failed; switched to {new}", task)),
         )
         replies = Replies(language, self.cfg)
-        self._task_language = language
+        if not background:
+            self._task_language = language
         link = self._link_for_task() if self.stay else None
 
         def log(step: str) -> None:
@@ -468,13 +505,16 @@ class Live:
                 return  # these show as the reply, the question or the summary
             self.post(("state", "acting", pretty_step(step), task))
             if lanes is not None:  # the talker hears it as data, and now and then says a line about it
-                threading.Thread(target=self._quietly, args=(lambda: lanes.progress(pretty_step(step)),),
+                threading.Thread(target=self._quietly, args=(lambda: lanes.progress(pretty_step(step), task_id),),
                                  daemon=True).start()
             elif link is not None:
                 link.note(pretty_step(step))
 
         def say(text: str) -> None:
             text = replies.text(text)
+            if background:  # shown, and told to the talker; its finish line is the talker's (Lanes.finished)
+                self.post(("state", "acting", text, f"task {task_id}"))
+                return
             if link is not None:
                 link.note(f"told the user: {text}")
             self.post(("state", "speaking", text, ""))
@@ -488,13 +528,17 @@ class Live:
                 self.stop()
 
         def confirm(question: str) -> bool:
-            if self._stopped.is_set():
+            with self._question:  # one question at a time, whichever task asks (#131)
+                return ask(question)
+
+        def ask(question: str) -> bool:
+            if stopped():
                 return False
             self._answer.clear()
             self._yes = False
             # only the first line is translated; the detail keeps the exact command or path
             title = replies.text(question.splitlines()[0])
-            if self._stopped.is_set():
+            if stopped():
                 return False
             self.post(("state", "asking", title, question))
             self._asking = True  # a spoken yes or no is the answer, not a correction
@@ -507,7 +551,7 @@ class Live:
                 self._answer.wait(ANSWER_WAIT_S)
             finally:
                 self._asking = False
-            return self._yes and not self._stopped.is_set()
+            return self._yes and not stopped()
 
         gui = None
         if self.screen:
@@ -519,18 +563,28 @@ class Live:
                     link.note(f"on screen: {step.split(': ', 1)[-1]}")
 
             gui = make_gui(self.cfg, replies.model_language, confirm, log=screen_log, point=self._point,
-                           stopped=self._stopped.is_set, show=lambda e: self.post(("show", e)),
-                           dry_run=self.dry_run, hold=self._hold if link is not None else (lambda: False),
+                           stopped=stopped, show=lambda e: self.post(("show", e)),
+                           dry_run=self.dry_run, hold=self._hold if link is not None and not background else (lambda: False),
                            hide_overlay=self._hide_overlay if self.cfg.show_in_recordings else None)
-        hooks = Hooks(confirm=confirm, say=say, log=log, gui=gui, stopped=self._stopped.is_set)
-        if link is not None:
+            if lanes is not None:  # one mouse and keyboard: one task's screen step at a time (#131)
+                gui = self._screen.wrap(task_id or "1", gui, stopped)
+        hooks = Hooks(confirm=confirm, say=say, log=log, gui=gui, stopped=stopped)
+        if link is not None and not background:
             hooks.interject, hooks.note = self._interject, link.note
         if lanes is not None:
             hooks.note = lambda s: None  # progress notes already reach the talker
+            if background:
+                hooks.interject = lambda: lanes.take_correction(task_id)
+            if self.screen or self.until_changed is not None:
+                hooks.wait = lambda what: lanes.wait(what, self._until_changed, task_id)
         agent = DoAgent(model, hooks,
                         self.cfg.data_dir,
                         language=replies.model_language, cwd=self.cwd, max_turns=self.cfg.max_turns,
-                        camera=self.camera, own_words=lanes.own_words if lanes is not None else None)
+                        camera=self.camera,
+                        own_words=(lambda: lanes.own_words(task_id)) if lanes is not None else None)
+        if background:
+            self._background_run(agent, task, lanes, task_id)
+            return
         self.post(("state", "thinking", "Thinking…", task))
         until = threading.Event()
         if link is not None and self.follow is not None:  # the microphone stays open for the task
@@ -543,7 +597,7 @@ class Live:
             outcome = loop.run_until_complete(self._task)
         except asyncio.CancelledError:
             if lanes is not None:
-                self._quietly(lambda: lanes.finished("stopped by the user", False))
+                self._quietly(lambda: lanes.finished("stopped by the user", False, task_id))
             if not self._pending:
                 self.post(("state", "idle", "Stopped", "Nothing more will run"))
             return
@@ -555,7 +609,7 @@ class Live:
 
         outcome.add_voice_usage(voice_usage.read())
         if lanes is not None:
-            self._quietly(lambda: lanes.finished(outcome.summary, outcome.done))
+            self._quietly(lambda: lanes.finished(outcome.summary, outcome.done, task_id))
         if self._pending:
             return  # they talked over the reply; their new task comes next
         if self._stopped.is_set():
@@ -667,7 +721,8 @@ class Live:
             self._lanes = Lanes(lambda method, *args: self._link_for_task().ask(method, *args),
                                 speak=self._say_line, on_stop=self._stop_doer, post=lambda e: self.post(e),
                                 language=language or self.language, clock=self.clock,
-                                camera=self.camera.frame if self.camera is not None else None)
+                                camera=self.camera.frame if self.camera is not None else None,
+                                on_stop_task=self._stop_task, speaking=self._lock_held)
         return self._lanes
 
     def _say_line(self, text: str, language: str) -> None:
@@ -687,6 +742,58 @@ class Live:
                 self._speak_plain(text, lang)
 
         threading.Thread(target=self._quietly, args=(speak,), daemon=True).start()
+
+    def _lock_held(self) -> bool:
+        """True while the person is talking (the onset lock is held)."""
+        return bool(self._lock.held)
+
+    def _stop_task(self, task_id: str) -> None:
+        """The talker's stop_task for one task: the foreground one stops as
+        before; a background one stops before its next step (Lanes marked it)."""
+        if not task_id or task_id == self._fg_id:
+            self._stop_doer()
+
+    def _start_background(self, brief: str, language: str, task_id: str) -> None:
+        """A task the talker started while another one runs (#131)."""
+        lanes = self._lanes
+
+        def run() -> None:
+            try:
+                self._run_doer(brief, language, lanes, task_id, background=True)
+            except Exception as exc:  # a failed background task ends with a line, never silently
+                why = f"could not finish: {exc}"
+                self._quietly(lambda: lanes.finished(why, False, task_id))
+
+        thread = threading.Thread(target=run, name=f"flitli-task-{task_id}", daemon=True)
+        self._background = {k: t for k, t in self._background.items() if t.is_alive()}
+        self._background[task_id] = thread
+        thread.start()
+
+    def _background_run(self, agent, task: str, lanes, task_id: str) -> None:
+        """Run a background task's agent on its own event loop, then tell the talker."""
+        loop = asyncio.new_event_loop()
+        try:
+            outcome = loop.run_until_complete(agent.run(task))
+        finally:
+            loop.close()
+        lanes.finished(outcome.summary, outcome.done, task_id)
+        self.post(("task", task_id, "done" if outcome.done else "stopped", outcome.summary))
+
+    def _until_changed(self, limit_s: float, stopped: Callable[[], bool]) -> bool:
+        """Wait for the waiting task's window (the front one now) to change; no model call (#131)."""
+        stop = lambda: stopped() or self._closing.is_set()  # noqa: E731
+        if self.until_changed is not None:
+            return self.until_changed(limit_s, stop)
+        from .screen.capture import front_rect
+        from .screen.watch import wait_for_change
+
+        try:
+            return wait_for_change(limit_s, stop, rect=front_rect())
+        except Exception:  # no screen to watch: wait the time out, still stoppable
+            end = self.clock() + limit_s
+            while self.clock() < end and not stop():
+                time.sleep(0.2)
+            return False
 
     def _stop_doer(self) -> None:
         """The talker's stop_task: the doer stops before its next step; the talker stays."""
@@ -735,7 +842,7 @@ class Live:
         said = self._lock.take()
         lanes = self._lanes
         if lanes is not None:  # a correction the talker passed on by itself
-            said = " ".join(t for t in (said, lanes.take_correction()) if t)
+            said = " ".join(t for t in (said, lanes.take_correction(self._fg_id)) if t)
         return said
 
     def _hold(self) -> bool:
@@ -751,8 +858,12 @@ class Live:
             return ""
         self.post(("heard", heard.text))
         if self.lanes_on and self._lanes is not None:  # the talker decides: correct, stop, answer, act
-            self._lanes.turn(heard, heard.language or self._task_language or self.language)
-            return self._lanes.take_correction()
+            lanes = self._lanes
+            language = heard.language or self._task_language or self.language
+            brief = lanes.turn(heard, language)
+            if brief is not None and lanes.started_id:  # "meanwhile, do this": a second task (#131)
+                self._start_background(brief, language, lanes.started_id)
+            return lanes.take_correction(self._fg_id)
         what = kind(heard)
         if what == "stop":
             self.stop()
