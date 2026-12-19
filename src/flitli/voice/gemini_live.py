@@ -174,6 +174,44 @@ class GeminiLiveSTT:
         return Transcript("".join(text).strip(), languages.normalize(heard) or languages.normalize(self.language))
 
 
+# Session management (#180), from Google's guide: a connection lasts about 10
+# minutes and audio sessions 15, so the server sends goAway and closes. With
+# sessionResumption on, it also sends resumable handles (valid 2 hours after the
+# session ends); a new connection given the latest one carries on the same
+# conversation. contextWindowCompression keeps a long one within the context.
+RESUME_FOR_S = 2 * 3600 - 300  # a little under the 2 hours a handle is kept
+_handles: dict[tuple, tuple[str, float]] = {}  # (kind, model, language) -> (latest resumable handle, when)
+
+
+def forget_handles() -> None:
+    _handles.clear()
+
+
+class _Watched:
+    """The session's WebSocket, read through: every message is also checked for
+    goAway (the session is renewed soon) and a new resumable handle (#180)."""
+
+    def __init__(self, ws, session) -> None:
+        self._ws, self._session = ws, session
+
+    async def send(self, raw):
+        return await self._ws.send(raw)
+
+    async def recv(self):
+        raw = await self._ws.recv()
+        try:
+            msg = json.loads(raw)
+        except (TypeError, ValueError):
+            return raw
+        if isinstance(msg, dict):
+            if "goAway" in msg:
+                self._session.expired = True
+            update = msg.get("sessionResumptionUpdate") or {}
+            if update.get("resumable") and update.get("newHandle"):
+                self._session.keep_handle(update["newHandle"])
+        return raw
+
+
 class GeminiLiveSession:
     """One Gemini Live session for a whole task (see voice/session.py).
 
@@ -187,9 +225,32 @@ class GeminiLiveSession:
         self.api_key, self.model, self.language, self.connect = api_key, model, language, connect
         self.seconds = 0.0  # audio sent in this session
         self.expired = False  # the server said it will close the connection soon (goAway)
+        self.resumed = False  # this connection carries on an earlier conversation (#180)
+        self.handle = ""  # the resumption handle sent in setup ("" for a new conversation)
         self._cm = self._ws = None
 
+    def _handle_key(self) -> tuple:
+        return (type(self).__name__, self.model, self.language)
+
+    def keep_handle(self, handle: str) -> None:
+        """The server's latest resumable handle for this conversation."""
+        import time
+
+        _handles[self._handle_key()] = (handle, time.monotonic())
+
+    def _last_handle(self) -> str:
+        import time
+
+        kept = _handles.get(self._handle_key())
+        return kept[0] if kept and time.monotonic() - kept[1] < RESUME_FOR_S else ""
+
     def setup(self) -> dict:
+        setup = self._setup()
+        setup["contextWindowCompression"] = {"slidingWindow": {}}  # a long conversation stays within the context
+        setup["sessionResumption"] = {"handle": self.handle} if self.handle else {}
+        return setup
+
+    def _setup(self) -> dict:
         from .session import instruction
 
         code = _code(self.language)
@@ -207,11 +268,34 @@ class GeminiLiveSession:
     async def open(self, notes=()) -> None:
         if not self.api_key:
             raise STTError("no Gemini key (set GEMINI_API_KEY)")
+        self.handle = self._last_handle()
+        try:
+            await self._connect_and_set_up()
+        except Exception:
+            if not self.handle:
+                raise
+            # a handle the server no longer takes: a new conversation, told the notes
+            _handles.pop(self._handle_key(), None)
+            await self._close_quietly()
+            self.handle = ""
+            await self._connect_and_set_up()
+        self.resumed = bool(self.handle)
+        if not self.resumed:  # a resumed one remembers the conversation itself
+            for step in notes:
+                await self.note(step)
+
+    async def _connect_and_set_up(self) -> None:
         self._cm = (self.connect or _connect)(self.api_key)
-        self._ws = await self._cm.__aenter__()
+        self._ws = _Watched(await self._cm.__aenter__(), self)
         await _open(self._ws, self.setup())
-        for step in notes:
-            await self.note(step)
+
+    async def _close_quietly(self) -> None:
+        cm, self._cm, self._ws = self._cm, None, None
+        if cm is not None:
+            try:
+                await cm.__aexit__(None, None, None)
+            except Exception:
+                pass
 
     def _socket(self):
         if self._ws is None:

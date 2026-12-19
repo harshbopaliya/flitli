@@ -53,3 +53,6 @@ def clean_env(monkeypatch, tmp_path):
     from flitli.hands.apps import forget_installed
 
     forget_installed()  # and the apps found on this computer (#170)
+    from flitli.voice.gemini_live import forget_handles
+
+    forget_handles()  # and Gemini Live's resumption handles (#180)
