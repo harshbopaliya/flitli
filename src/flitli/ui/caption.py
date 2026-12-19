@@ -41,18 +41,38 @@ def format_step_list(steps: list[str], max_lines: int = 4) -> str:
 
 
 def pill_box(x: float, y: float, w: float, h: float, stage_w: float, stage_h: float,
-             dx: float = 22, dy: float = 26) -> tuple[float, float]:
+             dx: float = 22, dy: float = 26, area: tuple[float, float, float, float] | None = None) -> tuple[float, float]:
     """Top-left of a w*h pill for a pointer at (x, y): right/below by default,
-    flipped left/up if it would leave the stage, then clamped inside it."""
+    flipped left/up if it would leave the area, then clamped inside it. The
+    area is (left, top, width, height) on the canvas, usually the monitor
+    under the pointer, so the pill never straddles two screens; the whole
+    stage when not given."""
+    al, at, aw, ah = area if area is not None else (0, 0, stage_w, stage_h)
     left = x + dx
-    if left + w > stage_w:
+    if left + w > al + aw:
         left = x - dx - w
     top = y + dy
-    if top + h > stage_h:
+    if top + h > at + ah:
         top = y - dy - h
-    left = max(0, min(left, stage_w - w))
-    top = max(0, min(top, stage_h - h))
+    left = max(al, min(left, al + aw - w))
+    top = max(at, min(top, at + ah - h))
     return left, top
+
+
+def dock_spot(stage, w: float, point: tuple[float, float] | None = None, margin: float = 28) -> tuple[float, float]:
+    """Canvas top-left of a w-wide pill docked at the top centre of the
+    monitor holding `point` (desktop pixels), or of the main monitor."""
+    from ..screen.monitors import stage_area
+
+    left, top, mw, _ = stage_area(stage, *(point or (None, None)))
+    return left - stage.left + (mw - w) / 2, top - stage.top + margin
+
+
+def _canvas_area(stage, x: float, y: float) -> tuple[float, float, float, float]:
+    from ..screen.monitors import stage_area
+
+    left, top, w, h = stage_area(stage, x, y)
+    return left - stage.left, top - stage.top, w, h
 
 
 def round_points(left: float, t: float, r: float, b: float, rad: float) -> list[float]:
@@ -131,14 +151,15 @@ class Caption:  # pragma: no cover - drawn on a canvas
         self.docked = False
         self.last_point = (x, y)
         cx, cy = self.stage.to_canvas(x, y)
-        left, t = pill_box(cx, cy, self.size[0], self.size[1], self.stage.width, self.stage.height)
+        left, t = pill_box(cx, cy, self.size[0], self.size[1], self.stage.width, self.stage.height,
+                           area=_canvas_area(self.stage, x, y))
         self._place(left, t)
 
     def dock_top(self) -> None:
         self.docked = True
         if not self.shown:
             return
-        self._place((self.stage.width - self.size[0]) / 2, 28)
+        self._place(*dock_spot(self.stage, self.size[0], self.last_point))
 
     def hide(self) -> None:
         self.shown = False

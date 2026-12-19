@@ -1,0 +1,37 @@
+{
+  "language": "gu",
+  "name": "Gujarati",
+  "reviewed": false,
+  "note": "Written by the maintainers, not yet checked by a wider group of native speakers.",
+  "fillers": ["aane", "ane", "ene", "aa", "pela", "આને", "તેને", "એને", "આ"],
+  "words": {
+    "number": {"be": "2", "tran": "3", "chaar": "4", "char": "4", "બે": "2", "ત્રણ": "3", "ચાર": "4"},
+    "screen": {
+      "biji": "other", "bija": "other", "aagli": "next", "dabi": "left", "jamni": "right",
+      "vachche": "centre", "vachchhe": "centre", "pehli": "1", "paheli": "1",
+      "બીજી": "other", "બીજા": "other", "આગળની": "next", "ડાબી": "left", "જમણી": "right", "વચ્ચે": "centre",
+      "વચ્ચેની": "centre", "પહેલી": "1"
+    }
+  },
+  "actions": {
+    "maximize": ["full screen karo", "aakhi screen karo", "આખી સ્ક્રીન કરો", "ફુલ સ્ક્રીન કરો", "વિન્ડો મોટી કરો"],
+    "minimize": ["minimize karo", "મિનિમાઇઝ કરો", "વિન્ડો છુપાવો"],
+    "restore": ["pahela jevu karo", "pehla jevu karo", "પહેલા જેવું કરો"],
+    "snap_left": ["dabi baju muko", "ડાબી બાજુ મૂકો"],
+    "snap_right": ["jamni baju muko", "જમણી બાજુ મૂકો"],
+    "tile": ["{number} windows banavo", "{number} window banavo", "{number} વિન્ડો બનાવો"],
+    "move_to_screen": ["{screen} screen par lai jao", "{screen} screen pe lai jao", "{screen} screen ma lai jao",
+                       "{screen} સ્ક્રીન પર લઈ જાઓ", "{screen} સ્ક્રીનમાં લઈ જાઓ", "{screen} સ્ક્રીન પર મોકલો"],
+    "switch_to": ["{app} par jao", "{app} પર જાઓ"],
+    "zoom_in": ["motu karo", "મોટું કરો"],
+    "zoom_out": ["nanu karo", "નાનું કરો"],
+    "zoom_reset": ["zoom normal karo", "ઝૂમ નોર્મલ કરો"],
+    "volume_up": ["avaj vadharo", "awaaz vadharo", "અવાજ વધારો"],
+    "volume_down": ["avaj ocho karo", "avaj ochho karo", "અવાજ ઓછો કરો"],
+    "mute": ["avaj bandh karo", "અવાજ બંધ કરો"],
+    "brightness_up": ["brightness vadharo", "બ્રાઇટનેસ વધારો"],
+    "brightness_down": ["brightness ochhi karo", "brightness ochi karo", "બ્રાઇટનેસ ઓછી કરો"],
+    "dark_mode_on": ["dark mode chalu karo", "ડાર્ક મોડ ચાલુ કરો"],
+    "dark_mode_off": ["dark mode bandh karo", "ડાર્ક મોડ બંધ કરો", "લાઇટ મોડ ચાલુ કરો"]
+  }
+}

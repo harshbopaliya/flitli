@@ -1,6 +1,7 @@
 """The Stage: one click-through, capture-excluded window covering the whole
-virtual screen. Everything the agent shows (glow, caption, pointer) is drawn
-on its canvas."""
+virtual screen, every monitor included (also those left of or above the main
+one). Everything the agent shows (glow, caption, pointer) is drawn on its
+canvas."""
 
 from __future__ import annotations
 
@@ -41,12 +42,22 @@ def screen_rect(root: tk.Misc) -> tuple[int, int, int, int]:  # pragma: no cover
     return 0, 0, root.winfo_screenwidth(), root.winfo_screenheight()
 
 
+def _monitors() -> list:  # pragma: no cover - needs a display
+    try:
+        from ..screen.monitors import list_monitors
+
+        return list_monitors()
+    except Exception:
+        return []
+
+
 class Stage:  # pragma: no cover - a window
     KEY = KEY
 
     def __init__(self, root: tk.Tk, exclude_from_capture: bool = True) -> None:
         self.root = root
         self.left, self.top, self.width, self.height = screen_rect(root)
+        self.monitors = _monitors()
         win = tk.Toplevel(root)
         win.withdraw()
         win.overrideredirect(True)

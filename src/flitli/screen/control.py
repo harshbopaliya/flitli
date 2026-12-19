@@ -10,6 +10,7 @@ KEYS = {
     "enter": 0x0D, "return": 0x0D, "tab": 0x09, "esc": 0x1B, "escape": 0x1B, "space": 0x20,
     "backspace": 0x08, "delete": 0x2E, "del": 0x2E, "home": 0x24, "end": 0x23,
     "pageup": 0x21, "pagedown": 0x22, "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27,
+    "plus": 0xBB, "minus": 0xBD,  # the =/+ and -/_ keys: Ctrl+plus and Ctrl+minus zoom
     "ctrl": 0x11, "control": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B, "windows": 0x5B,
     **{f"f{i}": 0x6F + i for i in range(1, 13)},
 }
@@ -37,6 +38,11 @@ def dpi_aware() -> None:  # pragma: no cover - Windows only
         return
     import ctypes
 
+    try:  # per-monitor v2: right on every monitor, also when a window moves between scalings
+        if ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+            return
+    except Exception:
+        pass
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
     except Exception:
@@ -51,10 +57,7 @@ class Windows:  # pragma: no cover - drives the real mouse and keyboard
         from ctypes import wintypes
 
         self.ctypes, self.user32 = ctypes, ctypes.windll.user32
-        try:  # screen pixels, not scaled ones, so screenshots and clicks agree
-            ctypes.windll.shcore.SetProcessDpiAwareness(2)
-        except Exception:
-            pass
+        dpi_aware()  # screen pixels, not scaled ones, so screenshots and clicks agree
 
         class KEYBDINPUT(ctypes.Structure):
             _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
