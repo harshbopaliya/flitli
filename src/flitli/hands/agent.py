@@ -206,6 +206,8 @@ class Outcome:
     speak_cost_inr: float | None = None
     translate_cost_inr: float | None = None
     session_cost_inr: float | None = None
+    talker_cost_inr: float | None = None
+    talker_calls: int = 0
     cost_missing: list[str] = field(default_factory=list)  # parts that ran but have no price
     cost_inr: float | None = None  # total of the known parts, None when none is known
     # where the time went (#170), in milliseconds: the model's replies (and the first
@@ -229,6 +231,7 @@ class Outcome:
             "speaking": (self.speak_cost_inr, self.tts_chars),
             "translating": (self.translate_cost_inr, self.translate_chars),
             "voice session": (self.session_cost_inr, sum(self.session_seconds)),
+            "talker": (self.talker_cost_inr, self.talker_calls),
         }
         known = [cost for cost, used in parts.values() if used and cost is not None]
         self.cost_missing = [name for name, (cost, used) in parts.items() if used and cost is None]
@@ -249,6 +252,12 @@ class Outcome:
         self.session_seconds = [s for s in getattr(usage, "sessions", {}).values() if s > 0]
         if self.session_seconds:
             self.session_cost_inr = stt_cost_inr(usage.session_vendor, sum(self.session_seconds))
+        calls = getattr(usage, "talker_calls", [])
+        self.talker_calls = len(calls)
+        if calls:
+            costs = [cost_inr(name, inp, out, cached) if inp or out else None
+                     for name, inp, out, cached in calls]
+            self.talker_cost_inr = sum(costs) if None not in costs else None
         self.recompute_cost()
 
 
@@ -744,8 +753,12 @@ class DoAgent:
                     out.summary = "Stopped by the user."
                     self._finalize(out)
                     return out
-                said = self.hooks.interject()  # the onset lock: wait while they talk
                 if self.hooks.stopped() or not self.hooks.gate():  # Pause waits here; Stop ends here
+                    out.summary = "Stopped by the user."
+                    self._finalize(out)
+                    return out
+                said = self.hooks.interject()  # include corrections typed during a pause
+                if self.hooks.stopped():
                     out.summary = "Stopped by the user."
                     self._finalize(out)
                     return out

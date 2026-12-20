@@ -73,6 +73,7 @@ VENDORS: dict[str, Vendor] = {
     "lmstudio": Vendor("openai", "http://127.0.0.1:1234/v1"),
     "vllm": Vendor("openai", "http://127.0.0.1:8000/v1"),
     "local": Vendor("openai", "http://127.0.0.1:8000/v1"),
+    "compatible": Vendor("openai", "", ("COMPATIBLE_API_KEY",)),
     "fake": Vendor("fake", ""),
 }
 ALIASES = {"claude": "anthropic", "google": "gemini", "kimi": "moonshot", "grok": "xai", "aws": "bedrock"}
@@ -204,6 +205,10 @@ class Config:
     # who translates: "" (Sarvam, as always), gemini, openai or sarvam (vendor or vendor:model),
     # or "no" (--no-translate: you speak English, nothing is translated either way)
     translate: str = ""
+    english_brain: bool = False  # live session option for monolingual task models
+    action_speed: str = "auto"
+    stream_input: bool = False
+    controls_only: bool = False  # use accessibility labels without screen images in live sessions
     talker_voice: bool = True  # flitli live: Gemini Live / OpenAI Realtime talkers speak in their own voice, no second text-to-speech call (#168)
     talker: str = ""  # flitli live's talker: gemini-live, openai-live or sarvam; "" = by language (#126)
     speed: str = field(default_factory=lambda: constants.SPEED)  # fast, balanced or smart (#130): see SPEED_TABLE
@@ -270,6 +275,8 @@ class Config:
         vendor = ALIASES.get(vendor, vendor)
         env = os.environ.get(f"FLITLI_{vendor.upper()}_BASE_URL")
         url = env or self.base_urls.get(vendor) or self.vendor(vendor).base_url
+        if vendor == "compatible" and not url:
+            raise ConfigError("Set FLITLI_COMPATIBLE_BASE_URL to your chat API root (including /v1 if needed).")
         return check_url(vendor, url) if url else ""
 
     def model_spec(self) -> str:

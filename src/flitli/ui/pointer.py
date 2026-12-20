@@ -219,6 +219,12 @@ class AgentPointer:
     def _start_typing(self, text: str, now: float) -> None:
         self._typing = {"text": text, "t0": now, "n": 0, "jit_until": 0.0, "jit": (0, 0), "full_at": None}
 
+    def typed(self, text: str, count: int) -> None:
+        """Follow actual keyboard progress, even when the backend sends chunks."""
+        if not self._typing or self._typing["text"] != text or count <= self._typing.get("sent", 0):
+            self._start_typing(text, time.monotonic())
+        self._typing["sent"] = max(0, min(count, len(text)))
+
     def key(self, keys: str) -> None:
         self._ensure_stage()
         self._chip = (keys, time.monotonic() + KEY_S)
@@ -322,9 +328,9 @@ class AgentPointer:
         jx = jy = 0
         ty = self._typing
         if ty is not None:
-            shown = fx.typing_reveal(ty["text"], now - ty["t0"])
-            if len(shown) != ty["n"]:
-                ty["n"] = len(shown)
+            count = ty["sent"] if "sent" in ty else len(fx.typing_reveal(ty["text"], now - ty["t0"]))
+            if count != ty["n"]:
+                ty["n"] = count
                 ty["jit_until"] = now + 0.04
                 ty["jit"] = (1 if ty["n"] % 2 else -1, 1 if ty["n"] % 3 == 0 else 0)
             if now < ty["jit_until"]:
@@ -427,7 +433,7 @@ class AgentPointer:
                 self._typing = None
             else:
                 caret = "" if full else ("▏" if int(now * 2.5) % 2 == 0 else " ")
-                shown = fx.typing_reveal(ty["text"], now - ty["t0"])[-MAX_SHOWN:]
+                shown = ty["text"][max(0, ty["n"] - MAX_SHOWN):ty["n"]]
                 w, h = bubble_size(shown + caret if caret else shown)
                 bx, by = ax + 16, ay - 18 - h  # above the arrow: the caption sits below it
                 c.coords(self._bub_bg, *rounded_rect_points(bx, by, bx + w, by + h))

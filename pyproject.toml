@@ -30,7 +30,7 @@ dependencies = ["httpx==0.29.0"]
 
 [project.optional-dependencies]
 voice = ["sounddevice==0.5.6", "websockets==17.4"]  # microphone; websockets for Gemini Live
-screen = ["mss==10.2.0", "pillow==13.0.0", "comtypes==1.5.0; sys_platform == 'win32'"]  # screenshots, for the screen agent (gui steps)
+screen = ["mss==10.2.0", "pillow==13.0.0", "comtypes==1.5.0; sys_platform == 'win32'", "pynput==1.8.2; sys_platform == 'darwin' or sys_platform == 'linux'"]
 camera = ["opencv-python-headless==5.1.0.95", "pillow==13.0.0"]  # one webcam frame on request (#129); off by default
 vertex = ["google-auth[requests]==2.63.7"]  # Vertex AI with a service-account file (#4); gcloud sign-in works without it
 dev = ["pytest==9.2.0"]

@@ -7,7 +7,9 @@ Skydive demo, without clicking the butterfly or pressing the shortcut first.
 Ear decides what in that open microphone is a task. It works on 16-bit mono
 PCM blocks of any size and keeps time by counting samples, never with a
 clock, so the same audio always gives the same answer (tests feed it made-up
-sound). Nothing leaves the computer until a whole spoken task is heard:
+sound). By default submission waits for a complete utterance. With streaming
+enabled, detected speech may leave the computer after MIN_SPEECH_S, including
+the short lead-in, even if the sound is subsequently dropped:
 
 - speech is told from the room's noise by vad.SpeechGate, so a ceiling fan,
   traffic or a click never opens a task;
@@ -54,6 +56,9 @@ class Ear:
     max_s: float = MAX_S
     min_speech_s: float = MIN_SPEECH_S
     on_speech: Callable[[], None] | None = None
+    stream_factory: Callable | None = None
+    uplink: object = field(default=None, init=False)
+    completed: object = field(default=None, init=False)
     heard: int = field(default=0, init=False)  # tasks heard
     dropped: int = field(default=0, init=False)  # short sounds dropped (coughs, knocks)
 
@@ -99,10 +104,16 @@ class Ear:
         if self._onset_floor is None:
             self._onset_floor = gate.floor_db
         spoken = self._spoken_s()
-        if not self._told and spoken >= self.min_speech_s and self.on_speech is not None:
+        if self.uplink:
+            self.uplink.push(pcm)
+        if not self._told and spoken >= self.min_speech_s:
             self._told = True
             try:
-                self.on_speech()
+                self.uplink = self.stream_factory() if self.stream_factory else None
+                if self.uplink:
+                    self.uplink.push(bytes(self._audio[gate.start_byte:]))
+                elif self.on_speech:
+                    self.on_speech()
             except Exception:  # a warm-up that fails only loses the head start
                 pass
         length = (len(self._audio) - gate.start_byte) // 2 / self.rate
@@ -113,14 +124,21 @@ class Ear:
         keep = int(self.rate * PREROLL_KEEP_S) * 2
         self._new_gate(bytes(self._audio[-keep:]) if gate.quiet_s >= PREROLL_KEEP_S else b"")
         if spoken < self.min_speech_s or rose:
+            if self.uplink:
+                self.uplink.cancel()
+                self.uplink = None
             self.dropped += 1
             return None
+        self.completed, self.uplink = self.uplink, None
         self.heard += 1
         return task
 
     def reset(self) -> None:
         """Forget anything half heard (a task started, or flitli is speaking).
         The room's noise level is kept."""
+        if self.uplink:
+            self.uplink.cancel()
+            self.uplink = None
         self._new_gate()
 
 

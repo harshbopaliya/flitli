@@ -1,0 +1,16 @@
+{
+  "language": "mr",
+  "name": "Marathi",
+  "reviewed": false,
+  "actions": {
+    "zoom_in": [
+      "झूम इन"
+    ],
+    "zoom_out": [
+      "झूम आउट"
+    ],
+    "maximize": [
+      "फुल स्क्रीन"
+    ]
+  }
+}

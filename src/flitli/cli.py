@@ -254,6 +254,24 @@ def cmd_live(args) -> int:
                translate=_translate(args), camera=getattr(args, "camera", None),
                always_listen=getattr(args, "always_listen", None),
                instructions_file=getattr(args, "instructions_file", None))
+    from .ui.setup import configure, validate_bridge
+
+    cfg.english_brain = args.english_brain
+    cfg.action_speed = args.action_speed
+    cfg.stream_input = args.stream_input
+    cfg.controls_only = args.controls_only
+    if args.setup:
+        from .screen.control import dpi_aware
+
+        dpi_aware()
+        cfg = configure(cfg)
+        if cfg is None:
+            return 0
+    validate_bridge(cfg)
+    if cfg.stream_input:
+        from .voice.talker import pick_lane
+        if not cfg.lanes or not pick_lane(cfg, cfg.language):
+            raise ConfigError("Streaming input needs a configured live talker.")
     cfg.model_spec()  # a missing key is reported here, before the window opens
     warning = cfg.standing().warning()
     if warning:
@@ -263,7 +281,8 @@ def cmd_live(args) -> int:
     from .screen.control import dpi_aware
     from .ui import effects
 
-    effects.FLIGHT_SCALE = cfg.speed_settings().flight  # the pointer's pace at this speed
+    effects.FLIGHT_SCALE = {"careful": 1.6, "normal": 1.0, "quick": 0.18}.get(
+        cfg.action_speed, cfg.speed_settings().flight)
     dpi_aware()  # before any window: Flitli's windows, screenshots and clicks then share one pixel grid
     from .hands.filetree import user_folders
 
@@ -625,9 +644,16 @@ def build_parser() -> argparse.ArgumentParser:
     d.set_defaults(func=cmd_do)
 
     lv = sub.add_parser("live", help="the Flitli icon floats above every app: click it, speak, it does the task")
+    lv.add_argument("--setup", action="store_true", help="choose language, voice and task model in a window")
+    lv.add_argument("--controls-only", action="store_true",
+                    help="give the desktop model accessibility labels without screenshots (default on macOS and X11)")
+    lv.add_argument("--english-brain", action="store_true",
+                    help="use English task briefs and translate replies back (select an Indian --language)")
     lv.add_argument("--provider", help="vendor:model, e.g. anthropic:claude-haiku-5-5")
     lv.add_argument("--reasoning", choices=REASONING_LEVELS, help=REASONING_HELP)
     lv.add_argument("--speed", choices=SPEEDS, help=SPEED_HELP)
+    lv.add_argument("--action-speed", choices=("auto", "careful", "normal", "quick"), default="auto",
+                    help="adjust pointer and typing pace separately from the model")
     lv_tr = lv.add_mutually_exclusive_group()
     lv_tr.add_argument("--translate", help=TRANSLATE_HELP)
     lv_tr.add_argument("--no-translate", action="store_true", help=NO_TRANSLATE_HELP)
@@ -654,7 +680,9 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--camera", action="store_true", default=None, help=CAMERA_HELP)
     lv.add_argument("--always-listen", action="store_true", default=None,
                     help="keep the microphone open between tasks, so you just speak instead of clicking first; "
-                         "nothing is sent until a whole spoken task is heard (right-click the butterfly to turn it off)")
+                         "audio stays local until the task ends unless --stream-input is enabled")
+    lv.add_argument("--stream-input", action="store_true",
+                    help="send microphone audio to the talker during speech, before the end of a request")
     lv.add_argument("--instructions-file", help=INSTRUCTIONS_HELP)
     lv.add_argument("--show-in-recordings", action="store_true", default=None, help="let the Flitli overlay appear in screen recordings; it stays out of the model's own screenshots")
     lv.add_argument("--dry-run", action="store_true", help="plan and highlight screen steps without clicking or typing")

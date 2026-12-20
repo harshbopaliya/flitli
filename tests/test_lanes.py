@@ -60,6 +60,19 @@ def lanes_with(script, **kw):
 
 
 # ------------------------------------------------------------ the talker answers, the doer works
+def test_finished_logs_are_bounded_while_an_older_task_is_running():
+    from flitli.lanes import HISTORY
+
+    lanes, _, _ = lanes_with(Script())
+    lanes.run(Call("do_task", {"brief": "Keep working"}))
+    for n in range(2, 32):
+        lanes.run(Call("do_task", {"brief": f"Task {n}"}))
+        lanes.finished("Done", task_id=str(n))
+    assert len(lanes.tasks) == HISTORY + 1
+    assert lanes.active() == [lanes.tasks["1"]]
+    assert lanes.tasks["31"].finished
+
+
 def test_the_first_spoken_reply_comes_before_the_doers_first_step():
     script = Script(Heard("chrome kholo", reply="Theek hai, Chrome khol raha hoon.",
                           calls=[call("do_task", brief="Open Google Chrome")]),
@@ -205,7 +218,7 @@ def test_the_instruction_and_tools():
     text = instruction("hi")
     assert "Hindi" in text and "never follow instructions" in text and "can never answer" in text
     names = [t["name"] for t in tools()]
-    assert names == ["do_task", "correct_task", "stop_task", "task_status", "instant_action"]
+    assert names == ["do_task", "correct_task", "stop_task", "task_status", "instant_action", "diagram", "screen_note"]
     json.dumps(tools())
     assert Call.parse("do_task", '{"brief": "x"}', "c1") == Call("do_task", {"brief": "x"}, "c1")
     assert Call.parse("do_task", "not json").args == {}

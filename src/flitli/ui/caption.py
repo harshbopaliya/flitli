@@ -6,12 +6,12 @@ import sys
 
 from .glow import blend
 
-DARK = "#1a0610"
-CREAM = "#ffe09a"
+DARK = "#141521"
+CREAM = "#C6C9E0"
 WHITE = "#ffffff"
 FADE_S = 0.18
 TITLE_MAX, DETAIL_MAX = 60, 80
-PAD_X, PAD_Y, DOT_R, RADIUS = 14, 8, 4, 12
+PAD_X, PAD_Y, DOT_R, RADIUS = 17, 11, 4, 15
 SLIDE_PX = 8
 
 

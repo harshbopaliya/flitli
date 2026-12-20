@@ -1,0 +1,16 @@
+{
+  "language": "sat",
+  "name": "Santali",
+  "reviewed": false,
+  "actions": {
+    "zoom_in": [
+      "ᱡᱩᱢ ᱤᱱ"
+    ],
+    "zoom_out": [
+      "ᱡᱩᱢ ᱟᱣᱴ"
+    ],
+    "maximize": [
+      "ᱯᱷᱩᱞ ᱥᱠᱨᱤᱱ"
+    ]
+  }
+}

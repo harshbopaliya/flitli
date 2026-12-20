@@ -28,5 +28,5 @@ class Sarvam(OpenAIChat):
 
     def payload(self, messages: list[Message], max_tokens: int, step: int | None = None) -> dict:
         body = super().payload(messages, max_tokens, step)
-        body.pop("stream_options")
+        body.pop("stream_options", None)
         return body

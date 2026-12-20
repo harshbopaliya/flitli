@@ -1,0 +1,16 @@
+{
+  "language": "kn",
+  "name": "Kannada",
+  "reviewed": false,
+  "actions": {
+    "zoom_in": [
+      "ಜೂಮ್ ಇನ್"
+    ],
+    "zoom_out": [
+      "ಜೂಮ್ ಔಟ್"
+    ],
+    "maximize": [
+      "ಫುಲ್ ಸ್ಕ್ರೀನ್"
+    ]
+  }
+}

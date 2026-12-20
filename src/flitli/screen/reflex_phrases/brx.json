@@ -1,0 +1,16 @@
+{
+  "language": "brx",
+  "name": "Bodo",
+  "reviewed": false,
+  "actions": {
+    "zoom_in": [
+      "जुम इन"
+    ],
+    "zoom_out": [
+      "जुम आउट"
+    ],
+    "maximize": [
+      "फुल स्क्रिन"
+    ]
+  }
+}

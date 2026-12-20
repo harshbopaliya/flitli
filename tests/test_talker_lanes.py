@@ -131,6 +131,90 @@ def test_merge_keeps_the_text_so_far():
     assert merge("abc", "") == "abc" and merge("abc def", "def") == "abc def"
 
 
+def test_flush_shortens_an_already_pending_read():
+    sock = Socket([(1, "open notes")])
+    stt = SarvamStreamSTT("key", connect=connect_to(sock), quiet_s=0.03)
+
+    async def go():
+        return await asyncio.wait_for(stt.stream(bytes(16000)), 1)
+
+    assert asyncio.run(go()).text == "open notes"
+
+
+def test_gujarati_english_bridge_and_history(monkeypatch):
+    from flitli.ui.setup import validate_bridge
+    from flitli.voice import translate
+
+    monkeypatch.setenv("SARVAM_API_KEY", "test")
+    monkeypatch.setattr(translate, "translate", lambda text, lang, *args: "ખોલું છું")
+    cfg = load(provider="ollama:qwen3", language="gu", talker="sarvam", english_brain=True)
+    validate_bridge(cfg)
+    talker = make_talker(cfg)
+    assert talker.stt.mode == "translate"
+    sock = Socket([(1, "Open notes.txt")])
+    sock.language = "gu-IN"
+    talker.stt.connect = connect_to(sock)
+    talker.stt.quiet_s = 0.02
+    talker.model = Fake(replies=['{"say":"Opening notes.txt","calls":[{"name":"do_task","args":{"brief":"Open notes.txt"}}]}'])
+
+    async def go():
+        await talker.open()
+        for n in range(100):
+            await talker.note(f"step {n}")
+        return await talker.hear(bytes(6400))
+
+    heard = asyncio.run(go())
+    assert heard.reply == "ખોલું છું (notes.txt)"
+    assert heard.calls[0].args["brief"] == "Open notes.txt"
+    assert len(talker.history) <= talker.history_limit + 1
+    assert talker.history[0].role == "system"
+    assert talker.history[-2].content == "Open notes.txt"
+
+
+def test_bridge_for_all_indian_languages(monkeypatch):
+    from flitli.ui.setup import validate_bridge
+    from flitli.voice.translate import Replies
+
+    monkeypatch.setenv("SARVAM_API_KEY", "test")
+    for lang in languages.INDIAN:
+        cfg = load(provider="fake", language=lang, english_brain=True)
+        validate_bridge(cfg)
+        assert Replies(lang, cfg).model_language == "en"
+    with pytest.raises(ConfigError):
+        validate_bridge(load(provider="fake", language="auto", english_brain=True))
+
+
+def test_translation_starts_before_tool_arguments_finish():
+    import threading
+
+    started = threading.Event()
+    lines = []
+
+    class Translator:
+        def text(self, line):
+            lines.append(line)
+            started.set()
+            return "ખોલું છું"
+
+    class Model:
+        async def stream(self, messages, max_tokens):
+            yield '{"say":"Opening, '
+            assert not started.is_set()
+            yield 'one moment",'
+            assert await asyncio.to_thread(started.wait, 2)
+            yield '"calls":[{"name":"do_task","args":{"brief":"Open Notes"}}]}'
+
+    async def go():
+        talker = SarvamTalker(Model(), None, "gu")
+        talker.bridge = Translator()
+        await talker.open()
+        return await talker.say("Open Notes")
+
+    heard = asyncio.run(go())
+    assert lines == ["Opening, one moment"]
+    assert heard.reply == "ખોલું છું" and heard.calls[0].args == {"brief": "Open Notes"}
+
+
 def test_sarvam_streaming_shows_partials_and_returns_the_final_transcript():
     sock = Socket([(3, "குரோம்"), (8, "குரோம் திற"), (99, "குரோம் திற, கூகிள் தேடு")])
     stt = SarvamStreamSTT("key", language="ta", connect=connect_to(sock), quiet_s=0.2)

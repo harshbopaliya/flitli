@@ -1,0 +1,16 @@
+{
+  "language": "ks",
+  "name": "Kashmiri",
+  "reviewed": false,
+  "actions": {
+    "zoom_in": [
+      "زوم اِن"
+    ],
+    "zoom_out": [
+      "زوم آؤٹ"
+    ],
+    "maximize": [
+      "فُل سکرین"
+    ]
+  }
+}

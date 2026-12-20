@@ -1,0 +1,16 @@
+{
+  "language": "ml",
+  "name": "Malayalam",
+  "reviewed": false,
+  "actions": {
+    "zoom_in": [
+      "സൂം ഇൻ"
+    ],
+    "zoom_out": [
+      "സൂം ഔട്ട്"
+    ],
+    "maximize": [
+      "ഫുൾ സ്ക്രീൻ"
+    ]
+  }
+}

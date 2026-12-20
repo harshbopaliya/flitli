@@ -27,7 +27,7 @@ from .. import languages
 from ..config import Config, ConfigError
 from ..config import TRANSLATE_VENDORS, split_spec
 from ..constants import SARVAM_TRANSLATE_MODEL, TRANSLATE_MODELS, TRANSLATE_REPLIES
-from ..llm.base import USER_AGENT, Message, error_message
+from ..llm.base import Message, error_message
 from . import usage
 
 MAX_CHARS = 2000
@@ -47,19 +47,16 @@ def translate(text: str, language: str, api_key: str | None, base_url: str, clie
     """English `text` in `language`."""
     if not api_key:
         raise TranslateError("no Sarvam key (set SARVAM_API_KEY)")
-    own = client is None
-    client = client or httpx.Client(headers={"user-agent": USER_AGENT}, timeout=TIMEOUT_S)
+    from .tts import _speech_client
+
+    client = client or _speech_client()
     usage.add_translate_chars(len(text[:MAX_CHARS]), "sarvam")
-    try:
-        resp = client.post(
-            f"{base_url}/translate",
-            headers={"api-subscription-key": api_key},
-            json={"input": text[:MAX_CHARS], "source_language_code": "en-IN",
-                  "target_language_code": languages.to_sarvam(language), "model": model, "mode": "formal"},
-        )
-    finally:
-        if own:
-            client.close()
+    resp = client.post(
+        f"{base_url}/translate", timeout=TIMEOUT_S,
+        headers={"api-subscription-key": api_key},
+        json={"input": text[:MAX_CHARS], "source_language_code": "en-IN",
+              "target_language_code": languages.to_sarvam(language), "model": model, "mode": "formal"},
+    )
     if resp.status_code >= 400:
         raise TranslateError(error_message(resp.status_code, resp.content))
     out = (resp.json().get("translated_text") or "").strip()
@@ -164,7 +161,9 @@ class Replies:
     def __init__(self, language: str, config: Config, client: httpx.Client | None = None,
                  translator: Callable[[str, str], str] | None = None) -> None:
         self.language = language
-        wanted = language in TRANSLATE_REPLIES and config.translate != "no"
+        wanted = config.translate != "no" and (
+            language in TRANSLATE_REPLIES or (config.english_brain and language in languages.INDIAN)
+        )
         self.translator = (translator or pick_translator(config, language, client)) if wanted else None
         self.model_language = "en" if self.translator else language
         self._done: dict[str, str] = {}
@@ -176,6 +175,8 @@ class Replies:
         if reply not in self._done:
             try:
                 self._done[reply] = keep_exact(reply, self.translator(reply, self.language))
+                if len(self._done) > 32:
+                    self._done.pop(next(iter(self._done)))
             except Exception:  # a reply in English is better than a failed task
                 return reply
         return self._done[reply]

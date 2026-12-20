@@ -17,6 +17,8 @@
 
 <p align="center">English · <a href="README.hi.md">हिन्दी</a></p>
 
+**[Live voice setup and measured latency](VOICE.md)** covers streaming speech, Gujarati-to-English tasks, model discovery, optional local voices for 22 Indian languages plus English, and costs.
+
 Flitli is an open-source voice agent for your computer. Say what you want in Hindi, Tamil, Bengali, Hinglish or any of the 22 scheduled Indian languages, or in English, and it does the task: makes the file, sorts the photos, converts the document, fills the web form. Then it tells you what it did, in your language.
 
 It is built for people who are not technical. They never see a terminal, a command or a model name. Under the hood Flitli works through the command line and the browser's text wherever it can, because that is faster and far cheaper than reading screenshots.
@@ -43,6 +45,48 @@ It works with any AI model: Claude (the default, `claude-haiku-5-5`, the fastest
 | Always listening between tasks: just speak, no click (`flitli live --always-listen`) | preview |
 | Answers within a second while it works, on every talker (Skydive speed) | [on the roadmap](ROADMAP.md) |
 | One-line install on Windows ([below](#install-on-windows)); signed one-click installers | preview; signing [on the roadmap](https://github.com/harshbopaliya/flitli/issues/5) |
+
+## Live voice setup
+
+Run `flitli live --setup` to pick a language, voice service, speed and task model for this session. You can type an exact model ID in the model field. Turn on listening between tasks only if you want the microphone to stay open. Click the butterfly to speak, or right-click it to type a task.
+
+For example, with a Sarvam key and an installed Ollama model:
+
+```powershell
+flitli live --language gu --voice-layer sarvam --talker sarvam --provider ollama:qwen3 --english-brain --speed fast --stream-input --controls-only
+```
+
+Try “ડાઉનલોડ્સ ફોલ્ડર ખોલો”. In English task mode, Sarvam translates speech into English and translates the talker's and agent's English replies back into Gujarati. The model must follow Flitli's JSON tool instructions. Gemini Live and OpenAI Live can instead speak directly and send English task briefs to the agent. Choose a fixed Indian language for this mode. Use `--translate sarvam`, `--translate gemini` or `--translate openai` to override the default reply translator. Without English task mode, multilingual models can answer directly in Gujarati, avoiding an extra translation call.
+
+Translation can change names. Check the exact paths and actions before approving changes. Unsupported voices use captions. A local task model still sends speech to the voice service and text to any cloud translator. With `--stream-input`, speech is sent during recording. With `--controls-only`, the desktop model receives accessible labels without screenshots. Use `--no-screen` to disable the screen agent.
+
+## Desktop controls and live explanations
+
+The top-center bar opens at launch unless hands-free listening is enabled. Drag the Flitli grip to move it. Enter submits, Shift+Enter adds a line, and Escape minimizes with your draft intact. Right-click the butterfly and choose **Type a task** to reopen it. During a foreground task the editor requests a pause and sends a correction to the next agent step. An action already running can finish. The Voice button starts recording and unmutes the mic.
+
+| Try in the bar | Result |
+|---|---|
+| `/note આજે સાંજે ૫ વાગ્યે મીટિંગ છે` | Display a movable, selectable local note without a model call. |
+| `/guide Where is the Save button?` | Ask the screen model to locate it. The dedicated guide route rejects clicks, keys and typing. Windows draws a ring. Other desktops show instructions. |
+| `/clear` | Clear the note, ring and diagram locally. |
+| “Write three ideas on screen in Gujarati, white on navy” | A live talker can use the screen note tool. Color and font size can be changed in follow-ups. |
+
+Use `flitli live --speed fast --action-speed careful` for faster model selection with slower pointer and typing. Action speeds are `auto`, `careful`, `normal` and `quick`. For instructions without edits use the explicit `/guide` prefix. Ordinary requests are interpreted by the talker and can perform actions. See [architecture comparison](SKYDIVE-COMPARISON.md).
+
+Install the optional desktop dependencies with `python -m pip install -e ".[voice,screen]"`. Start with `flitli live --setup`. Right-click the butterfly to mute input without stopping a task. A red dot means muted. This is a software mute; a running task can still hold the audio device open. Speech already sent cannot be recalled.
+
+Ask “Explain DNS in a diagram”, then “Make that simpler” or “Clear the diagram”. Live talkers can show up to six connected labels. The panel also has a close button. This is a flow diagram, not a freehand drawing surface.
+
+| Desktop | Available paths | Requirements and limits |
+|---|---|---|
+| Windows | UI Automation, guarded screenshots, pointer overlay, window management | Use the screen extra. Some elevated apps block control. |
+| macOS (experimental) | System Events accessibility labels, keyboard and pointer, compact captions, zoom, minimize, snap, tile, move across displays | Allow Accessibility and Automation for the launching app and microphone access for voice. Tiling uses standard windows of the foreground app. |
+| Linux X11 (experimental) | AT-SPI controls, keyboard and pointer, compact captions, zoom, snap, tile, move across displays | Install the distribution's PyAT-SPI bindings, Tk, PortAudio, wmctrl and xprop. On Debian/Ubuntu use `python3-pyatspi python3-tk libportaudio2 wmctrl x11-utils` and a system Python venv created with `--system-site-packages`. Enable desktop accessibility. |
+| Linux Wayland | Voice, shell and browser tools where installed | Native input and window placement are disabled. |
+
+The experimental agents send the selected model accessibility labels for the foreground window. They stop on a private or unreadable window and do not send desktop screenshots. Apps with custom canvases, games and image editors can lack accessible controls. Use the CLI or browser tools when available. Test with a disposable document before using real work.
+
+See [Phase 1 demo coverage](PHASE1.md) for checks and remaining gaps.
 
 ## Install on Windows
 
@@ -223,7 +267,7 @@ The model writes one action per line (`run`, `app`, `browser`, `find`, `tree`, `
 
 **Every monitor, watched.** The screenshot the model clicks on is of the monitor the front window is on, so a window on a second screen (also one left of or above the main screen) is seen and clicked right. When a picture is sent, the other monitors that changed since the model last saw them go along as smaller pictures, for context; monitors that did not change are not sent again, and a monitor with a private app on it is never sent. When the front window turns up on another monitor, the model and the live talker are told ("the front window is now on monitor 2"). `FLITLI_TIMING=1` prints the picture bytes sent.
 
-**Window moves are instant, on every monitor.** On Windows, plain asks about windows and settings run at once, with no model call: full screen, minimize, back to normal, left or right half, two to four windows side by side, move the front window to the next, other, left, right, centre or a numbered monitor, switch to an app that is already open, zoom in and out, volume, mute, brightness on laptops, and dark or light mode. Monitors left of or above the main one and screens at 125% or 150% work too: a moved window keeps the same share of the screen. You can say them in English, Hinglish, Hindi or Gujarati ("4 windows banao", "isko dusri screen pe le jao", "awaaz kam karo", "બીજી સ્ક્રીન પર લઈ જાઓ"). The phrases are in one file per language in `src/flitli/screen/reflex_phrases/`, so adding a language is adding a file; see the top of `src/flitli/screen/reflex.py` for the format. None of them closes, deletes, types or sends anything. macOS and Linux will follow.
+**Window moves are instant, on every monitor.** On Windows, plain asks about windows and settings run at once, with no model call: full screen, minimize, back to normal, left or right half, two to four windows side by side, move the front window to the next, other, left, right, centre or a numbered monitor, switch to an app that is already open, zoom in and out, volume, mute, brightness on laptops, and dark or light mode. Monitors left of or above the main one and screens at 125% or 150% work too: a moved window keeps the same share of the screen. You can say them in English, Hinglish, Hindi or Gujarati ("4 windows banao", "isko dusri screen pe le jao", "awaaz kam karo", "બીજી સ્ક્રીન પર લઈ જાઓ"). The phrases are in one file per language in `src/flitli/screen/reflex_phrases/`, so adding a language is adding a file; see the top of `src/flitli/screen/reflex.py` for the format. None of them closes, deletes, types or sends anything. See the desktop table above for the subset available on macOS and X11.
 
 **It knows your folders.** An index of your Desktop, Documents, Downloads and other common folders is saved in `~/.flitli/filetree.json` with file sizes, types and modification times, and updated incrementally when folders change or after an hour, so "my resume" or "photos from yesterday" is one lookup. The index stays on your computer; only matching paths go to the model.
 

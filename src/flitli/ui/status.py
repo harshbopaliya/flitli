@@ -11,9 +11,9 @@ import tkinter as tk
 
 from ..runstate import PAUSED, RUNNING, STOPPING, pill_text
 
-DARK = "#1a0610"
-CREAM = "#ffe09a"
-PINK = "#ff4f9a"
+DARK = "#141521"
+CREAM = "#91F1D1"
+PINK = "#514D75"
 GAP = 8  # between the pill and the butterfly
 
 
@@ -23,15 +23,17 @@ class StatusPill:  # pragma: no cover - a window
         self.win = tk.Toplevel(root)
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
-        self.win.configure(bg=DARK)
+        self.win.configure(bg=DARK, padx=5, pady=5, highlightbackground="#41425B", highlightthickness=1)
         font = ("Nirmala UI", 9, "bold") if sys.platform == "win32" else ("Noto Sans", 9, "bold")
         self.label = tk.Label(self.win, text="", fg=CREAM, bg=DARK, font=font, padx=10, pady=4)
         self.label.pack(side="left")
         style = dict(fg="white", bg=DARK, activebackground=PINK, activeforeground="white", bd=0,
                      relief="flat", font=font, padx=8, pady=2, cursor="hand2")
         self.pause = tk.Button(self.win, text="Pause", command=on_pause, **style)
+        self.pause.configure(bg="#30324A")
         self.pause.pack(side="left", padx=(0, 4), pady=3)
         self.stop = tk.Button(self.win, text="Stop", command=on_stop, **style)
+        self.stop.configure(bg="#502438", fg="#FFD5DC", activebackground="#A52F50")
         self.stop.pack(side="left", padx=(0, 6), pady=3)
         self.shown = False
         self.win.withdraw()
@@ -51,7 +53,8 @@ class StatusPill:  # pragma: no cover - a window
         self.win.update_idletasks()
         w, h = self.win.winfo_reqwidth(), self.win.winfo_reqheight()
         x, y, size = anchor
-        self.win.geometry(f"+{max(0, x + size - w)}+{max(0, y - h - GAP)}")
+        top = y - h - GAP if y >= h + GAP else y + size + GAP
+        self.win.geometry(f"+{max(0, x + size - w)}+{top}")
         if not self.shown:
             self.win.deiconify()
             self.win.lift()

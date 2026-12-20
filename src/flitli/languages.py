@@ -1,7 +1,8 @@
 """Languages Flitli understands, and the codes each service uses for them.
 
 Codes inside Flitli are ISO 639 codes ("hi", "ta", "kok"). Sarvam uses
-BCP-47 codes with the region ("hi-IN"), and writes Odia as "od-IN"."""
+BCP-47 codes with the region ("hi-IN"). Legacy endpoints use "od-IN"
+for Odia while the realtime endpoint uses "or-IN"."""
 
 from __future__ import annotations
 
@@ -29,6 +30,14 @@ INDIAN: dict[str, str] = {
     "ta": "Tamil",
     "te": "Telugu",
     "ur": "Urdu",
+}
+
+NATIVE_NAMES = {
+    "as": "অসমীয়া", "bn": "বাংলা", "brx": "बड़ो", "doi": "डोगरी", "gu": "ગુજરાતી",
+    "hi": "हिन्दी", "kn": "ಕನ್ನಡ", "ks": "کٲشُر", "kok": "कोंकणी", "mai": "मैथिली",
+    "ml": "മലയാളം", "mni": "ꯃꯤꯇꯩꯂꯣꯟ", "mr": "मराठी", "ne": "नेपाली", "or": "ଓଡ଼ିଆ",
+    "pa": "ਪੰਜਾਬੀ", "sa": "संस्कृतम्", "sat": "ᱥᱟᱱᱛᱟᱲᱤ", "sd": "سنڌي",
+    "ta": "தமிழ்", "te": "తెలుగు", "ur": "اردو",
 }
 
 OTHER: dict[str, str] = {
@@ -60,7 +69,7 @@ def normalize(code: str | None) -> str:
     if raw in AUTO:
         return ""
     for iso, name in ALL.items():
-        if raw == name.lower():
+        if raw == name.lower() or raw == NATIVE_NAMES.get(iso):
             return iso
     base = raw.split("-")[0]
     if base == "od":
@@ -135,6 +144,8 @@ YES_WORDS = {
     "అవును", "avunu", "ಹೌದು", "houdu", "അതെ", "athe", "hoy", "hya", "ہاں",
 }
 NO_WORDS = {
+    "don't", "dont", "not", "never", "cancel", "stop", "wait", "but", "except",
+    "નહિ", "નહી", "ન", "રોકો", "રહેવા", "પણ", "રદ", "થોભો", "रुको", "रद्द", "लेकिन", "परंतु",
     "n", "no", "nope", "nahi", "nahin", "na", "mat", "नहीं", "नही", "ना", "मत", "ના", "નહીં", "ਨਹੀਂ", "না",
     "ନା", "இல்லை", "illa", "illai", "కాదు", "వద్దు", "ಬೇಡ", "ಇಲ್ಲ", "വേണ്ട", "ഇല്ല", "nako", "नको", "نہیں",
 }
@@ -142,5 +153,5 @@ NO_WORDS = {
 
 def is_yes(text: str) -> bool:
     """True when the answer says yes and nothing in it says no."""
-    words = {w.strip(".,!?।\"'") for w in text.lower().split()}
+    words = {w.strip(".,!?।॥،۔؟\"'") for w in text.lower().replace("’", "'").split()}
     return bool(words & YES_WORDS) and not words & NO_WORDS

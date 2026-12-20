@@ -60,12 +60,17 @@ WAIT_S = 30.0  # longest wait for the session to understand one thing said
 STOP_WORDS = frozenset({
     "ruko", "ruk", "ruko ruko", "bas", "stop", "रुको", "रुक", "बस", "स्टॉप",
     "રુકો", "રોકો", "બસ", "સ્ટોપ", "थांबा", "থামো", "ஸ்டாப்",
+    "થોભો", "બંધ", "थांब", "रोकिए", "रोक्नुहोस्", "थांबय", "रुक्को",
+    "থামুন", "ৰওক", "ਰੁਕੋ", "ਰੋਕੋ", "ରୁହ", "ଅଟକ",
+    "నిలిపివేయి", "ఆపు", "ఆగు", "ನಿಲ್ಲಿಸಿ", "ನಿಲ್ಲು", "നിർത്തൂ", "നിർത്തുക",
+    "நிறுத்து", "நிறுத்துங்கள்", "رکو", "روکو", "بس", "اسٹاپ", "اسٽاپ",
+    "স্টপ", "സ്റ്റോപ്പ്", "ಸ್ಟಾಪ್", "స్టాప్", "ଷ୍ଟପ୍", "ਸਟਾਪ", "ꯁ꯭ꯇꯣꯞ", "ᱥᱴᱚᱯ",
 })
 
 
 def _words(text: str) -> list[str]:
     # split on spaces and punctuation only: Indian scripts' vowel signs are not word characters
-    return [w for w in re.split(r"[\s.,!?;:।॥\"'“”‘’()…-]+", (text or "").lower()) if w]
+    return [w for w in re.split(r"[\s.,!?;:।॥،۔؟\"'“”‘’()…-]+", (text or "").lower()) if w]
 
 
 def is_stop(text: str) -> bool:
@@ -83,6 +88,9 @@ class Heard:
     reply: str = ""  # the session model's answer; "OK" when it was not a question
     calls: list = field(default_factory=list)  # a talker's tool calls (lanes.Call), #125
     audio: object = None  # the talker's own spoken reply (reply_audio.ReplyAudio), #168; None: none came
+    transcript_at: float = field(default=0.0, compare=False)
+    first_token_at: float = field(default=0.0, compare=False)
+    deferred: bool = False  # try an exact local action before asking for a reply
 
 
 def kind(heard: Heard) -> str:
@@ -277,9 +285,27 @@ class Link:
         self._state = threading.Lock()
         self._loop = asyncio.new_event_loop()
         self._serial: asyncio.Lock | None = None
-        self._runner = threading.Thread(target=self._loop.run_forever, daemon=True)
+        self._runner = threading.Thread(target=self._run_loop, daemon=True)
         self._runner.start()
         self._ended = False
+
+    def _run_loop(self):
+        from ..llm.base import close_shared_client
+
+        loop = self._loop
+        try:
+            loop.run_forever()
+        finally:
+            try:
+                pending = asyncio.all_tasks(loop)
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+                loop.run_until_complete(loop.shutdown_asyncgens())
+                loop.run_until_complete(close_shared_client())
+            finally:
+                loop.close()
 
     # ------------------------------------------------------------ the session
     @property
@@ -299,6 +325,9 @@ class Link:
                 return await fn(session)
 
         future = asyncio.run_coroutine_threadsafe(job(), self._loop)
+        # Completed futures can hold entire audio replies. Keep only pending work.
+        self._jobs[:] = [job for job in self._jobs if not job.done()]
+        self._hears[:] = [job for job in self._hears if not job.done()]
         self._jobs.append(future)
         if hearing:
             self._hears.append(future)
@@ -413,11 +442,22 @@ class Link:
                 raise s.open_error
             before = s.seconds
             try:
-                return await s.hear(pcm, rate)
+                if hasattr(pcm, "__aiter__"):
+                    try:
+                        return await s.hear_stream(pcm)
+                    except BaseException:
+                        # Never append a new turn to an abandoned input buffer.
+                        with self._state:
+                            if self.session is s:
+                                self.session = None
+                        await s.close()
+                        raise
+                foreground = getattr(s, "hear_foreground", None)
+                return await (foreground or s.hear)(pcm, rate)
             finally:
                 self._count(s, before, sid)
 
-        heard = self._submit(hear, session, hearing=True).result(WAIT_S + 30)
+        heard = self._submit(hear, session, hearing=True).result(WAIT_S + (65 if hasattr(pcm, "__aiter__") else 30))
         self._last = self.clock()
         return heard
 
@@ -453,6 +493,16 @@ class Link:
     def feed(self, pcm: bytes) -> None:
         """Microphone audio while the task runs."""
         if self._ended:
+            return
+        from .mic import muted
+
+        if muted.is_set():
+            if self._speaking:
+                self._speaking = False
+                self.lock.release()
+            if self._buf:
+                self._reset()
+            self._tidy()
             return
         if self.busy() and not self._speaking:  # flitli is talking or asking: not a correction
             self._reset()
@@ -498,6 +548,7 @@ class Link:
 
         future = self._submit(hear, session, hearing=True)
         thread = threading.Thread(target=self._understood, args=(future,), daemon=True)
+        self._threads[:] = [t for t in self._threads if t.is_alive()]
         self._threads.append(thread)
         thread.start()
 

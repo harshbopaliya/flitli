@@ -1,0 +1,16 @@
+{
+  "language": "te",
+  "name": "Telugu",
+  "reviewed": false,
+  "actions": {
+    "zoom_in": [
+      "జూమ్ ఇన్"
+    ],
+    "zoom_out": [
+      "జూమ్ అవుట్"
+    ],
+    "maximize": [
+      "ఫుల్ స్క్రీన్"
+    ]
+  }
+}

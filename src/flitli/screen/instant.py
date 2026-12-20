@@ -221,6 +221,29 @@ def do(action: str, target: str | None = None, desk: Desktop | None = None) -> R
     """Plan and run an instant action. Never raises for "can't do it here":
     the Result says so, and the caller hands the task to the agent instead."""
     t0 = time.perf_counter()
+    if desk is None and sys.platform != "win32":
+        from .portable import Input
+
+        if action in {"tile", "snap_left", "snap_right", "move_to_screen"}:
+            import subprocess
+            from .layout import current
+
+            try:
+                return do(action, target, current())
+            except (ImportError, OSError, RuntimeError, ValueError, NotNow, subprocess.SubprocessError):
+                return Result(False, "Could not arrange windows. Check desktop permissions and window tools.")
+
+        keys = dict(ZOOM_KEYS)
+        if sys.platform == "darwin":
+            keys = {name: key.replace("ctrl+", "cmd+") for name, key in keys.items()}
+            keys["minimize"] = "cmd+m"
+        if action not in keys:
+            return Result(False, "No native shortcut here. Use do_task instead.")
+        try:
+            Input().press(keys[action])
+        except (ImportError, RuntimeError, ValueError) as exc:
+            return Result(False, str(exc))
+        return Result(True, f"Sent {keys[action]}", ms=(time.perf_counter() - t0) * 1000)
     if desk is None:
         try:
             desk = WindowsDesktop()

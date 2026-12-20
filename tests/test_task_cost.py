@@ -22,11 +22,22 @@ from flitli.voice import tts, usage
 from flitli.voice.usage import VoiceUsage
 
 
+def test_talker_charges_are_separate_and_missing_usage_is_visible():
+    task = Outcome()
+    name = "sarvam:sarvam-105b"
+    task.add_voice_usage(VoiceUsage(talker_calls=[(name, 1000, 500, 0)]))
+    assert task.cost_inr == pytest.approx(cost_inr(name, 1000, 500))
+    assert "talker" in cost_breakdown(task)
+    task.add_voice_usage(VoiceUsage(talker_calls=[(name, 0, 0, 0)]))
+    assert task.cost_inr is None
+    assert "talker" in task.cost_missing
+
+
 # --------------------------------------------------------------- speech pricing
 def test_speech_part_pricing():
-    # Sarvam is priced natively in INR: STT ₹0.49/min, TTS and translate ₹2.00/1k chars.
+    # Default Bulbul v3 is ₹3/1k, separate from translation at ₹2/1k.
     assert stt_cost_inr("sarvam", 120) == pytest.approx(2 * 0.49)  # two minutes
-    assert tts_cost_inr("sarvam", 5000) == pytest.approx(5 * 2.00)
+    assert tts_cost_inr("sarvam", 5000) == pytest.approx(5 * 3.00)
     assert translate_cost_inr("sarvam", 3000) == pytest.approx(3 * 2.00)
     # Free vendors cost nothing; vendors with no known price return None, never 0.
     assert stt_cost_inr("fake", 120) == 0.0

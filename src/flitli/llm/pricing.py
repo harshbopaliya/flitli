@@ -76,9 +76,9 @@ class SpeechPrice:
     currency: str = "INR"
 
 
-# Sarvam AI pay-as-you-go. An estimate. Checked 2026-12-19 from https://www.sarvam.ai/api-pricing
+# Sarvam AI pay-as-you-go, default Bulbul v3. Checked 2026-12-20 at https://www.sarvam.ai/api-pricing
 SPEECH_PRICES: dict[str, SpeechPrice] = {
-    "sarvam": SpeechPrice(stt_per_min=0.49, tts_per_k_chars=2.00, translate_per_k_chars=2.00),
+    "sarvam": SpeechPrice(stt_per_min=0.49, tts_per_k_chars=3.00, translate_per_k_chars=2.00),
 }
 
 
@@ -194,6 +194,7 @@ def cost_breakdown(outcome) -> str:
         ("translating", outcome.translate_cost_inr),
         ("screen", outcome.screen_cost_inr),
         ("voice session", getattr(outcome, "session_cost_inr", None)),
+        ("talker", getattr(outcome, "talker_cost_inr", None)),
     ]
     missing = set(getattr(outcome, "cost_missing", []))
     parts = [f"{name} {format_inr(cost)}" for name, cost in labels if name not in missing and cost]

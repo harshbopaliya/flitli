@@ -1,0 +1,16 @@
+{
+  "language": "ta",
+  "name": "Tamil",
+  "reviewed": false,
+  "actions": {
+    "zoom_in": [
+      "ஜூம் இன்"
+    ],
+    "zoom_out": [
+      "ஜூம் அவுட்"
+    ],
+    "maximize": [
+      "ஃபுல் ஸ்கிரீன்"
+    ]
+  }
+}

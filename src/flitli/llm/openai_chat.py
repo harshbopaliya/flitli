@@ -10,7 +10,7 @@ import hashlib
 import re
 from typing import AsyncIterator
 
-from .base import HTTPModel, Message, ModelError, b64, image_mime, origin
+from .base import HTTPModel, Message, ModelError, Usage, b64, image_mime, origin
 
 # What a server refused in a request (#80), so the next calls send what it takes:
 # (vendor, base_url, model) -> {"tokens": "max_tokens" | "max_completion_tokens", "temperature": False}
@@ -33,6 +33,9 @@ def learn(key: tuple, error: str) -> bool:
     if not any(word in low for word in _REFUSED):
         return False  # a value too large, say: sending another name won't help
     fix = _learned.setdefault(key, {})
+    if "stream_options" in low and fix.get("stream_options", True):
+        fix["stream_options"] = False
+        return True
     found = [(m.start(), name) for name in TOKEN_FIELDS for m in [re.search(rf"\b{name}\b", low)] if m]
     if found:
         if "tokens" in fix:  # already switched once: this server takes neither name
@@ -60,6 +63,43 @@ def _content(m: Message):
     return [{"type": "text", "text": m.content}] + [
         {"type": "image_url", "image_url": {"url": f"data:{image_mime(img)};base64,{b64(img)}"}} for img in m.images
     ]
+
+
+async def visible_content(chunks):
+    """Exclude leading reasoning blocks, including tags split across events.
+
+    Some local chat templates embed them in content instead of a separate
+    delta field. Never send reasoning to a tool parser or a speech service.
+    """
+    pending = ""
+    thinking = visible = False
+    start, end = "<think>", "</think>"
+    async for chunk in chunks:
+        if visible:
+            yield chunk
+            continue
+        pending += chunk
+        while pending:
+            if thinking:
+                _, found, tail = pending.partition(end)
+                if not found:
+                    pending = pending[-(len(end) - 1):]
+                    break
+                pending, thinking = tail, False
+                continue
+            head = pending.lstrip()
+            if head.startswith(start):
+                pending, thinking = head[len(start):], True
+                continue
+            if start.startswith(head):
+                break
+            visible = True
+            yield pending
+            pending = ""
+    if thinking:
+        raise ModelError("Model ended inside a reasoning block. Choose a non-thinking model or disable thinking.")
+    if pending:
+        yield pending
 
 
 class OpenAIChat(HTTPModel):
@@ -119,6 +159,8 @@ class OpenAIChat(HTTPModel):
         }
         if fix.get("temperature") is False:  # a model that only takes its default temperature
             del body["temperature"]
+        if fix.get("stream_options") is False:
+            del body["stream_options"]
         if self.prompt_cache and self.vendor == "openai" and self.base_url.startswith("https://api.openai.com/"):
             # OpenAI caches a repeated prompt start by itself (system prompt first,
             # byte-identical); the key sends calls with the same start to the same cache.
@@ -161,11 +203,12 @@ class OpenAIChat(HTTPModel):
         """The reply, streamed. A request field the server refuses (the token
         limit's name, a temperature) is fixed and the call sent again, before
         any word arrived, and remembered for the next calls (#80)."""
-        tries = 3  # at most one fix for the token limit's name and one for the temperature
+        tries = 4  # one fix each for token limit, temperature and usage reporting
+        self.usage = Usage()
         for attempt in range(1, tries + 1):
             started = False
             try:
-                async for text in self._stream_once(messages, max_tokens):
+                async for text in visible_content(self._stream_once(messages, max_tokens)):
                     started = True
                     yield text
                 return
@@ -181,8 +224,14 @@ class OpenAIChat(HTTPModel):
             if "error" in event:
                 err = event["error"]
                 raise ModelError(str(err.get("message", err)) if isinstance(err, dict) else str(err))
-            for choice in event.get("choices") or []:
-                text = (choice.get("delta") or {}).get("content")
+            for choice in (event.get("choices") or [])[:1]:
+                text = (choice.get("delta") or choice.get("message") or {}).get("content")
+                if isinstance(text, list):
+                    text = "".join(part["text"] for part in text if isinstance(part, dict)
+                                   and part.get("type") in ("text", "output_text")
+                                   and isinstance(part.get("text"), str))
+                if text and not isinstance(text, str):
+                    raise ModelError("Unexpected chat completion content")
                 if text:
                     yield text
             usage = event.get("usage")
