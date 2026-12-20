@@ -196,7 +196,7 @@ def _preview_delete(command: str, base: Path) -> str:
     verb = "clear" if "clear-content" in cleaned.lower() else "delete"
     if _has_dynamic_syntax(cleaned):
         return f"{verb} targets resolved at runtime (contains subexpression or variable; review carefully)"
-        tokens_low = {t.lower() for t in _split_tokens(cleaned)}
+    tokens_low = {t.lower() for t in _split_tokens(cleaned)}
 
     recursive_flags = {
         "-recurse",
@@ -209,7 +209,8 @@ def _preview_delete(command: str, base: Path) -> str:
         re.fullmatch(r"-[a-z]*r[a-z]*", token)
         for token in tokens_low
     ):
-        return f"{verb} files and subfolders recursively; read it fully"    args = _extract_delete_args(cleaned)
+        return f"{verb} files and subfolders recursively; read it fully"
+    args = _extract_delete_args(cleaned)
     found, missing, network = _resolve_targets(args, base)
     parts: list[str] = []
     if found:
@@ -282,7 +283,7 @@ def _preview_stop(command: str) -> str:
 def _preview_git(command: str) -> str:
     cleaned = _strip_unquoted_comment(command)
     low = cleaned.lower()
-        if "push" in low:
+    if "push" in low:
         tokens = _split_tokens(cleaned)
 
         rest = [
@@ -407,3 +408,4 @@ def run(command: str, cwd: str | Path | None = None, timeout_s: float = TIMEOUT_
         return ShellResult(command, 127, f"could not start the shell: {exc}")
     out = proc.stdout + (("\n" + proc.stderr) if proc.stderr.strip() else "")
     return ShellResult(command, proc.returncode, clip(out.strip()))
+    
