@@ -65,6 +65,16 @@ def arrow_points(x: float, y: float, scale: float = 1.0, shape=_ARROW) -> list[f
     return out
 
 
+def entry_spot(stage, x: float, y: float, inset: float = 40.0) -> tuple[float, float]:
+    """Where the pointer first appears before flying to (x, y): near the
+    bottom-right corner of the monitor that holds (x, y), so it never crosses
+    the other screens to get there."""
+    from ..screen.monitors import stage_area
+
+    left, top, w, h = stage_area(stage, x, y)
+    return left + w - inset, top + h - inset
+
+
 def text_width(text: str) -> int:
     """Rough pixel width of text in the small UI font (no Tk needed)."""
     return len(text) * CHAR_W
@@ -181,7 +191,7 @@ class AgentPointer:
         self._ensure_stage()
         self._land_t0 = None
         if self._pos is None:
-            start = (self.stage.left + self.stage.width - 40.0, self.stage.top + self.stage.height - 40.0)
+            start = entry_spot(self.stage, x, y)
             self._pos = start
             self._trail.clear()
         start = self._pos

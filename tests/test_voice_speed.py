@@ -41,9 +41,11 @@ def test_silence_wait_is_configurable(monkeypatch):
 
 def test_vad_reports_start_and_one_early_look_per_pause():
     vad = mic.Vad(early_s=0.3, early_max=2)
-    events = [vad.feed(lvl, t) for lvl, t in [(0.0, 0.0), (0.5, 0.1), (0.5, 0.2), (0.0, 0.3), (0.0, 0.6),
-                                              (0.0, 0.7), (0.5, 0.8), (0.0, 1.2), (0.5, 1.3), (0.0, 2.0)]]
-    assert events == ["", "start", "", "", "pause", "", "", "pause", "", ""]  # at most two looks
+    audio = quiet(0.3) + tone(0.4) + quiet(0.5) + tone(0.3) + quiet(0.5) + tone(0.3) + quiet(0.5)
+    block = RATE // 20 * 2  # 50 ms, as the microphone sends it
+    events = [vad.feed(audio[i : i + block]) for i in range(0, len(audio), block)]
+    assert [e for e in events if e] == ["start", "pause", "pause"]  # at most two looks
+    assert events.index("pause") == 19  # the block ending at 1.0 s: 0.3 s after the speech ended at 0.7 s
 
 
 def test_trailing_silence_and_speech():
@@ -167,7 +169,7 @@ def test_timing_line(tmp_path, monkeypatch, capsys):
 
 
 # ------------------------------------------------------------ bench
-def _skip() -> None:
+def _skip(*_args) -> None:
     raise bench.Skip("not here")
 
 
@@ -216,3 +218,41 @@ def test_doctor_speed_table(argv, monkeypatch, capsys):
     assert cli.main(argv) == 0
     out = capsys.readouterr().out
     assert "model reply" in out and " ms" in out and "one small model call" in out
+
+
+def test_doctor_speed_compares_models(monkeypatch, capsys):
+    from flitli.llm.fake import Fake
+
+    monkeypatch.setattr(bench, "read_elements", _skip)
+    monkeypatch.setattr(bench, "screenshot", _skip)
+    seen = []
+
+    class Counting(Fake):
+        async def stream(self, messages, max_tokens=1500):
+            self.usage.input_tokens, self.usage.output_tokens = 12, 1
+            yield "ok"
+
+    def fake_get_model(spec, cfg, client=None):
+        seen.append((spec, cfg.reasoning))
+        return Counting(model=spec.split(":", 1)[1])
+
+    monkeypatch.setattr("flitli.llm.get_model", fake_get_model)
+    argv = ["doctor", "--speed", "--provider", "fake:a", "--provider", "fake:b", "--reasoning", "off",
+            "--reasoning", "high", "--runs", "3"]
+    assert cli.main(argv) == 0
+    assert seen == [("fake:a", "off"), ("fake:a", "high"), ("fake:b", "off"), ("fake:b", "high")]
+    out = capsys.readouterr().out
+    assert "4 models" in out and "median of 3" in out and "Fastest to the first word" in out
+    assert "12 / 1" in out and "₹0.00" in out
+    assert cli.main([*argv, "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert [(m["spec"], m["reasoning"]) for m in data["models"]][:2] == [("fake:a", "off"), ("fake:a", "high")]
+    assert data["models"][0]["runs"] == 3 and data["models"][0]["first_word_ms"] is not None
+
+
+def test_doctor_speed_one_model_shows_tokens_and_cost(monkeypatch, capsys):
+    monkeypatch.setattr(bench, "read_elements", _skip)
+    monkeypatch.setattr(bench, "screenshot", _skip)
+    assert cli.main(["doctor", "--speed", "--provider", "fake", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["reasoning"] == "off" and out["cost_inr"] == 0.0 and out["input_tokens"] == 0

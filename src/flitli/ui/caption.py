@@ -20,6 +20,16 @@ def truncate(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+def with_badge(detail: str, badge: str) -> str:
+    """The caption's detail line with the small live-voice status after it."""
+    detail, badge = (detail or "").strip(), (badge or "").strip()
+    if not badge:
+        return detail
+    if not detail:
+        return f"● {badge}"
+    return f"{detail}  ·  ● {badge}"
+
+
 def format_step_list(steps: list[str], max_lines: int = 4) -> str:
     """Compact multi-line step list for the caption pill in dry-run mode."""
     if not steps:
@@ -31,18 +41,38 @@ def format_step_list(steps: list[str], max_lines: int = 4) -> str:
 
 
 def pill_box(x: float, y: float, w: float, h: float, stage_w: float, stage_h: float,
-             dx: float = 22, dy: float = 26) -> tuple[float, float]:
+             dx: float = 22, dy: float = 26, area: tuple[float, float, float, float] | None = None) -> tuple[float, float]:
     """Top-left of a w*h pill for a pointer at (x, y): right/below by default,
-    flipped left/up if it would leave the stage, then clamped inside it."""
+    flipped left/up if it would leave the area, then clamped inside it. The
+    area is (left, top, width, height) on the canvas, usually the monitor
+    under the pointer, so the pill never straddles two screens; the whole
+    stage when not given."""
+    al, at, aw, ah = area if area is not None else (0, 0, stage_w, stage_h)
     left = x + dx
-    if left + w > stage_w:
+    if left + w > al + aw:
         left = x - dx - w
     top = y + dy
-    if top + h > stage_h:
+    if top + h > at + ah:
         top = y - dy - h
-    left = max(0, min(left, stage_w - w))
-    top = max(0, min(top, stage_h - h))
+    left = max(al, min(left, al + aw - w))
+    top = max(at, min(top, at + ah - h))
     return left, top
+
+
+def dock_spot(stage, w: float, point: tuple[float, float] | None = None, margin: float = 28) -> tuple[float, float]:
+    """Canvas top-left of a w-wide pill docked at the top centre of the
+    monitor holding `point` (desktop pixels), or of the main monitor."""
+    from ..screen.monitors import stage_area
+
+    left, top, mw, _ = stage_area(stage, *(point or (None, None)))
+    return left - stage.left + (mw - w) / 2, top - stage.top + margin
+
+
+def _canvas_area(stage, x: float, y: float) -> tuple[float, float, float, float]:
+    from ..screen.monitors import stage_area
+
+    left, top, w, h = stage_area(stage, x, y)
+    return left - stage.left, top - stage.top, w, h
 
 
 def round_points(left: float, t: float, r: float, b: float, rad: float) -> list[float]:
@@ -64,6 +94,7 @@ class Caption:  # pragma: no cover - drawn on a canvas
         self.pending_fade = False
         self.docked = False
         self.last_point: tuple[float, float] | None = None
+        self.badge = ""  # the live voice session's status, shown after the detail (#48)
         self.bg = c.create_polygon(0, 0, 0, 0, 0, 0, smooth=True, fill=DARK, outline="", width=1, state="hidden")
         self.dot = c.create_oval(0, 0, 0, 0, fill=self.accent, outline="", state="hidden")
         self.title = c.create_text(0, 0, anchor="nw", text="", fill=WHITE, font=self.font_t, state="hidden")
@@ -76,6 +107,9 @@ class Caption:  # pragma: no cover - drawn on a canvas
         # shown before it is measured: Tk has no bbox for a hidden item
         c.itemconfigure(self.title, text=truncate(title, TITLE_MAX), state="normal")
         detail_text = detail if keep_newlines else truncate(detail, DETAIL_MAX)
+        if not keep_newlines:
+            detail_text = with_badge(detail_text, self.badge)
+        detail = detail_text
         c.itemconfigure(self.detail, text=detail_text, state="normal" if detail_text else "hidden")
         c.itemconfigure(self.dot, fill=accent)
         tb = c.bbox(self.title)
@@ -97,6 +131,10 @@ class Caption:  # pragma: no cover - drawn on a canvas
         elif self.last_point:
             self.follow(*self.last_point)
 
+    def set_badge(self, text: str) -> None:
+        """Show (or with "" hide) the live voice session's status; drawn with the next caption."""
+        self.badge = text or ""
+
     def show_plan(self, steps: list[str], accent: str = "#ffb62b") -> None:
         """Display the dry-run step list inside the caption pill."""
         self.say(f"Dry run ({len(steps)} step{'s' if len(steps) != 1 else ''})",
@@ -113,14 +151,15 @@ class Caption:  # pragma: no cover - drawn on a canvas
         self.docked = False
         self.last_point = (x, y)
         cx, cy = self.stage.to_canvas(x, y)
-        left, t = pill_box(cx, cy, self.size[0], self.size[1], self.stage.width, self.stage.height)
+        left, t = pill_box(cx, cy, self.size[0], self.size[1], self.stage.width, self.stage.height,
+                           area=_canvas_area(self.stage, x, y))
         self._place(left, t)
 
     def dock_top(self) -> None:
         self.docked = True
         if not self.shown:
             return
-        self._place((self.stage.width - self.size[0]) / 2, 28)
+        self._place(*dock_spot(self.stage, self.size[0], self.last_point))
 
     def hide(self) -> None:
         self.shown = False

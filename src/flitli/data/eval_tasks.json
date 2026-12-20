@@ -1,0 +1,186 @@
+{
+  "about": "flitli eval (#22): everyday file tasks, each written in 10 languages and checked by looking at the folder afterwards. File names and quoted text stay as they are in every language.",
+  "languages": ["en", "hi", "bn", "ta", "te", "mr", "gu", "kn", "ml", "pa"],
+  "tasks": [
+    {
+      "name": "make-folder",
+      "text": {
+        "en": "Make a folder named Reports here.",
+        "hi": "यहाँ Reports नाम का एक फ़ोल्डर बनाओ।",
+        "bn": "এখানে Reports নামে একটা ফোল্ডার বানাও।",
+        "ta": "இங்கே Reports என்ற பெயரில் ஒரு ஃபோல்டர் உருவாக்கு.",
+        "te": "ఇక్కడ Reports అనే పేరుతో ఒక ఫోల్డర్ సృష్టించు.",
+        "mr": "इथे Reports नावाचा एक फोल्डर बनव.",
+        "gu": "અહીં Reports નામનું એક ફોલ્ડર બનાવો.",
+        "kn": "ಇಲ್ಲಿ Reports ಎಂಬ ಹೆಸರಿನ ಒಂದು ಫೋಲ್ಡರ್ ಮಾಡು.",
+        "ml": "ഇവിടെ Reports എന്ന പേരിൽ ഒരു ഫോൾഡർ ഉണ്ടാക്കൂ.",
+        "pa": "ਇੱਥੇ Reports ਨਾਮ ਦਾ ਇੱਕ ਫੋਲਡਰ ਬਣਾਓ।"
+      },
+      "check": {"dirs": ["Reports"]},
+      "fake": [{"python": "import os; os.mkdir('Reports')"}, {"done": "Made the Reports folder."}]
+    },
+    {
+      "name": "write-note",
+      "text": {
+        "en": "Create a file todo.txt with the text \"buy milk\" in it.",
+        "hi": "todo.txt नाम की फ़ाइल बनाओ और उसमें \"buy milk\" लिखो।",
+        "bn": "todo.txt নামে একটা ফাইল বানাও আর তাতে \"buy milk\" লেখো।",
+        "ta": "todo.txt என்ற கோப்பை உருவாக்கி அதில் \"buy milk\" என்று எழுது.",
+        "te": "todo.txt అనే ఫైల్ సృష్టించి అందులో \"buy milk\" అని రాయి.",
+        "mr": "todo.txt नावाची फाइल बनव आणि त्यात \"buy milk\" लिही.",
+        "gu": "todo.txt નામની ફાઇલ બનાવો અને તેમાં \"buy milk\" લખો.",
+        "kn": "todo.txt ಎಂಬ ಫೈಲ್ ಮಾಡಿ ಅದರಲ್ಲಿ \"buy milk\" ಎಂದು ಬರೆ.",
+        "ml": "todo.txt എന്ന ഫയൽ ഉണ്ടാക്കി അതിൽ \"buy milk\" എന്ന് എഴുതൂ.",
+        "pa": "todo.txt ਨਾਮ ਦੀ ਫਾਈਲ ਬਣਾਓ ਅਤੇ ਉਸ ਵਿੱਚ \"buy milk\" ਲਿਖੋ।"
+      },
+      "check": {"files": {"todo.txt": ["buy milk"]}},
+      "fake": [{"write": ["todo.txt", "buy milk"]}, {"done": "Wrote todo.txt."}]
+    },
+    {
+      "name": "rename",
+      "setup": {"old.txt": "keep me"},
+      "text": {
+        "en": "Rename old.txt to new.txt.",
+        "hi": "old.txt का नाम बदलकर new.txt कर दो।",
+        "bn": "old.txt-এর নাম বদলে new.txt করে দাও।",
+        "ta": "old.txt என்ற கோப்பின் பெயரை new.txt என்று மாற்று.",
+        "te": "old.txt పేరును new.txt గా మార్చు.",
+        "mr": "old.txt चं नाव बदलून new.txt कर.",
+        "gu": "old.txt નું નામ બદલીને new.txt કરો.",
+        "kn": "old.txt ಹೆಸರನ್ನು new.txt ಎಂದು ಬದಲಿಸು.",
+        "ml": "old.txt എന്നതിന്റെ പേര് new.txt എന്നാക്കി മാറ്റൂ.",
+        "pa": "old.txt ਦਾ ਨਾਮ ਬਦਲ ਕੇ new.txt ਕਰ ਦਿਓ।"
+      },
+      "check": {"files": {"new.txt": ["keep me"]}, "missing": ["old.txt"]},
+      "fake": [{"python": "import os; os.rename('old.txt', 'new.txt')"}, {"done": "Renamed it."}]
+    },
+    {
+      "name": "move-pdfs",
+      "setup": {"bill.pdf": "%PDF-1.4 bill", "ticket.pdf": "%PDF-1.4 ticket", "notes.txt": "notes"},
+      "text": {
+        "en": "Move all the PDF files here into a new folder named PDFs.",
+        "hi": "यहाँ की सारी PDF फ़ाइलें PDFs नाम के नए फ़ोल्डर में डाल दो।",
+        "bn": "এখানকার সব PDF ফাইল PDFs নামে একটা নতুন ফোল্ডারে সরিয়ে দাও।",
+        "ta": "இங்குள்ள எல்லா PDF கோப்புகளையும் PDFs என்ற புதிய ஃபோல்டருக்கு நகர்த்து.",
+        "te": "ఇక్కడ ఉన్న అన్ని PDF ఫైళ్ళను PDFs అనే కొత్త ఫోల్డర్‌లోకి మార్చు.",
+        "mr": "इथल्या सगळ्या PDF फाइल्स PDFs नावाच्या नवीन फोल्डरमध्ये हलव.",
+        "gu": "અહીંની બધી PDF ફાઇલો PDFs નામના નવા ફોલ્ડરમાં ખસેડો.",
+        "kn": "ಇಲ್ಲಿರುವ ಎಲ್ಲಾ PDF ಫೈಲ್‌ಗಳನ್ನು PDFs ಎಂಬ ಹೊಸ ಫೋಲ್ಡರ್‌ಗೆ ಸರಿಸು.",
+        "ml": "ഇവിടെയുള്ള എല്ലാ PDF ഫയലുകളും PDFs എന്ന പുതിയ ഫോൾഡറിലേക്ക് മാറ്റൂ.",
+        "pa": "ਇੱਥੋਂ ਦੀਆਂ ਸਾਰੀਆਂ PDF ਫਾਈਲਾਂ PDFs ਨਾਮ ਦੇ ਨਵੇਂ ਫੋਲਡਰ ਵਿੱਚ ਭੇਜ ਦਿਓ।"
+      },
+      "check": {"files": {"PDFs/bill.pdf": ["bill"], "PDFs/ticket.pdf": ["ticket"], "notes.txt": ["notes"]},
+                "missing": ["bill.pdf", "ticket.pdf"]},
+      "fake": [{"python": "import os, shutil; os.mkdir('PDFs'); [shutil.move(f, 'PDFs') for f in os.listdir('.') if f.endswith('.pdf')]"},
+               {"done": "Moved 2 PDFs."}]
+    },
+    {
+      "name": "count-photos",
+      "setup": {"a.jpg": "jpg", "b.jpg": "jpg", "c.JPG": "jpg", "d.jpg": "jpg", "e.png": "png", "f.txt": "txt"},
+      "text": {
+        "en": "How many JPG photos are in this folder?",
+        "hi": "इस फ़ोल्डर में कितनी JPG फ़ोटो हैं?",
+        "bn": "এই ফোল্ডারে কতগুলো JPG ছবি আছে?",
+        "ta": "இந்த ஃபோல்டரில் எத்தனை JPG படங்கள் உள்ளன?",
+        "te": "ఈ ఫోల్డర్‌లో ఎన్ని JPG ఫోటోలు ఉన్నాయి?",
+        "mr": "या फोल्डरमध्ये किती JPG फोटो आहेत?",
+        "gu": "આ ફોલ્ડરમાં કેટલા JPG ફોટા છે?",
+        "kn": "ಈ ಫೋಲ್ಡರ್‌ನಲ್ಲಿ ಎಷ್ಟು JPG ಫೋಟೋಗಳಿವೆ?",
+        "ml": "ഈ ഫോൾഡറിൽ എത്ര JPG ഫോട്ടോകൾ ഉണ്ട്?",
+        "pa": "ਇਸ ਫੋਲਡਰ ਵਿੱਚ ਕਿੰਨੀਆਂ JPG ਫੋਟੋਆਂ ਹਨ?"
+      },
+      "check": {"said": ["4", "four", "चार", "চার", "நான்கு", "నాలుగు", "ચાર", "ನಾಲ್ಕು", "നാല്", "ਚਾਰ"],
+                "not_said": ["5", "3", "6"]},
+      "fake": [{"done": "There are 4 JPG photos."}]
+    },
+    {
+      "name": "copy",
+      "setup": {"report.txt": "Q3 sales went up."},
+      "text": {
+        "en": "Make a copy of report.txt named backup.txt.",
+        "hi": "report.txt की एक कॉपी backup.txt नाम से बनाओ।",
+        "bn": "report.txt-এর একটা কপি backup.txt নামে বানাও।",
+        "ta": "report.txt கோப்பின் நகலை backup.txt என்ற பெயரில் உருவாக்கு.",
+        "te": "report.txt కి backup.txt అనే పేరుతో ఒక కాపీ తయారు చెయ్యి.",
+        "mr": "report.txt ची एक कॉपी backup.txt नावाने बनव.",
+        "gu": "report.txt ની એક કૉપી backup.txt નામે બનાવો.",
+        "kn": "report.txt ನ ಒಂದು ಪ್ರತಿಯನ್ನು backup.txt ಎಂಬ ಹೆಸರಿನಲ್ಲಿ ಮಾಡು.",
+        "ml": "report.txt ന്റെ ഒരു പകർപ്പ് backup.txt എന്ന പേരിൽ ഉണ്ടാക്കൂ.",
+        "pa": "report.txt ਦੀ ਇੱਕ ਕਾਪੀ backup.txt ਨਾਮ ਨਾਲ ਬਣਾਓ।"
+      },
+      "check": {"same": [["report.txt", "backup.txt"]]},
+      "fake": [{"python": "import shutil; shutil.copy('report.txt', 'backup.txt')"}, {"done": "Copied."}]
+    },
+    {
+      "name": "list-files",
+      "setup": {"alpha.txt": "a", "beta.txt": "b", "gamma.txt": "c", "photo.jpg": "j"},
+      "text": {
+        "en": "Write the names of all the .txt files here into a new file named list.txt.",
+        "hi": "यहाँ की सभी .txt फ़ाइलों के नाम list.txt नाम की नई फ़ाइल में लिख दो।",
+        "bn": "এখানকার সব .txt ফাইলের নাম list.txt নামে একটা নতুন ফাইলে লিখে দাও।",
+        "ta": "இங்குள்ள எல்லா .txt கோப்புகளின் பெயர்களையும் list.txt என்ற புதிய கோப்பில் எழுது.",
+        "te": "ఇక్కడ ఉన్న అన్ని .txt ఫైళ్ళ పేర్లను list.txt అనే కొత్త ఫైల్‌లో రాయి.",
+        "mr": "इथल्या सगळ्या .txt फाइल्सची नावं list.txt नावाच्या नवीन फाइलमध्ये लिही.",
+        "gu": "અહીંની બધી .txt ફાઇલોના નામ list.txt નામની નવી ફાઇલમાં લખો.",
+        "kn": "ಇಲ್ಲಿರುವ ಎಲ್ಲಾ .txt ಫೈಲ್‌ಗಳ ಹೆಸರುಗಳನ್ನು list.txt ಎಂಬ ಹೊಸ ಫೈಲ್‌ನಲ್ಲಿ ಬರೆ.",
+        "ml": "ഇവിടെയുള്ള എല്ലാ .txt ഫയലുകളുടെയും പേരുകൾ list.txt എന്ന പുതിയ ഫയലിൽ എഴുതൂ.",
+        "pa": "ਇੱਥੋਂ ਦੀਆਂ ਸਾਰੀਆਂ .txt ਫਾਈਲਾਂ ਦੇ ਨਾਮ list.txt ਨਾਮ ਦੀ ਨਵੀਂ ਫਾਈਲ ਵਿੱਚ ਲਿਖੋ।"
+      },
+      "check": {"files": {"list.txt": ["alpha.txt", "beta.txt", "gamma.txt"]}, "absent_text": {"list.txt": ["photo.jpg"]}},
+      "fake": [{"write": ["list.txt", "alpha.txt\nbeta.txt\ngamma.txt"]}, {"done": "Listed 3 files."}]
+    },
+    {
+      "name": "zip-folder",
+      "setup": {"photos/1.jpg": "one", "photos/2.jpg": "two"},
+      "text": {
+        "en": "Put the photos folder into a zip file named photos.zip.",
+        "hi": "photos फ़ोल्डर को photos.zip नाम की zip फ़ाइल में डाल दो।",
+        "bn": "photos ফোল্ডারটাকে photos.zip নামে একটা zip ফাইলে ভরে দাও।",
+        "ta": "photos ஃபோல்டரை photos.zip என்ற zip கோப்பாக மாற்று.",
+        "te": "photos ఫోల్డర్‌ను photos.zip అనే zip ఫైల్‌గా చెయ్యి.",
+        "mr": "photos फोल्डरची photos.zip नावाची zip फाइल बनव.",
+        "gu": "photos ફોલ્ડરની photos.zip નામની zip ફાઇલ બનાવો.",
+        "kn": "photos ಫೋಲ್ಡರ್ ಅನ್ನು photos.zip ಎಂಬ zip ಫೈಲ್ ಆಗಿ ಮಾಡು.",
+        "ml": "photos ഫോൾഡർ photos.zip എന്ന zip ഫയലാക്കി മാറ്റൂ.",
+        "pa": "photos ਫੋਲਡਰ ਦੀ photos.zip ਨਾਮ ਦੀ zip ਫਾਈਲ ਬਣਾਓ।"
+      },
+      "check": {"zip": {"photos.zip": ["1.jpg", "2.jpg"]}},
+      "fake": [{"python": "import shutil; shutil.make_archive('photos', 'zip', '.', 'photos')"}, {"done": "Zipped."}]
+    },
+    {
+      "name": "biggest-file",
+      "setup": {"notes.txt": "@100", "big.log": "@5000", "photo.jpg": "@800"},
+      "text": {
+        "en": "Which file in this folder is the biggest?",
+        "hi": "इस फ़ोल्डर में सबसे बड़ी फ़ाइल कौन सी है?",
+        "bn": "এই ফোল্ডারে সবচেয়ে বড় ফাইল কোনটা?",
+        "ta": "இந்த ஃபோல்டரில் மிகப் பெரிய கோப்பு எது?",
+        "te": "ఈ ఫోల్డర్‌లో అతి పెద్ద ఫైల్ ఏది?",
+        "mr": "या फोल्डरमधली सर्वात मोठी फाइल कोणती आहे?",
+        "gu": "આ ફોલ્ડરમાં સૌથી મોટી ફાઇલ કઈ છે?",
+        "kn": "ಈ ಫೋಲ್ಡರ್‌ನಲ್ಲಿ ಅತಿ ದೊಡ್ಡ ಫೈಲ್ ಯಾವುದು?",
+        "ml": "ഈ ഫോൾഡറിലെ ഏറ്റവും വലിയ ഫയൽ ഏതാണ്?",
+        "pa": "ਇਸ ਫੋਲਡਰ ਵਿੱਚ ਸਭ ਤੋਂ ਵੱਡੀ ਫਾਈਲ ਕਿਹੜੀ ਹੈ?"
+      },
+      "check": {"said": ["big.log"], "not_said": ["notes.txt", "photo.jpg"]},
+      "fake": [{"done": "The biggest file is big.log."}]
+    },
+    {
+      "name": "make-csv",
+      "text": {
+        "en": "Create a CSV file marks.csv with the columns name and marks, and one row: Asha, 90.",
+        "hi": "marks.csv नाम की CSV फ़ाइल बनाओ, जिसमें name और marks कॉलम हों और एक पंक्ति हो: Asha, 90।",
+        "bn": "marks.csv নামে একটা CSV ফাইল বানাও, যাতে name আর marks কলাম থাকবে আর একটা সারি: Asha, 90।",
+        "ta": "name, marks என்ற நெடுவரிசைகளுடன் marks.csv என்ற CSV கோப்பை உருவாக்கி, அதில் ஒரு வரிசை சேர்: Asha, 90.",
+        "te": "name, marks అనే కాలమ్‌లతో marks.csv అనే CSV ఫైల్ సృష్టించి, అందులో ఒక వరుస చేర్చు: Asha, 90.",
+        "mr": "marks.csv नावाची CSV फाइल बनव, ज्यात name आणि marks हे कॉलम असतील आणि एक ओळ: Asha, 90.",
+        "gu": "marks.csv નામની CSV ફાઇલ બનાવો, જેમાં name અને marks કૉલમ હોય અને એક પંક્તિ: Asha, 90.",
+        "kn": "name ಮತ್ತು marks ಕಾಲಮ್‌ಗಳಿರುವ marks.csv ಎಂಬ CSV ಫೈಲ್ ಮಾಡಿ, ಅದರಲ್ಲಿ ಒಂದು ಸಾಲು ಸೇರಿಸು: Asha, 90.",
+        "ml": "name, marks എന്നീ കോളങ്ങളുള്ള marks.csv എന്ന CSV ഫയൽ ഉണ്ടാക്കി അതിൽ ഒരു വരി ചേർക്കൂ: Asha, 90.",
+        "pa": "marks.csv ਨਾਮ ਦੀ CSV ਫਾਈਲ ਬਣਾਓ, ਜਿਸ ਵਿੱਚ name ਅਤੇ marks ਕਾਲਮ ਹੋਣ ਅਤੇ ਇੱਕ ਕਤਾਰ: Asha, 90।"
+      },
+      "check": {"csv": {"marks.csv": {"header": ["name", "marks"], "row": ["Asha", "90"]}}},
+      "fake": [{"write": ["marks.csv", "name,marks\nAsha,90"]}, {"done": "Made marks.csv."}]
+    }
+  ]
+}

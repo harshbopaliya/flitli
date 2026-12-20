@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 from .. import constants, languages
 from .audio import RATE, resample, to_wav
-from .stt import STTError, Transcript
+from .stt import KEEPALIVE, STTError, Transcript
 
 URL = "wss://api.openai.com/v1/realtime"
 STT_MODEL = constants.OPENAI_LIVE_STT_MODEL
@@ -35,7 +35,7 @@ def _connect(key: str, url: str):
         from websockets.asyncio.client import connect
     except ImportError:
         raise STTError('OpenAI live needs the websockets package: pip install -e ".[voice]"') from None
-    return connect(url, additional_headers={"Authorization": f"Bearer {key}"}, max_size=None)
+    return connect(url, additional_headers={"Authorization": f"Bearer {key}"}, max_size=None, **KEEPALIVE)
 
 
 async def _events(ws, done: str):

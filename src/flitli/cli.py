@@ -15,10 +15,33 @@ import argparse
 import asyncio
 import os
 import sys
+import time
 
 from . import __version__, languages
-from .config import VENDORS, VOICE_LAYERS, Config, ConfigError, load
+from .config import REASONING_LEVELS, SPEEDS, VENDORS, VOICE_LAYERS, Config, ConfigError, load
+from .constants import TALKERS
 
+SPEED_HELP = ("one setting for speed: fast (quickest replies and screen steps), balanced (default) or smart "
+              "(a stronger model that thinks first); --provider, --screen and --reasoning still win")
+REASONING_HELP = ("how much every model thinks before it answers: off (default: fastest and cheapest), "
+                  "low, medium, high, or default (whatever the provider does)")
+TRANSLATE_HELP = ("who translates replies instead of Sarvam: gemini, openai or sarvam, as vendor:model, "
+                  "e.g. gemini:gemini-3.5-flash (default: Sarvam, as before)")
+CAMERA_HELP = ("let Flitli take one webcam picture when you ask it to look at you (\"how many fingers?\"); "
+               "off by default, never saved")
+INSTRUCTIONS_HELP = ("a file with your standing instructions for every task, e.g. \"save to D:\\Work\" "
+                     "(default: ~/.config/flitli/instructions.md when it exists)")
+NO_TRANSLATE_HELP = "you speak English: nothing is translated, speech goes straight to the model and it answers in English"
+
+
+def _translate(args) -> str | None:
+    """The translate setting from --translate / --no-translate (None: not given)."""
+    if getattr(args, "no_translate", False):
+        return "no"
+    value = getattr(args, "translate", None)
+    if value is not None and value.strip().lower() in ("no", "none", "off", "english"):
+        raise ConfigError("for English only use --no-translate")
+    return value
 
 
 def _speak(text: str, language: str, cfg: Config, enabled: bool) -> None:
@@ -43,6 +66,10 @@ def _hear(args, cfg: Config) -> tuple[str, str]:
         pcm, rate = audio.read_wav(args.voice_file)
         pcm, rate = audio.resample(pcm, rate), audio.RATE
     else:
+        if not getattr(args, "no_screen", False):  # what the pointer is on as they start (#3)
+            from .screen.pointing import read_pointed
+
+            args.pointed = read_pointed()
         pcm, rate = mic.record_until_enter(), audio.RATE
     stt = make_stt(args.stt or cfg.stt_spec(), cfg)
     heard = asyncio.run(stt.transcribe(pcm, rate))
@@ -51,7 +78,8 @@ def _hear(args, cfg: Config) -> tuple[str, str]:
 
 def cmd_do(args) -> int:
     cfg = load(args.config, provider=args.provider, stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
-               screen=args.screen)
+               screen=args.screen, reasoning=args.reasoning, translate=_translate(args), speed=args.speed,
+               camera=getattr(args, "camera", None), instructions_file=getattr(args, "instructions_file", None))
     task = " ".join(args.task).strip()
     if not task and not (args.voice or args.voice_file) and sys.stdin.isatty():
         return interactive(args, cfg)
@@ -75,7 +103,9 @@ def interactive(args, cfg: Config) -> int:
 def run_task(args, cfg: Config, task: str) -> int:
     from .hands.agent import DoAgent, Hooks
     from .llm import get_task_model
+    from .voice import usage as voice_usage
 
+    voice_usage.reset()  # start the per-task listening/speaking/translating tally
     language = languages.normalize(cfg.language)
     if args.voice or args.voice_file:
         try:
@@ -87,7 +117,15 @@ def run_task(args, cfg: Config, task: str) -> int:
             return 2
         language = heard or language
         print(f"You said: {task}")
-    language = language or languages.guess(task)
+    language = "en" if cfg.translate == "no" else language or languages.guess(task)
+    from .hands.journal import is_undo
+
+    if is_undo(task):  # "undo", "wapas karo": the last task's file changes (#15)
+        return undo_last(cfg)
+    if getattr(args, "pointed", None) is not None:
+        from .screen.pointing import with_pointed
+
+        task = with_pointed(task, args.pointed)
     if not task:
         print('Nothing to do. Example: flitli do "Desktop par hello.py banao"  (or --voice to speak)')
         return 2
@@ -124,9 +162,22 @@ def run_task(args, cfg: Config, task: str) -> int:
         gui = make_gui(cfg, replies.model_language, confirm, log=log, dry_run=bool(getattr(args, "dry_run", False)))
     browser_profile = bool(getattr(args, "browser_profile", False)) or os.environ.get("FLITLI_BROWSER_PROFILE", "") == "1"
     browser_cdp = (getattr(args, "browser_cdp", None) or os.environ.get("FLITLI_BROWSER_CDP", "") or "").strip()
+    from .hands.checkpoint import Checkpoint, is_continue, latest
+    from .hands.journal import Journal
+    from .hands.names import load_words
+
+    checkpoint = latest(cfg.data_dir) if is_continue(task) else None
+    if checkpoint is not None:  # "continue": the task a dropped connection stopped (#90)
+        print(f"Continuing: {checkpoint.task.splitlines()[0][:100]}", flush=True)
+    standing = cfg.standing()
+    if standing.warning() and not getattr(args, "_warned", False):
+        print(standing.warning(), file=sys.stderr)
+        args._warned = True
     agent = DoAgent(model, Hooks(confirm=confirm, say=say, log=log, gui=gui), cfg.data_dir, language=replies.model_language,
                     cwd=args.cwd or os.getcwd(), max_turns=cfg.max_turns,
-                    browser_profile=browser_profile, browser_cdp=browser_cdp)
+                    browser_profile=browser_profile, browser_cdp=browser_cdp, camera=make_camera(cfg),
+                    instructions=standing.text, checkpoint=checkpoint or Checkpoint.new(cfg.data_dir),
+                    journal=Journal(cfg.data_dir), words=load_words())
     print(f"Model: {model.name}" + (f"  |  Language: {languages.name(language)}" if language else ""), flush=True)
     try:
         outcome = asyncio.run(agent.run(task))
@@ -135,18 +186,31 @@ def run_task(args, cfg: Config, task: str) -> int:
         return 130
     except Exception as exc:  # a failed request ends the task with a plain message, not a traceback
         print(f"error: {friendly(exc)}", file=sys.stderr)
+        if agent.checkpoint is not None and agent.checkpoint.path.is_file():
+            print('Progress is saved: run flitli do "continue" to pick it up.', file=sys.stderr)
         return 1
+    outcome.add_voice_usage(voice_usage.read())
     if not args.quiet:
-        from .llm.pricing import format_inr
+        from .llm.pricing import cost_breakdown
 
         tokens = f", {outcome.input_tokens:,} tokens in / {outcome.output_tokens:,} out" if outcome.input_tokens else ""
         print(f"({len(outcome.steps)} steps in {outcome.turns} turns{tokens})")
-        if outcome.cost_inr is not None:
-            print(f"Cost: {format_inr(outcome.cost_inr)}")
+        line = cost_breakdown(outcome)
+        if line:
+            print(line)
     if not outcome.done:
         print(outcome.summary)
         return 1
     return 0
+
+
+def make_camera(cfg: Config):
+    """A camera.Camera when the camera setting is on (#129), else None."""
+    if not cfg.camera:
+        return None
+    from .camera import Camera
+
+    return Camera()
 
 
 def friendly(exc: BaseException) -> str:
@@ -183,14 +247,122 @@ def cmd_live(args) -> int:
     from .live import Live
 
     cfg = load(args.config, provider=args.provider, stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
-               screen=args.screen)
+               screen=args.screen, barge_in=getattr(args, "barge_in", None),
+               stay_connected=getattr(args, "stay_connected", None), lanes=getattr(args, "lanes", None),
+               talker=getattr(args, "talker", None), talker_voice=getattr(args, "talker_voice", None),
+               show_in_recordings=args.show_in_recordings, reasoning=args.reasoning, speed=args.speed,
+               translate=_translate(args), camera=getattr(args, "camera", None),
+               always_listen=getattr(args, "always_listen", None),
+               instructions_file=getattr(args, "instructions_file", None))
     cfg.model_spec()  # a missing key is reported here, before the window opens
+    warning = cfg.standing().warning()
+    if warning:
+        print(warning, file=sys.stderr)
+    if cfg.stay_connected:
+        cfg.session_layer()  # and a voice layer that can't stay connected
     from .screen.control import dpi_aware
+    from .ui import effects
 
+    effects.FLIGHT_SCALE = cfg.speed_settings().flight  # the pointer's pace at this speed
     dpi_aware()  # before any window: Flitli's windows, screenshots and clicks then share one pixel grid
-    cwd = args.cwd or os.path.expanduser("~")
-    return overlay.run(lambda post, listen: Live(cfg, post, speak=not args.mute, cwd=cwd, listen=listen,
-                                                 screen=not args.no_screen, dry_run=bool(getattr(args, "dry_run", False))))
+    from .hands.filetree import user_folders
+
+    # with no --cwd, new folders and documents go on the real Desktop, where they are seen (#86)
+    cwd = args.cwd or str(user_folders().get("Desktop") or os.path.expanduser("~"))
+    def make(post, listen):
+        live = Live(cfg, post, speak=not args.mute, cwd=cwd, listen=listen, screen=not args.no_screen,
+                    dry_run=bool(getattr(args, "dry_run", False)), lanes=cfg.lanes)
+        live.warm_start()  # the first task should not wait for setup (#170)
+        return live
+
+    return overlay.run(make)
+
+
+def undo_last(cfg: Config, yes: bool = False, ask=None) -> int:
+    """flitli undo (#15): put back what the last task changed in your folders."""
+    from .hands import journal
+
+    j = journal.last(cfg.data_dir)
+    if j is None:
+        print("Nothing to undo: no task has changed your files since the last undo.")
+        return 0
+    print(f"The last task: {j.task.splitlines()[0][:100] if j.task else '(no text)'}")
+    for c in j.changes:
+        print(f"  - {journal.describe(c)}")
+    if not yes:
+        ask = ask or (lambda q: languages.is_yes(input(f"? {q} [y/N] ")))
+        try:
+            if not ask(f"Undo these {len(j.changes)} changes?"):
+                print("Nothing was changed.")
+                return 1
+        except EOFError:
+            print("Nothing was changed.")
+            return 1
+    print("Undoing, newest first:")
+    for c, what, why in journal.undo(j):
+        print(f"  {what}: {journal.describe(c)}" + (f" ({why})" if why else ""))
+    print(f"New files and anything replaced are kept in Flitli's bin for 30 days: {j.folder / 'bin'}")
+    return 0
+
+
+def cmd_words(args) -> int:
+    """Your own words (#86): names of people, shops and projects, spelled your way."""
+    from .hands import names
+
+    if args.action == "add" and args.word:
+        added = names.add_word(" ".join(args.word))
+        print(f"{'Added' if added else 'Already there'}: {' '.join(args.word)}")
+    elif args.action == "remove" and args.word:
+        removed = names.remove_word(" ".join(args.word))
+        print(f"{'Removed' if removed else 'Not in the list'}: {' '.join(args.word)}")
+    words = names.load_words()
+    print(f"Your words ({names.WORDS_FILE}, stays on this computer; the model sees them to spell names your way):")
+    for w in words:
+        print(f"  {w}")
+    if not words:
+        print('  none yet. Add one: flitli words add "Rajkot Traders"')
+    return 0
+
+
+def cmd_undo(args) -> int:
+    return undo_last(load(args.config), yes=args.yes)
+
+
+def cmd_audit(args) -> int:
+    """List the last task's screen steps (#56); with --undo, reverse what can be reversed."""
+    from .screen import audit
+
+    cfg = load(args.config)
+    steps = audit.last_task(cfg.data_dir)
+    if not steps:
+        off = "" if cfg.audit_log else " (the log is off: audit_log = false)"
+        print(f"No screen steps logged yet{off}.")
+        return 0
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(steps[0].get("time", 0)))
+    print(f"The last task's screen steps ({when}):")
+    for i, entry in enumerate(steps, 1):
+        print(f"  {i}. {audit.describe(entry)}")
+    if not args.undo:
+        if any(e.get("reversible") for e in steps):
+            print("\nRun flitli audit --undo to reverse what can be reversed, newest first.")
+        return 0
+    if sys.platform != "win32":
+        print("\nUndo works on Windows for now; nothing was changed.")
+        return 1
+    from .screen.control import Windows
+
+    control = Windows()
+
+    def confirm(question: str) -> bool:
+        try:
+            return languages.is_yes(input(f"? {question} [y/N] "))
+        except EOFError:
+            return False
+
+    print("\nUndoing, newest first:")
+    for entry, what, why in audit.undo(steps, control, confirm, focus=control.focus):
+        print(f"  {what}: {audit.describe(entry)}" + (f" ({why})" if why else ""))
+    return 0
 
 
 def cmd_search(args) -> int:
@@ -257,10 +429,19 @@ def cmd_search(args) -> int:
 def cmd_doctor(args) -> int:
     from .hands import apps, browser
 
+    if getattr(args, "live", False):  # the live voice services, for real (#174)
+        from .voice import live_check
+
+        return live_check.main(load(args.config))
     if args.speed or args.json:
         from . import bench
 
-        return bench.main(load(args.config, provider=args.provider), use_json=args.json)
+        providers = args.provider or []
+        cfg = load(args.config, provider=providers[0] if len(providers) == 1 else None,
+                   reasoning=args.reasoning[0] if args.reasoning and len(args.reasoning) == 1 else None)
+        return bench.main(cfg, use_json=args.json, providers=providers if len(providers) > 1 else None,
+                          reasonings=args.reasoning if args.reasoning and len(args.reasoning) > 1 else None,
+                          runs=max(1, args.runs))
     cfg = load(args.config)
     from .config import ENV_FILES
 
@@ -274,6 +455,16 @@ def cmd_doctor(args) -> int:
         if env:
             found = True
             print(f"  {name:<10} {env}")
+    from .llm import aws
+
+    if not cfg.key_env("bedrock") and aws.find_credentials():  # bedrock: also signs with AWS credentials (#9)
+        found = True
+        print(f"  {'bedrock':<10} AWS credentials, region {aws.find_region()}")
+    for env in ("VERTEX_ACCESS_TOKEN", "GOOGLE_APPLICATION_CREDENTIALS"):  # vertex (#4)
+        if os.environ.get(env):
+            found = True
+            print(f"  {'vertex':<10} {env}")
+            break
     if not found:
         print("  none. Set at least one, e.g. GEMINI_API_KEY, or use a local model: --provider ollama:qwen3")
     for label, pick in (("Model (the brain)", cfg.model_spec), ("Voice layer", cfg.voice), ("Speech-to-text", cfg.stt_spec),
@@ -282,9 +473,29 @@ def cmd_doctor(args) -> int:
             print(f"\n{label}: {pick()}")
         except ConfigError as exc:
             print(f"\n{label}: not set. {exc}")
+    pace = cfg.speed_settings()
+    fast = cfg.screen_fast_spec() if cfg.speed == "fast" or cfg.screen_fast else ""
+    print(f"\nSpeed: {cfg.speed} (brain and screen as above, reasoning {cfg.reasoning}, "
+          f"small screen model {fast or 'off'}, settle {pace.settle_s:g} s, quiet {pace.quiet_s:g} s, "
+          f"pointer x{pace.flight:g}; change it with --speed fast|balanced|smart)")
+    print(f"Prompt cache: {'on' if cfg.prompt_cache else 'off'}")
+    try:
+        print(f"Your instructions: {cfg.standing().summary()}")
+    except ConfigError as exc:
+        print(f"Your instructions: {exc}")
+    print(f"Reasoning (thinking before each answer): {cfg.reasoning}")
+    print("Translating: " + {"": "Sarvam (speech into English, replies for 9 languages)",
+                             "no": "no (English only: nothing is translated)"}.get(
+        cfg.translate, f"{cfg.translate} (replies for 9 languages)"))
     print("\nBrowser (agent-browser): " + ("found" if browser.available() else f"not installed. {browser.INSTALL_HINT}"))
     have = apps.installed()
     print("App CLIs found: " + (", ".join(sorted(have)) if have else "none"))
+    plugins, problems = apps.load_plugins()
+    if plugins or problems:  # your own apps (#103)
+        names = [a.name + ("" if a.name in have else " (not found on this computer)") for a in plugins]
+        print(f"App plugins in {apps.plugin_dir()}: " + (", ".join(names) if names else "none loaded"))
+        for problem in problems:
+            print(f"  {problem}")
     try:
         import mss  # noqa: F401
         import PIL  # noqa: F401
@@ -338,10 +549,22 @@ def cmd_models(args) -> int:
     return 1 if all(status == "error" for _, status, _ in results) else 0
 
 
+def cmd_eval(args) -> int:
+    from . import evals
+
+    cfg = load(args.config)
+    return evals.main(cfg, args.provider or [], languages=args.language, task_names=args.task, suite=args.tasks,
+                      dry_run=args.dry_run, output=args.output, markdown=args.markdown, use_json=args.json)
+
+
 def cmd_bench(args) -> int:
     from . import bench
 
-    cfg = load(args.config, provider=args.provider)
+    providers = args.provider or []
+    levels = args.reasoning or []
+    speeds = args.speed or []
+    cfg = load(args.config, provider=providers[0] if len(providers) == 1 else None,
+               reasoning=levels[0] if len(levels) == 1 else None, speed=speeds[0] if len(speeds) == 1 else None)
     try:
         return bench.bench_main(
             cfg,
@@ -350,6 +573,9 @@ def cmd_bench(args) -> int:
             output_path=args.output,
             use_json=args.json,
             compare_paths=args.compare,
+            providers=providers if len(providers) > 1 else None,
+            reasonings=levels if len(levels) > 1 else None,
+            speeds=speeds if len(speeds) > 1 else None,
         )
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -380,8 +606,15 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--voice-layer", choices=VOICE_LAYERS, help="who hears you and speaks replies (default: sarvam if its key is set, else gemini-live, else openai-live)")
     d.add_argument("--language", help="your language code (hi, ta, bn, ...) or auto (default)")
     d.add_argument("--speak", action="store_true", help="say replies aloud with the voice layer")
-    d.add_argument("--screen", help="model that looks at the screen for gui steps, e.g. anthropic:claude-sonnet-5-5")
+    d.add_argument("--screen", help="model that looks at the screen for gui steps, e.g. anthropic:claude-haiku-5-5")
+    d.add_argument("--reasoning", choices=REASONING_LEVELS, help=REASONING_HELP)
+    d.add_argument("--speed", choices=SPEEDS, help=SPEED_HELP)
+    d_tr = d.add_mutually_exclusive_group()
+    d_tr.add_argument("--translate", help=TRANSLATE_HELP)
+    d_tr.add_argument("--no-translate", action="store_true", help=NO_TRANSLATE_HELP)
     d.add_argument("--no-screen", action="store_true", help="never use the mouse and keyboard; commands and browser only")
+    d.add_argument("--camera", action="store_true", default=None, help=CAMERA_HELP)
+    d.add_argument("--instructions-file", help=INSTRUCTIONS_HELP)
     d.add_argument("--dry-run", action="store_true", help="plan and highlight screen steps without clicking or typing")
     d.add_argument("--browser-profile", action="store_true", help="attach to your running signed-in Chrome (--auto-connect) after asking permission")
     d.add_argument("--browser-cdp", help="attach to a Chrome DevTools port or URL (--cdp) after asking permission")
@@ -392,19 +625,57 @@ def build_parser() -> argparse.ArgumentParser:
     d.set_defaults(func=cmd_do)
 
     lv = sub.add_parser("live", help="the Flitli icon floats above every app: click it, speak, it does the task")
-    lv.add_argument("--provider", help="vendor:model, e.g. anthropic:claude-sonnet-5-5")
+    lv.add_argument("--provider", help="vendor:model, e.g. anthropic:claude-haiku-5-5")
+    lv.add_argument("--reasoning", choices=REASONING_LEVELS, help=REASONING_HELP)
+    lv.add_argument("--speed", choices=SPEEDS, help=SPEED_HELP)
+    lv_tr = lv.add_mutually_exclusive_group()
+    lv_tr.add_argument("--translate", help=TRANSLATE_HELP)
+    lv_tr.add_argument("--no-translate", action="store_true", help=NO_TRANSLATE_HELP)
     lv.add_argument("--stt", help="speech-to-text, e.g. sarvam:saaras:v4")
     lv.add_argument("--voice-layer", choices=VOICE_LAYERS, help="who hears you and speaks replies (default: sarvam if its key is set, else gemini-live, else openai-live)")
     lv.add_argument("--language", help="your language code (hi, gu, ta, ...) or auto (default)")
-    lv.add_argument("--cwd", help="folder new files go in (default: your home folder)")
+    lv.add_argument("--cwd", help="folder new files go in (default: your Desktop)")
     lv.add_argument("--max-turns", type=int, help="most steps per task (default 15)")
     lv.add_argument("--mute", action="store_true", help="show replies without speaking them")
-    lv.add_argument("--screen", help="model that looks at the screen, e.g. anthropic:claude-sonnet-5-5 (default: Claude or Gemini)")
+    lv.add_argument("--no-barge-in", dest="barge_in", action="store_false", default=None,
+                    help="don't stop a spoken reply when you talk over it (for loud speakers without headphones)")
+    lv.add_argument("--stay-connected", dest="stay_connected", action="store_true", default=None,
+                    help="keep one Gemini Live or OpenAI Realtime session open for the whole task, so you can "
+                         "ask what it is doing or say ruko/stop mid-task")
+    lv.add_argument("--talker", choices=TALKERS,
+                    help="who talks with you: gemini-live, openai-live or sarvam (default: picked by your language)")
+    lv.add_argument("--no-talker-voice", dest="talker_voice", action="store_false", default=None,
+                    help="read the live talker's replies with the text-to-speech voice instead of the talker's own "
+                         "voice (slower: a second call per reply)")
+    lv.add_argument("--no-lanes", dest="lanes", action="store_false", default=None,
+                    help="one agent does everything, as before: no live talker answering in front while it works")
+    lv.add_argument("--screen", help="model that looks at the screen, e.g. anthropic:claude-haiku-5-5 (default: Claude or Gemini)")
     lv.add_argument("--no-screen", action="store_true", help="never use the mouse and keyboard; commands and browser only")
+    lv.add_argument("--camera", action="store_true", default=None, help=CAMERA_HELP)
+    lv.add_argument("--always-listen", action="store_true", default=None,
+                    help="keep the microphone open between tasks, so you just speak instead of clicking first; "
+                         "nothing is sent until a whole spoken task is heard (right-click the butterfly to turn it off)")
+    lv.add_argument("--instructions-file", help=INSTRUCTIONS_HELP)
+    lv.add_argument("--show-in-recordings", action="store_true", default=None, help="let the Flitli overlay appear in screen recordings; it stays out of the model's own screenshots")
     lv.add_argument("--dry-run", action="store_true", help="plan and highlight screen steps without clicking or typing")
     lv.add_argument("--demo", action="store_true", help="show the pointer on a scripted tour: no model, no keys, nothing is clicked or typed")
     lv.add_argument("--config", help="config file (default ~/.config/flitli/config.toml)")
     lv.set_defaults(func=cmd_live)
+
+    wd = sub.add_parser("words", help="your own words (names of people, shops, projects) that Flitli spells your way")
+    wd.add_argument("action", nargs="?", choices=("list", "add", "remove"), default="list")
+    wd.add_argument("word", nargs="*")
+    wd.set_defaults(func=cmd_words)
+
+    und = sub.add_parser("undo", help="put back the files the last task created, moved, renamed, replaced or deleted")
+    und.add_argument("--yes", action="store_true", help="don't ask first")
+    und.add_argument("--config")
+    und.set_defaults(func=cmd_undo)
+
+    aud = sub.add_parser("audit", help="list the last task's screen steps; --undo reverses what it can")
+    aud.add_argument("--undo", action="store_true", help="reverse the reversible steps, newest first, and say what stayed")
+    aud.add_argument("--config")
+    aud.set_defaults(func=cmd_audit)
 
     search = sub.add_parser("search", help="find local files and folders offline by name")
     search.add_argument("pattern", nargs="?", help='words or a quoted wildcard pattern such as "*.pdf"')
@@ -421,7 +692,14 @@ def build_parser() -> argparse.ArgumentParser:
     doc.add_argument("--config")
     doc.add_argument("--speed", action="store_true", help="time one short model call, a control read and a screenshot")
     doc.add_argument("--json", action="store_true", help="with --speed: print the timings as JSON")
-    doc.add_argument("--provider", help="with --speed: the model to time, e.g. gemini:gemini-3.5-flash")
+    doc.add_argument("--provider", action="append", help="with --speed: the model to time, e.g. gemini:gemini-3.5-flash; "
+                     "repeat it to compare models")
+    doc.add_argument("--reasoning", action="append", choices=REASONING_LEVELS,
+                     help="with --speed: how much the model thinks (default off); repeat it to compare, "
+                          "e.g. --reasoning off --reasoning default")
+    doc.add_argument("--runs", type=int, default=1, help="with --speed: calls per model; times are the median (default 1)")
+    doc.add_argument("--live", action="store_true",
+                     help="try each live voice service (Gemini Live, OpenAI Realtime, Sarvam) with one short turn")
     doc.set_defaults(func=cmd_doctor)
 
     lang = sub.add_parser("languages", help="list the languages Flitli understands and speaks")
@@ -439,9 +717,27 @@ def build_parser() -> argparse.ArgumentParser:
     bn.add_argument("-o", "--output", help="save benchmark results as JSON")
     bn.add_argument("--json", action="store_true", help="print benchmark results as JSON")
     bn.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"), help="compare two saved benchmark JSON files")
-    bn.add_argument("--provider", help="model to benchmark, e.g. anthropic:claude-sonnet-5-5")
+    bn.add_argument("--provider", action="append",
+                    help="model to benchmark, e.g. anthropic:claude-haiku-5-5; repeat it to compare models on the same tasks")
+    bn.add_argument("--speed", action="append", choices=SPEEDS,
+                    help="fast, balanced or smart; repeat it to compare, e.g. --speed fast --speed balanced --speed smart")
+    bn.add_argument("--reasoning", action="append", choices=REASONING_LEVELS,
+                    help="how much the model thinks (default off); repeat it to compare, e.g. --reasoning off --reasoning default")
     bn.add_argument("--config", help="config file (default ~/.config/flitli/config.toml)")
     bn.set_defaults(func=cmd_bench)
+
+    ev = sub.add_parser("eval", help="real-world tasks in 10 languages, checked in a throwaway folder: success rate, time, cost")
+    ev.add_argument("--provider", action="append",
+                    help="model to test, e.g. anthropic:claude-haiku-5-5; repeat it to compare models on the same tasks")
+    ev.add_argument("--language", action="append", help="only these languages, e.g. --language hi --language ta")
+    ev.add_argument("--task", action="append", help="only these tasks, by name (e.g. move-pdfs)")
+    ev.add_argument("--tasks", help="a JSON suite of your own (default: the bundled eval_tasks.json)")
+    ev.add_argument("--dry-run", action="store_true", help="replay each task's scripted steps, no model: checks the suite itself")
+    ev.add_argument("-o", "--output", help="save every result as JSON")
+    ev.add_argument("--markdown", help="write the results as a Markdown page, e.g. BENCHMARKS.md")
+    ev.add_argument("--json", action="store_true", help="print the results as JSON")
+    ev.add_argument("--config", help="config file (default ~/.config/flitli/config.toml)")
+    ev.set_defaults(func=cmd_eval)
     return p
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import array
 import math
 import os
+import queue
 import sys
 import threading
 import time
@@ -12,9 +13,9 @@ from dataclasses import dataclass
 from typing import Callable
 
 from .audio import RATE
+from .vad import SpeechGate, analyse
 
 MAX_SECONDS = 29.5  # Sarvam's limit per request is 30 s
-LOUD = 0.12  # loudness (0..1) that counts as speech
 SILENCE_MS = 1000  # a pause this long ends the task (was 1.3 s); FLITLI_SILENCE_MS changes it
 EARLY_S = 0.35  # a pause this long sends the audio so far to hooks.pause
 EARLY_MAX = 3  # most early looks per recording (each one may cost a speech-to-text call)
@@ -31,34 +32,35 @@ def silence_s() -> float:
 
 
 def level(raw: bytes) -> float:
-    """Loudness of 16-bit PCM, 0..1."""
+    """Loudness of 16-bit PCM, 0..1, for drawing (speech is found by vad.SpeechGate)."""
     samples = array.array("h")
     samples.frombytes(raw[: len(raw) // 2 * 2])
     rms = math.sqrt(sum(s * s for s in samples) / max(len(samples), 1))
     return min(1.0, rms / 2500)
 
 
-def _quiet_bytes(pcm: bytes, rate: int, block_s: float = 0.05) -> int:
-    step = max(2, int(rate * block_s) * 2)
-    end = len(pcm) // 2 * 2
-    quiet = 0
-    while end > 0:
-        start = max(0, end - step)
-        if level(pcm[start:end]) > LOUD:
-            break
-        quiet += end - start
-        end = start
-    return quiet
+def trailing_silence(pcm: bytes, rate: int = RATE, floor_db: float | None = None) -> float:
+    """Seconds of quiet at the end of `pcm` (how long ago the speaker stopped).
+    Quiet means no speech above the room's noise, measured from the clip
+    itself unless `floor_db` is given."""
+    if not rate:
+        return 0.0
+    gate = _gate(pcm, rate, floor_db)
+    return gate.quiet_s if gate.started else len(pcm) // 2 / rate
 
 
-def trailing_silence(pcm: bytes, rate: int = RATE) -> float:
-    """Seconds of quiet at the end of `pcm` (how long ago the speaker stopped)."""
-    return _quiet_bytes(pcm, rate) / (2 * rate) if rate else 0.0
+def has_speech(pcm: bytes, rate: int = RATE, floor_db: float | None = None) -> bool:
+    """True when `pcm` holds speech above the room's noise (a click or a
+    steady fan doesn't count), measured from the clip unless `floor_db` is given."""
+    return bool(pcm) and _gate(pcm, rate, floor_db).started
 
 
-def has_speech(pcm: bytes, rate: int = RATE) -> bool:
-    """True when any part of `pcm` is loud enough to be speech."""
-    return _quiet_bytes(pcm, rate) < len(pcm) // 2 * 2
+def _gate(pcm: bytes, rate: int, floor_db: float | None) -> SpeechGate:
+    if floor_db is None:
+        return analyse(pcm, rate)
+    gate = SpeechGate(rate, floor_db=floor_db)
+    gate.feed(pcm)
+    return gate
 
 
 @dataclass
@@ -87,24 +89,49 @@ def _fire(fn: Callable | None, *args) -> None:
 
 
 class Vad:
-    """Tells speech from quiet, one block at a time (no microphone needed)."""
+    """Follows one recording, block by block (no microphone needed): when it
+    starts, when it is quiet, and when to take an early look.
 
-    def __init__(self, early_s: float = EARLY_S, early_max: int = EARLY_MAX) -> None:
-        self.spoke_at = 0.0
+    Speech is found by vad.SpeechGate against the room's own noise, and time
+    is counted in audio, so the same audio always gives the same events.
+    """
+
+    def __init__(self, early_s: float = EARLY_S, early_max: int = EARLY_MAX, rate: int = RATE) -> None:
+        self.gate = SpeechGate(rate)
         self.early_s, self.early_left = early_s, early_max
         self._paused = True
 
-    def feed(self, loudness: float, now: float) -> str:
-        """'start' at the first speech, 'pause' once per short pause, else ''."""
-        if loudness > LOUD:
-            first = not self.spoke_at
-            self.spoke_at, self._paused = now, False
-            return "start" if first else ""
-        if not self._paused and self.early_left > 0 and now - self.spoke_at >= self.early_s:
+    @property
+    def started(self) -> bool:
+        return self.gate.started
+
+    @property
+    def quiet_s(self) -> float:
+        """Seconds of quiet since the last speech (0 before anyone spoke)."""
+        return self.gate.quiet_s
+
+    def feed(self, pcm: bytes) -> str:
+        """'start' when speech starts, 'pause' once per short pause, else ''."""
+        was = self.gate.started
+        self.gate.feed(pcm)
+        if not self.gate.started:
+            return ""
+        if not was:
+            self._paused = False
+            return "start"
+        if self.gate.speaking:
+            self._paused = False
+            return ""
+        if not self._paused and self.early_left > 0 and self.gate.quiet_s >= self.early_s:
             self._paused = True
             self.early_left -= 1
             return "pause"
         return ""
+
+    def audio(self, pcm: bytes) -> bytes:
+        """The recording in `pcm` (everything fed so far): from just before the
+        speech started, or empty when nobody spoke."""
+        return pcm[self.gate.start_byte:] if self.gate.started else b""
 
 
 def record_until_enter(max_seconds: float = MAX_SECONDS) -> bytes:  # pragma: no cover - needs a microphone
@@ -136,6 +163,8 @@ class Recorder:  # pragma: no cover - needs a microphone
     it should stop: 'pause' after speech, 'silent' when nobody spoke, 'long'
     at the time limit, or '' while recording. While recording it calls
     `hooks.speech` when talking starts and `hooks.pause` at short pauses.
+    Speech is told from the room's noise by vad.SpeechGate; the recording
+    starts just before the speech, not when the microphone opened.
     """
 
     WAIT_S = 8.0
@@ -159,25 +188,87 @@ class Recorder:  # pragma: no cover - needs a microphone
         raw = bytes(data)
         self._chunks.append(raw)
         self.level = level(raw)
-        event = self._vad.feed(self.level, time.monotonic())
+        event = self._vad.feed(raw)
         if event == "start":
             _fire(hooks.speech)
         elif event == "pause":
-            _fire(hooks.pause, b"".join(self._chunks))
+            _fire(hooks.pause, self._vad.audio(b"".join(self._chunks)))
 
     def finished(self) -> str:
-        now = time.monotonic()
-        spoke_at = self._vad.spoke_at
-        if now - self._started > self.max_seconds:
+        if time.monotonic() - self._started > self.max_seconds:
             return "long"
-        if spoke_at and now - spoke_at > self.silence_s:
+        if self._vad.started and self._vad.quiet_s > self.silence_s:
             return "pause"
-        if not spoke_at and now - self._started > self.wait_seconds:
+        if not self._vad.started and time.monotonic() - self._started > self.wait_seconds:
             return "silent"
         return ""
 
     def stop(self) -> bytes:
-        """The recording so far (empty when nobody spoke)."""
+        """The recording so far, from just before the speech (empty when nobody spoke)."""
         self._stream.stop()
         self._stream.close()
-        return b"".join(self._chunks) if self._vad.spoke_at else b""
+        return self._vad.audio(b"".join(self._chunks))
+
+
+def overhear(cut, until: threading.Event) -> None:  # pragma: no cover - needs a microphone
+    """Feed the microphone to `cut` (a barge.BargeIn) while a reply plays.
+    Returns once `until` is set, or, if the person talked over the reply,
+    once they pause."""
+    import sounddevice
+
+    blocks: queue.Queue[bytes] = queue.Queue()
+    with sounddevice.RawInputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=RATE // 20,
+                                    callback=lambda data, frames, when, status: blocks.put(bytes(data))):
+        while True:
+            try:
+                cut.feed(blocks.get(timeout=0.1))
+            except queue.Empty:
+                pass
+            if cut.cut_in:
+                if cut.finished():
+                    return
+            elif until.is_set():
+                return
+
+
+def follow(feed: Callable[[bytes], None], until: threading.Event) -> None:  # pragma: no cover - needs a microphone
+    """Feed the microphone to `feed` (voice.session.Link.feed) in short blocks
+    until `until` is set: the whole task, with stay_connected."""
+    import sounddevice
+
+    blocks: queue.Queue[bytes] = queue.Queue()
+    with sounddevice.RawInputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=RATE // 20,
+                                    callback=lambda data, frames, when, status: blocks.put(bytes(data))):
+        while not until.is_set():
+            try:
+                feed(blocks.get(timeout=0.1))
+            except queue.Empty:
+                feed(b"")  # still lets an idle session close
+
+
+class EarStream:  # pragma: no cover - needs a microphone
+    """The always-open microphone between tasks (#125): feeds an ear.Ear and
+    calls `on_task(pcm)` (on the audio thread) for each spoken task it hears.
+    `level` (0..1) is the current loudness, for drawing."""
+
+    def __init__(self, ear, on_task: Callable[[bytes], None]) -> None:
+        try:
+            import sounddevice
+        except ImportError:
+            raise RuntimeError('the microphone needs the voice extra: pip install -e ".[voice]"') from None
+        self.ear, self.on_task, self.level = ear, on_task, 0.0
+        self._stream = sounddevice.RawInputStream(samplerate=RATE, channels=1, dtype="int16",
+                                                  blocksize=RATE // 20, callback=self._on_audio)
+        self._stream.start()
+
+    def _on_audio(self, data, frames, when, status) -> None:
+        raw = bytes(data)
+        self.level = level(raw)
+        task = self.ear.feed(raw)
+        if task:
+            self.on_task(task)
+
+    def close(self) -> None:
+        self._stream.stop()
+        self._stream.close()
+        self.ear.reset()

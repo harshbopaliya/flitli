@@ -7,7 +7,7 @@
 </h1>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License: Apache 2.0"></a>
   <img src="https://img.shields.io/badge/python-3.11%2B-blue?logo=python&logoColor=white" alt="Python 3.11 or later">
   <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-555" alt="Windows, macOS and Linux">
   <img src="https://img.shields.io/badge/languages-22%20Indian%20%2B%20English-orange" alt="22 Indian languages and English">
@@ -15,11 +15,13 @@
 
 <p align="center"><b>Speak in your language. Your computer does the rest.</b></p>
 
+<p align="center">English · <a href="README.hi.md">हिन्दी</a></p>
+
 Flitli is an open-source voice agent for your computer. Say what you want in Hindi, Tamil, Bengali, Hinglish or any of the 22 scheduled Indian languages, or in English, and it does the task: makes the file, sorts the photos, converts the document, fills the web form. Then it tells you what it did, in your language.
 
 It is built for people who are not technical. They never see a terminal, a command or a model name. Under the hood Flitli works through the command line and the browser's text wherever it can, because that is faster and far cheaper than reading screenshots.
 
-It works with any AI model: Claude (the default, `claude-sonnet-5-5`), OpenAI, Gemini, Sarvam, DeepSeek, Kimi, Mistral, Grok, MiniMax, models on Azure or Amazon Bedrock, anything on OpenRouter, or a free model on your own computer with Ollama.
+It works with any AI model: Claude (the default, `claude-haiku-5-5`, the fastest Claude), OpenAI, Gemini, Sarvam, DeepSeek, Kimi, Mistral, Grok, MiniMax, models on Azure, Amazon Bedrock or Google Cloud Vertex AI, anything on OpenRouter, or a free model on your own computer with Ollama.
 
 > **Status: early preview.** Flitli is young and changes quickly. Please [open an issue](https://github.com/harshbopaliya/flitli/issues) when something breaks.
 
@@ -35,8 +37,22 @@ It works with any AI model: Claude (the default, `claude-sonnet-5-5`), OpenAI, G
 | Screen agent in any Windows app: reads the app's buttons and fields, clicks by number, screenshots only when needed | preview |
 | See what it does: pink arrow with a flying butterfly, sparkles and click ripples, letter-by-letter typing, step captions, glowing screen edge | preview |
 | Instant commands with no model call ("scroll down", "ctrl s dabao") | preview |
+| Instant window moves and settings on every monitor, no model call ("4 windows banao", "dusri screen pe le jao", "awaaz kam karo"), Windows | preview |
 | Choice of voice layer: Sarvam, Gemini Live or OpenAI live | preview |
-| A one-click app with a mic button | [on the roadmap](https://github.com/harshbopaliya/flitli/issues/23) |
+| A live talker answers at once and passes the work to the agent, which you can correct or stop by voice (two lanes) | preview |
+| Always listening between tasks: just speak, no click (`flitli live --always-listen`) | preview |
+| Answers within a second while it works, on every talker (Skydive speed) | [on the roadmap](ROADMAP.md) |
+| One-line install on Windows ([below](#install-on-windows)); signed one-click installers | preview; signing [on the roadmap](https://github.com/harshbopaliya/flitli/issues/5) |
+
+## Install on Windows
+
+Open PowerShell (no admin needed) and paste this one line:
+
+```powershell
+irm https://raw.githubusercontent.com/harshbopaliya/flitli/main/install.ps1 | iex
+```
+
+It installs [uv](https://docs.astral.sh/uv/) if you don't have it, installs Flitli from this repository with Python 3.12 and the `voice` and `screen` extras in its own environment, adds **Flitli** to your Start menu (it runs `flitli live`), makes `~/.config/flitli/.env` from [`.env.example`](.env.example) if you have none, and runs `flitli doctor`. Then put your keys in that file (see [Quick start](#quick-start)). Run the same line again to upgrade. To see the steps without changing anything, set `$env:FLITLI_INSTALL_DRY_RUN = "1"` first. Read the script before you run it: [`install.ps1`](install.ps1).
 
 ## Quick start
 
@@ -85,13 +101,62 @@ flitli live
 
 Want to see it first, with no keys? `flitli live --demo` plays a scripted tour of the pointer: nothing is clicked or typed.
 
-Only the Flitli icon appears, small, above every app in the bottom-right corner. Click it (or press Ctrl+Alt+O from any app) and speak; it stops listening when you pause, does the task, and answers aloud. A thin ring around the icon shows that it is listening, working or speaking. When it needs your OK it asks aloud; say "haan" or "nahi" (or click the icon for yes). While it works on screen you see everything: an orange arrow with the butterfly flies to each spot, a ripple shows each click, a bubble shows the text as it is typed, a caption says the current step, and the screen edge glows. It reuses an app that is already open, asks once before opening one, types into a new tab instead of your open work, and never closes what you had open without asking. Move the mouse, click the icon, or press Esc twice to stop. Right-click it to type a task or quit.
+Only the Flitli icon appears, small, above every app in the bottom-right corner. Click it (or press Ctrl+Alt+O from any app) and speak; it stops listening when you pause (it learns the sound of your room, so a fan or traffic does not keep it listening), does the task, and answers aloud, sentence by sentence. Talk over the answer and it stops at once and takes what you say as the next task; headphones keep its own voice out of the microphone, and `--no-barge-in` turns this off. A thin ring around the icon shows that it is listening, working or speaking. When it needs your OK it asks aloud; say "haan" or "nahi" (or click the icon for yes). While it works on screen you see everything: an orange arrow with the butterfly flies to each spot, a ripple shows each click, a bubble shows the text as it is typed, a caption says the current step, and the screen edge glows. When you name no place, a new folder or file goes in the folder open in front of you (a File Explorer window or your VS Code project), else on the Desktop, and Flitli says where before making it. It reuses an app that is already open, asks once before opening one, types into a new tab instead of your open work, and never closes what you had open without asking. Move the mouse, click the icon, or press Esc twice to stop. Right-click it to type a task, turn **Always listen** on or off, or quit. With `flitli live --always-listen` (or `always_listen = true`) you don't need to click first: between tasks the microphone stays open and you just speak. Nothing is sent until a whole spoken task is heard; coughs, a fan or traffic don't start one, and it stops listening while Flitli works or speaks. While a task runs, a small pill above the icon shows the step ("Working · Step 3 of 6") with **Pause** and **Stop**: Pause lets the current step finish and then waits until you press Resume; Stop ends the task after the current step. The pill is hidden from Flitli's own screenshots; `status_pill = false` hides it.
+
+**A talker in front, the agent behind it (two lanes).** When a Gemini Live or OpenAI Realtime key is set, `flitli live` puts that live model in front as the **talker**: it hears you, answers in a sentence right away ("Theek hai, Chrome khol raha hoon") and hands the work to Flitli's agent, the **doer**, with a full English brief that keeps names and paths exactly as you said them. While the doer works you can keep talking: a change goes to the running task before its next step, "ruko" or "stop" stops it, "abhi kya kar rahe ho?" is answered from its latest steps, and window moves ("bada karo", "dusri screen pe le jao") happen at once without the doer. The talker remembers the conversation, so "ab iska naam Project kar do" after "Drafts naam ka folder banao" names the Drafts folder. Now and then it says one short line about the progress. Questions that need your yes are still asked aloud and only your own spoken or clicked yes answers them. What the agent reads on pages and in commands reaches the talker only as notes marked as data. A Gemini Live or OpenAI Realtime talker answers in its own voice, played as it streams in, so you hear it as soon as its first words arrive instead of waiting for a second text-to-speech call; `--no-talker-voice` (or `talker_voice = false`) reads its words with the usual voice instead. `--no-lanes` (or `lanes = false`) goes back to one agent doing everything; without a Gemini, OpenAI or Sarvam key, Flitli works as before.
+
+**The talker for your language.** Flitli picks the talker by the language you speak: Gemini Live for Hindi, Bengali, Marathi, Telugu, Gujarati, Kannada, Malayalam, Punjabi, Odia, Nepali, Konkani, Maithili, Sindhi and English, and the Sarvam talker for Tamil, Urdu, Assamese, Bodo, Dogri, Kashmiri, Manipuri, Sanskrit and Santali. The Sarvam talker streams your speech to Sarvam (you see the words as you speak; only the final words start work), a small fast model answers with the same tools, and Sarvam Bulbul speaks; where Bulbul has no voice yet, the reply is shown and Flitli says so once. Switch language mid-conversation and the talker changes with you, keeping the conversation so far. If a live model hears nothing twice in a row, or its server refuses the session, Flitli switches to the Sarvam talker and says so. When a talker's key is missing, another one takes its place. `--talker gemini-live|openai-live|sarvam` (or `talker = "..."`) picks one for every language. The table, with the date it was checked against each provider's language list, is `TALKER_BY_LANGUAGE` in `src/flitli/constants.py`. `FLITLI_TIMING=1` prints the time to the talker's first line.
+
+**Talk to it while it works.** With `--stay-connected` (or `stay_connected = true`), one Gemini Live or OpenAI Realtime session stays open from your first word to the final reply. Flitli tells it each step, so "abhi kya kar rahe ho?" gets a short spoken answer while the task goes on. The moment you start talking mid-task, the next step waits until your words are understood: "ruko", "bas" or "stop" on its own stops the task, and anything else ("not that file, the PDF") is a correction the task follows. Audio goes to the session only while you speak, because both providers bill by audio time, and the session closes after two minutes with nobody speaking (`session_idle_s`), when the task ends, or on Esc. The audio time of each session is shown with the task's cost.
+
+**Two tasks at once.** With the talker on, you can start a second task while the first one waits: "let the poster generate; meanwhile, remove the background in Photoshop". Up to three tasks run at once, each with a number the talker can use ("stop the image one"). A task whose next step needs a slow app (a generation, a download, a page loading) waits for its window to change, with no model calls, and the other tasks work meanwhile. Only one task uses the mouse and keyboard at a time; commands and files run side by side, and questions come one at a time. When a task finishes in the background, the talker says so in one short line once you stop speaking. "Stop" with no number, or Esc, stops every task before its next step.
+
+**Names and places.** Before Flitli makes a folder or a document, it says the name and the place ("Making the folder "Demo" in your Desktop"). In `flitli live`, new folders and documents go on your real Desktop (also with OneDrive) unless you name a place or pass `--cwd`. A folder name that may be misheard, such as one or two letters ("Ed"), gets one short question first. Keep your own words (names of people, shops, projects) with `flitli words add "Rajkot Traders"`: they live in `~/.config/flitli/words.txt` on your computer, and the model is told to spell them your way.
+
+**Undo the last task.** Say "undo" ("wapas karo", "પાછું કરો") or run `flitli undo`, and Flitli shows what the last task changed in your folders and, after your yes, puts it back: moved and renamed files go back, replaced files get their old version, files Flitli deleted come out of its bin, and new files and folders go into the bin. Flitli notices these changes by listing your folders (names, sizes and times, never contents) before and after each task. Its own deletes go to its bin (`~/.flitli/undo/`, kept for 30 days) instead of being lost; a file deleted some other way can't come back, and undo says so.
+
+**When the connection drops.** Flitli saves a task's progress after each turn (in `~/.flitli/tasks/`, with no pictures and no key values). If the connection drops mid-task, say or type "continue" ("aage badho", "jaari rakho", "આગળ વધો" work too) and it goes on from where it stopped, with the same conversation. A step that had started but may not have finished is asked about before it runs again. The file is deleted when the task ends, finished or stopped.
+
+**Your own instructions for every task.** Write the things you say every time, like "save new files in D:\Work", "reply in Gujarati" or "never open Edge", in `~/.config/flitli/instructions.md` (or `instructions = "..."` in `config.toml`, or `--instructions-file PATH`). Flitli adds them to every task: the agent, the screen agent and the talker all see them as your preferences. Up to 2,000 characters are used; longer text is cut with a warning. They never switch off a safety check: risky steps still ask you, whatever the text says. `flitli doctor` shows whether they are loaded.
+
+**Recording a demo.** By default the butterfly, the arrow and the captions are hidden from all screen capture, so the model never sees Flitli in its own screenshots. That also hides them from screen recorders, so a recorded demo looks like things happen by themselves. To record a demo where the overlay is visible, run `flitli live --show-in-recordings` (or set `show_in_recordings = true` in `~/.config/flitli/config.toml`). It stays off by default. Even with it on, Flitli hides the overlay for the instant it takes its own screenshot, so the model still never sees itself. Windows 10 (version 2004) or later.
+
+**Looking through the webcam.** Ask "how many fingers am I holding up?" and Flitli can take one still picture from your webcam and answer from it. It is off by default: turn it on with `--camera` (or `camera = true`), and install the camera extra once with `pip install -e ".[camera]"`. Flitli takes a picture only when your own words ask it to look at you, or you say yes when it asks. The picture goes to the model once, is never saved, and each use shows in the caption. The camera light works as it always does on your computer. A model that can't read pictures (Sarvam's chat models) is never sent one.
 
 To let it use websites, install [agent-browser](https://github.com/vercel-labs/agent-browser) once: `npm install -g agent-browser && agent-browser install`. To act on a site where you are already signed in, opt in with `flitli do --browser-profile "..."` (or `--browser-cdp 9222`): Flitli asks permission first, tells you what the model can see, and never enters passwords.
 
 No key yet? `flitli do --provider fake "hi"` runs a scripted demo with no network.
 
-Want to benchmark step latency offline? Run `flitli bench --dry-run` (or save JSON with `--output run1.json` and compare two runs with `flitli bench --compare run1.json run2.json`).
+## Speed and cost
+
+**One speed setting.** `--speed fast`, `balanced` (the default) or `smart` (`speed = "..."` in `config.toml`, or `FLITLI_SPEED`) sets several things at once:
+
+| | fast | balanced | smart |
+|---|---|---|---|
+| Brain and screen model | the vendor's usual one | the vendor's usual one | Claude Sonnet with a Claude key, else the usual one |
+| Thinking first (`reasoning`) | off | off | medium |
+| Routine screen steps | a small model (Gemini 2.5 Flash when Gemini reads the screen) | the screen model | the screen model |
+| Wait after a screen step, screen quiet time | 0.4 s, 0.2 s | 0.7 s, 0.35 s | 0.9 s, 0.5 s |
+| Pointer flight | quicker | normal | normal |
+
+Anything you set by hand (`--provider`, `--screen`, `--reasoning`, `screen_fast`) wins over the speed. The models per vendor are in `SPEED_MODELS` in `src/flitli/constants.py`. `flitli doctor` shows the speed in use, and `flitli bench --speed fast --speed balanced --speed smart` runs the same tasks at each speed and prints time, cost and how many finished, with which model answered each reply and how often the prompt cache was hit. `prompt_cache = false` (or `FLITLI_PROMPT_CACHE=off`) stops asking Claude and OpenAI to reuse the repeated start of each prompt, to measure what the cache saves; Gemini caches by itself either way.
+
+Every model answers with its thinking turned off by default (`reasoning = "off"`): a model that thinks first makes every step wait seconds before its first word, and the thinking is billed as output. Flitli sends each provider its own "no thinking" setting (OpenAI `reasoning_effort: "none"`, Gemini `thinkingLevel: "minimal"`, Claude thinking off and effort `low`, Sarvam, DeepSeek, OpenRouter, Ollama and vLLM their own), and steps down by itself when a model refuses one. A hard task may want more: `--reasoning low`, `medium` or `high`, or `default` to send nothing and let the provider decide (`reasoning = "..."` in `config.toml`, or `FLITLI_REASONING`).
+
+Measure it on your own connection:
+
+```bash
+flitli doctor --speed                                     # one short call: first word, total, tokens, cost
+flitli doctor --speed --runs 3 --provider anthropic:claude-haiku-5-5 --provider gemini:gemini-3.5-flash
+flitli doctor --speed --provider openai:gpt-6.1-terra --reasoning off --reasoning default   # thinking on vs off
+flitli doctor --live                                      # try Gemini Live, OpenAI Realtime and Sarvam with one short turn each
+flitli bench --provider anthropic:claude-haiku-5-5 --provider anthropic:claude-sonnet-5-5   # whole tasks
+flitli bench --speed fast --speed balanced --speed smart                                  # the three speeds
+```
+
+`flitli bench` runs a set of real tasks in a temporary folder (risky steps are declined) and shows, per task, the total time, model calls, time to the first word, tokens and cost in rupees, then one line per model and reasoning setting to compare. `--tasks my_tasks.json` uses your own tasks, `--output run.json` saves the numbers, and `flitli bench --compare run1.json run2.json` compares two saved runs. `flitli bench --dry-run` runs the same tasks offline with a scripted model, no key needed.
+
+`flitli eval` checks whether tasks really get done: 10 everyday file tasks in 10 Indian languages, each in a throwaway folder that is checked afterwards, with the success rate, time and cost per model. See [BENCHMARKS.md](BENCHMARKS.md).
 
 ## Search local files offline
 
@@ -152,9 +217,13 @@ flowchart LR
 The model writes one action per line (`run`, `app`, `browser`, `find`, `tree`, `ask`, `say`, `done`). Each action runs, its result goes back to the model as text, and the loop continues until the task is done:
 
 1. **Shell commands** (PowerShell on Windows, sh on macOS and Linux) for files, folders, settings and code.
-2. **An app's own command line.** `src/flitli/hands/apps.py` finds LibreOffice, Microsoft Office, Tally, Godot, Blender, VS Code, Inkscape, GIMP, Photoshop, ffmpeg, ImageMagick, pandoc, 7-Zip, VLC, OBS, OBS WebSocket, Zoom, WhatsApp, curl, yt-dlp, Tesseract, Calibre, HandBrake, git, Python, Node, winget and Homebrew when they are installed.
+2. **An app's own command line.** `src/flitli/hands/apps.py` finds LibreOffice, Microsoft Office, Tally, Godot, Blender, VS Code, Inkscape, GIMP, Photoshop, ffmpeg, ImageMagick, pandoc, 7-Zip, VLC, OBS, OBS WebSocket, Zoom, WhatsApp, curl, yt-dlp, Tesseract, Calibre, HandBrake, git, Python, Node, winget and Homebrew when they are installed. You can add your own app as one TOML file in `~/.flitli/apps/` (see CONTRIBUTING.md).
 3. **The browser** through [agent-browser](https://github.com/vercel-labs/agent-browser): the page comes back as text with a reference for each element, so the model clicks `@e3` instead of reading a screenshot.
-4. **The screen**, only for what none of the above can reach. Flitli reads the front window's buttons and fields from Windows UI Automation (about 50 ms) and the model answers "click #12", so most steps need no screenshot; a picture is sent only when the list is not enough. Plain commands such as "scroll down" or "ctrl s dabao" run at once with no model call. Pass `--dry-run` to `flitli do` or `flitli live` to plan and highlight screen steps without clicking or typing. Flitli also watches the screen live (several frames a second, compared in a few milliseconds), shows the model the newest frame once the screen settles, and runs each step the moment the model has written it, even mid-answer. The butterfly flies to each spot first; risky steps ask you; moving the mouse or pressing Esc twice stops it.
+4. **The screen**, only for what none of the above can reach. Flitli reads the front window's buttons and fields from Windows UI Automation (about 50 ms) and the model answers "click #12", so most steps need no screenshot; a picture is sent only when the list is not enough. The picture goes as a JPEG, which takes a few milliseconds to make and is about a third the size of a PNG; `screenshot_format = "png"` in `config.toml` (or `FLITLI_SCREENSHOT_FORMAT=png`) sends PNG instead. Plain commands such as "scroll down" or "ctrl s dabao" run at once with no model call. Pass `--dry-run` to `flitli do` or `flitli live` to plan and highlight screen steps without clicking or typing. Flitli also watches the screen live (several frames a second, compared in a few milliseconds), shows the model the newest frame once the screen settles, and runs each step the moment the model has written it, even mid-answer. The butterfly flies to each spot first; risky steps ask you; moving the mouse or pressing Esc twice stops it. Point and say "this": when you start to speak, Flitli notes what the mouse pointer is on, so "isko PDF bana do" with the pointer on a file in File Explorer or on the Desktop converts that file. The note is added only when your words point ("this", "that", "yeh", "isko", "aa", "pelu" and the like, in the 22 languages), and only for spoken tasks. It can also drag: a file into a folder, a slider, a clip on a timeline. A drag presses at the start, moves in small steps so the app sees the pointer travel, and lets go at the drop, and the button is always released, even if a move fails. A drop into the Recycle Bin, or into a place Flitli can't name, asks you first. Some apps miss fast drags: raise `drag_pause_ms` (default 20) in `config.toml`. For a button that must stay held, as in some games, the screen agent can press and later release. Every screen step goes into a local log (`~/.flitli/audit.jsonl`: the app, the action, the target and the result; never a screenshot, and typed text only as its length). `flitli audit` lists the last task's steps, and `flitli audit --undo` reverses what it can, newest first: typed text (Ctrl+Z), scrolling, bold or italic, and an app Flitli opened (it asks first). It says which steps stayed and why, since a click or a sent message can't be taken back. The same list is in the icon's right-click menu. `audit_log = false` turns the log off.
+
+**Every monitor, watched.** The screenshot the model clicks on is of the monitor the front window is on, so a window on a second screen (also one left of or above the main screen) is seen and clicked right. When a picture is sent, the other monitors that changed since the model last saw them go along as smaller pictures, for context; monitors that did not change are not sent again, and a monitor with a private app on it is never sent. When the front window turns up on another monitor, the model and the live talker are told ("the front window is now on monitor 2"). `FLITLI_TIMING=1` prints the picture bytes sent.
+
+**Window moves are instant, on every monitor.** On Windows, plain asks about windows and settings run at once, with no model call: full screen, minimize, back to normal, left or right half, two to four windows side by side, move the front window to the next, other, left, right, centre or a numbered monitor, switch to an app that is already open, zoom in and out, volume, mute, brightness on laptops, and dark or light mode. Monitors left of or above the main one and screens at 125% or 150% work too: a moved window keeps the same share of the screen. You can say them in English, Hinglish, Hindi or Gujarati ("4 windows banao", "isko dusri screen pe le jao", "awaaz kam karo", "બીજી સ્ક્રીન પર લઈ જાઓ"). The phrases are in one file per language in `src/flitli/screen/reflex_phrases/`, so adding a language is adding a file; see the top of `src/flitli/screen/reflex.py` for the format. None of them closes, deletes, types or sends anything. macOS and Linux will follow.
 
 **It knows your folders.** An index of your Desktop, Documents, Downloads and other common folders is saved in `~/.flitli/filetree.json` with file sizes, types and modification times, and updated incrementally when folders change or after an hour, so "my resume" or "photos from yesterday" is one lookup. The index stays on your computer; only matching paths go to the model.
 
@@ -168,14 +237,16 @@ The model writes one action per line (`run`, `app`, `browser`, `find`, `tree`, `
 |---|---|---|
 | Understanding your voice | All 22 scheduled languages (Assamese, Bengali, Bodo, Dogri, Gujarati, Hindi, Kannada, Kashmiri, Konkani, Maithili, Malayalam, Manipuri, Marathi, Nepali, Odia, Punjabi, Sanskrit, Santali, Sindhi, Tamil, Telugu, Urdu), English and mixed speech such as Hinglish | Sarvam `saaras:v4`, up to 30 seconds per task; or Gemini Live `gemini-transcribe-live-1` (no Tamil or Urdu yet); or OpenAI live `gpt-4o-transcribe` |
 | Typing | Any language the model reads; the script you type in sets the reply language | the model |
-| Writing the reply | All 22 scheduled languages and English | The model itself; for Bodo, Dogri, Kashmiri, Konkani, Maithili, Manipuri, Sanskrit, Santali and Sindhi it replies in English and Sarvam `sarvam-translate:v1` translates it (needs `SARVAM_API_KEY`) |
+| Writing the reply | All 22 scheduled languages and English | The model itself; for Bodo, Dogri, Kashmiri, Konkani, Maithili, Manipuri, Sanskrit, Santali and Sindhi it replies in English and Sarvam `sarvam-translate:v1` translates it (needs `SARVAM_API_KEY`), or Gemini or OpenAI if you pick one with `--translate` |
 | Speaking the reply (`--speak`) | Bengali, English, Gujarati, Hindi, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, Telugu | Sarvam Bulbul, or Gemini Live `gemini-4-live` / OpenAI live `gpt-realtime` (also Urdu, not Odia); other languages are printed |
+
+**Choosing the translator.** `--translate vendor:model` (or `translate = "..."` in `config.toml`, `FLITLI_TRANSLATE`) picks who translates the replies, from three vendors: Gemini, OpenAI or Sarvam, for example `--translate gemini:gemini-3.5-flash`, `--translate openai:gpt-6-luna` or `--translate sarvam:sarvam-translate:v1`. A vendor name alone means its default translate model, and Gemini or OpenAI needs no Sarvam key. Left out, nothing changes: Sarvam turns your speech into English and translates the replies for the 9 languages above. File names, paths and links stay exactly as they are, and a model's tokens are counted in the task's cost. `--no-translate` is for English speakers: your speech is written down in English, goes straight to the model, and its English reply is shown and spoken, with no translation step either way (`translate = "no"` in `config.toml`).
 
 `flitli languages` lists them. `--language ta` fixes the language instead of detecting it. Sarvam turns speech into English text for the model, and the reply still comes back in the language you spoke. `FLITLI_SARVAM_MODE=transcribe` keeps your own words instead, for example to dictate a note in Gujarati (also `codemix` for Hinglish, `translit`, `verbatim`). `FLITLI_SARVAM_SPEAKER` picks the voice.
 
 ## Models
 
-Flitli splits the work. **The voice layer only listens and speaks**; it never does the task. Pick it with `--voice-layer` or `voice_layer = "..."`: `sarvam` (the default when `SARVAM_API_KEY` is set), `gemini-live` (Gemini Live, used when `GEMINI_API_KEY` is set and Sarvam's is not) or `openai-live` (OpenAI Realtime, used when only `OPENAI_API_KEY` is set). **The brain is any model you like**: one `vendor:model` string picks it, with `--provider`, `FLITLI_PROVIDER` or `provider = "..."` in `~/.config/flitli/config.toml`. With none set, Flitli thinks with the first of Claude (`claude-sonnet-5-5`), Gemini or Sarvam whose key it finds; any other model, OpenAI included, is one `--provider` away. All default models, for the brain, the voice and translation, are in one file: [`src/flitli/constants.py`](src/flitli/constants.py).
+Flitli splits the work. **The voice layer only listens and speaks**; it never does the task. Pick it with `--voice-layer` or `voice_layer = "..."`: `sarvam` (the default when `SARVAM_API_KEY` is set), `gemini-live` (Gemini Live, used when `GEMINI_API_KEY` is set and Sarvam's is not) or `openai-live` (OpenAI Realtime, used when only `OPENAI_API_KEY` is set). **The brain is any model you like**: one `vendor:model` string picks it, with `--provider`, `FLITLI_PROVIDER` or `provider = "..."` in `~/.config/flitli/config.toml`. With none set, Flitli thinks with the first of Claude (`claude-haiku-5-5`, chosen for speed: it answers several times faster than Sonnet), Gemini or Sarvam whose key it finds; any other model, OpenAI included, is one `--provider` away. All default models, for the brain, the voice and translation, are in one file: [`src/flitli/constants.py`](src/flitli/constants.py).
 
 The screen agent (for apps with no command line) uses `--screen` or `FLITLI_SCREEN`, else Claude or Gemini when their key is set. It mostly reads a text list of the app's controls, so a fast model works well, for example `--screen gemini:gemini-3.5-flash`. `flitli doctor` shows which model does what. Keys are read from environment variables (or a `.env` file) and never written anywhere.
 
@@ -183,10 +254,11 @@ The screen agent (for apps with no command line) uses `--screen` or `FLITLI_SCRE
 |---|---|---|
 | Sarvam | `sarvam:sarvam-105b` | `SARVAM_API_KEY` |
 | Google Gemini | `gemini:gemini-3.5-flash` | `GEMINI_API_KEY` |
-| Anthropic Claude | `anthropic:claude-sonnet-5-5` | `ANTHROPIC_API_KEY` |
+| Anthropic Claude | `anthropic:claude-haiku-5-5` (or `claude-sonnet-5-5` for harder tasks) | `ANTHROPIC_API_KEY` |
 | OpenAI | `openai:<model>` | `OPENAI_API_KEY` |
 | Azure OpenAI / AI Foundry | `azure:<deployment>` | `AZURE_OPENAI_API_KEY` and `FLITLI_AZURE_BASE_URL` |
-| Amazon Bedrock | `bedrock:<model id>` | `AWS_BEARER_TOKEN_BEDROCK` (region: `FLITLI_BEDROCK_BASE_URL`) |
+| Google Cloud Vertex AI | `vertex:<model>`, e.g. `vertex:gemini-3.5-flash` or `vertex:meta/llama-4-maverick-17b-128e-instruct-maas` | A service-account file in `GOOGLE_APPLICATION_CREDENTIALS` (with `pip install -e ".[vertex]"`), or `gcloud auth login`, or `VERTEX_ACCESS_TOKEN`; `GOOGLE_CLOUD_PROJECT`, and `GOOGLE_CLOUD_LOCATION` (default `global`) |
+| Amazon Bedrock (any model: Claude, Llama, Mistral, Nova...) | `bedrock:<model id>`, e.g. `bedrock:anthropic.claude-haiku-5-5-v1:0` | `AWS_BEARER_TOKEN_BEDROCK`, or your normal AWS credentials (`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` or `aws configure`, `AWS_PROFILE`); region from `AWS_REGION` or `~/.aws/config` |
 | DeepSeek | `deepseek:<model>` | `DEEPSEEK_API_KEY` |
 | Mistral | `mistral:mistral-large-latest` | `MISTRAL_API_KEY` |
 | Kimi (Moonshot) | `kimi:<model>` | `MOONSHOT_API_KEY` |
@@ -216,7 +288,7 @@ src/flitli/
   cli.py          the flitli command: do, live, search, bench, models, doctor, languages
   config.py       settings, providers and their keys
   languages.py    22 Indian languages and their codes
-  llm/            one small adapter per API format (OpenAI-style, Claude, Gemini, Sarvam, Azure)
+  llm/            one small adapter per API format (OpenAI-style, Claude, Gemini, Sarvam, Azure, Bedrock, Vertex)
   voice/          speech-to-text, spoken replies, microphone
   hands/          the agent loop, shell, app CLIs, browser, folder index
 vendor/agent-browser/   browser automation CLI by Vercel Labs (Apache-2.0)
@@ -225,16 +297,17 @@ tests/            offline tests: python -m pytest
 
 ## Roadmap and open issues
 
-The full plan, with the state of each issue and what "finished" means, is in **[ROADMAP.md](ROADMAP.md)**. In short:
+The full plan, with how each moment of OpenAI's Skydive demo maps to Flitli and what "finished" means, is in **[ROADMAP.md](ROADMAP.md)**. In short:
 
-| Stage | What you get |
+| Phase | What you get |
 |---|---|
-| 0. Finish what is open | Open pull requests and known bugs |
-| 1. Fast and dependable (v0.4) | First step in under 2 seconds, and a real-world test suite |
-| 2. Talk to it like a person (v0.5) | Interrupt, correct and question Flitli while it works |
-| 3. Safe enough to trust (v0.6) | Pause and stop, a list of steps, undo, full cost |
-| 4. Anyone can install it (v0.7) | One-click installer, setup in your language, voice-only use |
-| 5. More places, more skills | macOS, Linux, Android, offline speech, guide mode |
+| 0. Finish what is open | Open pull requests reviewed and merged |
+| 1. Answer in a second, act at once | A fast talker in front, the agent working behind it, instant window moves on every monitor |
+| 2. Every language, always listening | Talk in any of the 22 languages and hear the answer in it |
+| 3. See every screen without asking | Changed-frame screen stream, drag and drop, webcam on request |
+| 4. One place to set speed and preferences | Fast, balanced or smart, and your own standing instructions |
+| 5. Long tasks that stay safe | Checks, two tasks at once, resume, stop bar, undo |
+| 6. Any model, any computer | More providers, macOS, Linux, installers |
 
 Comment on the matching [GitHub issue](https://github.com/harshbopaliya/flitli/issues) before you start, so two people do not build the same thing.
 
@@ -247,14 +320,14 @@ Comment on the matching [GitHub issue](https://github.com/harshbopaliya/flitli/i
 - [x] Screen agent for any Windows app: UI Automation controls list, click by number, live screen watcher, steps run while the model writes
 - [x] See what it does: pointer, butterfly, click ripples, typing bubble, captions, edge glow, and `flitli live --demo`
 - [x] Instant commands without a model call, and a careful-helper rule set (reuse open apps, ask before opening, never close your work)
-- [x] Any model as the brain (Claude Sonnet 5.5 by default), and a choice of voice layer (Sarvam, Gemini Live or OpenAI live)
-- [x] Sarvam turns speech into English for the model, and replies come back in your language, with translation for 9 weaker ones
+- [x] Any model as the brain (Claude Haiku 5.5 by default), with thinking off unless you ask for it, and a choice of voice layer (Sarvam, Gemini Live or OpenAI live)
+- [x] Sarvam turns speech into English for the model, and replies come back in your language, with translation for 9 weaker ones by Sarvam, Gemini or OpenAI, and `--no-translate` for English only
 - [x] Offline file search, a folder index that updates itself, and searches by type and date
 - [x] Your signed-in browser (opt-in), and more apps: Office, Tally, OBS, Photoshop, Zoom
 - [x] A second risk check for screen steps, and a dry-run mode that only shows the plan
 - [x] Password fields blacked out and private apps hidden before a screenshot is sent
 - [x] Another model takes over when one fails, and short tasks use a fast model (when no model is fixed)
-- [x] Task cost in rupees (main model), `flitli bench`, `flitli models`, and automatic tests on Windows, macOS and Linux
+- [x] Task cost in rupees (model, listening, speaking, translating), `flitli bench` and `flitli doctor --speed` that compare models on time and cost, `flitli models`, and automatic tests on Windows, macOS and Linux
 - [x] v0.3: a fresh, lean codebase written for Flitli (about 2,000 lines, one runtime dependency)
 
 ## Contributing
@@ -271,4 +344,4 @@ The full guide, with commit message style and the project's safety rules, is in 
 
 ## License
 
-MIT. See [LICENSE](LICENSE). Third-party code and its licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Apache License 2.0. See [LICENSE](LICENSE). Third-party code and its licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

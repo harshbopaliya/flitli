@@ -13,6 +13,23 @@ the audio so far is sent to speech-to-text (early_hear). If the person says
 nothing more, that transcript is the final one and the wait for
 speech-to-text after they stop is gone. If they say more, it is dropped.
 FLITLI_TIMING=1 prints how long each spoken task took to show its first step.
+
+Barge-in (#47): while a reply is spoken the microphone stays open (barge.py).
+If the person talks over it, the reply stops at once, the running task stops
+before its next step, and what they say becomes the next task. The model is
+told the earlier task and how much of the reply they heard. Esc or a click
+(stop) also stops a reply mid-sentence. `--no-barge-in` or barge_in = false
+turns the listening off.
+
+Stay connected (#48): with stay_connected, one Gemini Live or OpenAI Realtime
+session (voice/session.py) stays open from the first word of a task to its
+final reply. It hears the task, is told each step, and the microphone stays
+open while the task runs. The moment the person starts talking mid-task the
+next step is held (the onset lock) until their words are known: "ruko",
+"bas" or "stop" alone stops the task, a question about the work is answered
+aloud by the session while the task goes on, and anything else is a
+correction the running task follows. The session closes when the task ends,
+on Esc (stop), or after session_idle_s with nobody speaking.
 """
 
 from __future__ import annotations
@@ -31,6 +48,8 @@ from . import languages
 from .config import Config
 from .voice import mic
 from .voice.audio import RATE
+from .voice.session import OnsetLock
+from .voice.vad import noise_floor
 
 Post = Callable[[tuple], None]
 Listen = Callable[[], bytes]  # records one spoken answer; b"" when nobody spoke
@@ -59,6 +78,23 @@ class Turn:
     end: float = 0.0
     early: bool = False  # the transcript came from early_hear
     what: str = ""  # "reflex" or "agent"
+    setup_ms: float = 0.0  # from the task reaching the doer to its first model call (#170)
+    doer: object = None  # the doer's Outcome: model and action times (#170)
+
+    def doer_part(self) -> str:
+        """Where the doer's time went: "doer: setup 40 ms, 3 model calls 5200 ms (first 2100 ms),
+        acting 900 ms (screen 600 ms)"."""
+        out = self.doer
+        if out is None:
+            return ""
+        part = f"doer: setup {self.setup_ms:.0f} ms, {out.model_calls} model call{'s' if out.model_calls != 1 else ''} " \
+               f"{out.model_ms:.0f} ms"
+        if out.model_calls > 1:
+            part += f" (first {out.first_model_ms:.0f} ms)"
+        part += f", acting {out.act_ms:.0f} ms"
+        if out.screen_ms:
+            part += f" (screen {out.screen_ms:.0f} ms)"
+        return part
 
     def line(self) -> str:
         zero = self.speech_end or self.start
@@ -72,6 +108,8 @@ class Turn:
             parts.append(f"transcript {ms(self.text)}" + (" (early)" if self.early else ""))
         parts.append(f"first step {ms(self.first)}" + (f" ({self.what})" if self.what else ""))
         parts.append(f"total {ms(self.end)}")
+        if self.doer is not None:
+            parts.append(self.doer_part())
         prefix = "flitli timing: from end of speech: " if self.speech_end else "flitli timing: "
         return prefix + ", ".join(parts)
 
@@ -108,15 +146,40 @@ def pretty_step(raw: str) -> str:
         return f"Looking in {target.rsplit('/', 1)[-1] or target}"
     if a.verb == "gui":
         return f"On screen: {target[:60]}"
+    if a.verb == "wait":
+        return f"Waiting for {target[:58]}" if target else "Waiting"
+    if a.verb == "camera":
+        return "Looking through the webcam"
     return target[:70]
 
+
+
+def _with_text(heard):
+    """A talker that answered or called a tool understood the person, even when
+    its transcript of their words did not come (#166): name the task by the
+    brief it wrote, or its reply, so the turn is done and not "not caught"."""
+    if heard is None or (heard.text or "").strip():
+        return heard
+    for call in heard.calls or []:
+        words = (call.args or {}).get("brief") or (call.args or {}).get("text")
+        if isinstance(words, str) and words.strip():
+            heard.text = words.strip()
+            return heard
+    if (heard.reply or "").strip() and heard.calls:
+        heard.text = heard.reply.strip()
+    return heard
 
 class Live:
     """Runs one task at a time on a worker thread and posts what happens."""
 
     def __init__(self, cfg: Config, post: Post, speak: bool = True, cwd: str | None = None,
                  listen: Listen | None = None, screen: bool = True,
-                 prefetch: Callable[[], None] | None = None, dry_run: bool = False):
+                 prefetch: Callable[[], None] | None = None, dry_run: bool = False,
+                 overhear: Callable[..., None] | None = None, barge_in: bool | None = None,
+                 stay: bool | None = None, session: Callable[[], object] | None = None,
+                 follow: Callable[..., None] | None = None, clock: Callable[[], float] = time.monotonic,
+                 lanes: bool = False, talker: Callable[[], object] | None = None, camera=None,
+                 until_changed: Callable[..., bool] | None = None, pointer: Callable[[], object] | None = None):
         self.cfg = cfg
         self.post = post
         self.speak_enabled = speak
@@ -124,6 +187,31 @@ class Live:
         self.screen = screen  # let the agent use the screen agent for gui steps
         self.dry_run = dry_run
         self.cwd = cwd or os.path.expanduser("~")
+        if camera is None and getattr(cfg, "camera", False):  # one webcam frame on request (#129)
+            from .camera import Camera
+
+            camera = Camera()
+        self.camera = camera
+        # several tasks (#131): one screen lock, one question at a time, and background doers
+        from .screen.lock import ScreenLock
+
+        self._screen = ScreenLock()
+        self._question = threading.Lock()
+        self._closing = threading.Event()  # Esc: background tasks stop too
+        self._background: dict[str, threading.Thread] = {}
+        self._fg_id = ""  # the foreground task's number
+        from .runstate import RunState
+
+        # the status pill (#42): Pause and Stop, and the step count
+        self.run_state = RunState(on_change=lambda state: self.post(("run", state)))
+        self.until_changed = until_changed  # (limit_s, stopped) -> True when the waiting task's window changed
+        # smart pointing (#3): what the mouse pointer is on when they start to speak
+        if pointer is None and screen and sys.platform == "win32":
+            from .screen.pointing import read_pointed
+
+            pointer = read_pointed
+        self.pointer = pointer
+        self._pointed = None
         self._thread: threading.Thread | None = None
         self._answer = threading.Event()
         self._yes = False
@@ -137,6 +225,39 @@ class Live:
         self._model = None  # warmed up while the person talked
         self._warming: threading.Thread | None = None
         self.turn: Turn | None = None
+        # barge-in: overhear(cut, until) feeds the microphone to a barge.BargeIn while a reply plays
+        self.barge_in = cfg.barge_in if barge_in is None else barge_in
+        self.overhear = overhear if overhear is not None else (mic.overhear if listen is not None else None)
+        self._hush: threading.Event | None = None  # set to stop the reply being spoken
+        self._floor: float | None = None  # the room's noise level, from the last spoken task
+        self._pending: bytes = b""  # speech over a reply, waiting to become the next task
+        self._cut: tuple[str, str] | None = None  # (earlier task, what they heard of its reply)
+        # stay connected (#48): one voice session for the whole task, and the onset lock
+        self.stay = cfg.stay_connected if stay is None else stay
+        self.make_session = session  # () -> an unopened session; tests pass a fake
+        self.follow = follow if follow is not None else (mic.follow if listen is not None else None)
+        self.clock = clock
+        self._link = None  # a voice.session.Link while a session is kept open
+        self._lock = OnsetLock()
+        self._asking = False  # waiting for a yes or no: what is said then is the answer
+        self._task_language = ""
+        # two lanes (#125): a live talker in front, the agent as the doer behind it
+        self.make_talker = talker  # () -> an unopened talker; tests pass a fake
+        self.lanes_on = bool(lanes) and self._can_talk()
+        if self.lanes_on:
+            self.stay = True  # the talker's session stays open, and hears the person mid-task
+        self._lanes = None  # a lanes.Lanes while lanes are on
+        self._heard_turn = None  # the talker's answer to the spoken task (reply and tool calls)
+        self.by_ear = False  # the task being heard came from the always-on microphone (#166)
+        self._line_lock = threading.Lock()  # one spoken line at a time
+        self._lines, self._lines_lock = 0, threading.Lock()  # lines waiting or playing (speaking, #176)
+        self._lane = self._first_lane() if self.lanes_on else None  # gemini-live, openai-live or sarvam (#126)
+        self._empty = 0  # spoken tasks in a row the live talker heard nothing in
+        self._refused: set[str] = set()  # live talkers whose server refused the session (#157)
+        from .screen.front import front_folder
+
+        self.front_folder = front_folder  # () -> the folder open in the front window (#160); tests replace it
+        self._no_voice: set[str] = set()  # languages already told they are shown, not spoken
         mic.hooks.speech, mic.hooks.pause = self.prepare, self.early_hear
 
     @property
@@ -144,16 +265,25 @@ class Live:
         return self._thread is not None and self._thread.is_alive()
 
     # ------------------------------------------------------------ controls
-    def start_audio(self, pcm: bytes, rate: int) -> None:
+    def start_audio(self, pcm: bytes, rate: int, by_ear: bool = False) -> None:
+        """Hear `pcm` and do it. by_ear: the always-on microphone caught it (no
+        click), so a sound that held no words is let go quietly (#166)."""
+        if self.busy:
+            return
+        self.by_ear = by_ear
         self._start(lambda: self.work(pcm=pcm, rate=rate))
 
     def start_text(self, text: str) -> None:
+        if not self.busy:
+            self._pointed = None  # typed: the pointer is on Flitli's own box, not on what they mean
         self._start(lambda: self.work(text=text))
 
     def _start(self, fn: Callable[[], None]) -> None:
         if self.busy:
             return
         self._stopped.clear()
+        if not any(t.is_alive() for t in self._background.values()):
+            self._closing.clear()
         self._thread = threading.Thread(target=fn, daemon=True)
         self._thread.start()
 
@@ -161,10 +291,29 @@ class Live:
         self._yes = yes
         self._answer.set()
 
+    def pause(self) -> bool:
+        """The pill's Pause: the current step finishes, then nothing more until resume()."""
+        return self.run_state.pause()
+
+    def resume(self) -> bool:
+        return self.run_state.resume()
+
+    def toggle_pause(self) -> str:
+        return self.run_state.toggle()
+
     def stop(self) -> None:
         """Stop the task at its next step (a command already running finishes first)."""
         self._stopped.set()
+        self.run_state.stop()
         self.answer(False)
+        if not self._pending:  # Esc: the session closes (a barge-in goes on to the next task)
+            self._closing.set()  # and every task stops, the background ones too (#131)
+            if self._lanes is not None:
+                self._lanes.stop_all()
+            self._end_link()
+        hush = self._hush
+        if hush is not None:
+            hush.set()  # stop the reply mid-sentence
         loop, task = self._loop, self._task
         if loop is not None and task is not None and not task.done():
             loop.call_soon_threadsafe(task.cancel)
@@ -176,10 +325,50 @@ class Live:
         if self.busy:
             return  # a spoken yes/no during a task
         self._early = None
+        self._pointed = None
+        if self.pointer is not None:  # at the first word, before the hand moves on (#3)
+            threading.Thread(target=self._quietly, args=(self._note_pointer,), daemon=True).start()
+        if self.stay:  # the session opens with the first word
+            try:
+                self._link_for_task().ensure_open()
+                timer = threading.Timer(self.cfg.session_idle_s, self._drop_unused_link)
+                timer.daemon = True
+                timer.start()
+            except Exception:  # the task opens it, or says why it can't
+                pass
         self._warming = threading.Thread(target=self._warm, daemon=True)
         self._warming.start()
         if self.prefetch is not None:
             threading.Thread(target=self._quietly, args=(self.prefetch,), daemon=True).start()
+
+    def _front(self) -> str:
+        """The folder open in the front window (File Explorer or a VS Code workspace), or "" (#160)."""
+        try:
+            return self.front_folder() or ""
+        except Exception:  # no window to read: the usual place
+            return ""
+
+    def warm_start(self) -> threading.Thread:
+        """At start, in the background: load what the first task would otherwise
+        load while the person waits (#170): the list of apps on this computer,
+        the doer and screen modules, the model's connection."""
+        def warm() -> None:
+            from .hands import apps, browser
+            from .hands import agent  # noqa: F401
+
+            apps.installed()
+            browser.available()
+            if self.screen:
+                self._quietly(lambda: __import__("flitli.screen.setup"))
+            self._warm()
+
+        t = threading.Thread(target=self._quietly, args=(warm,), daemon=True)
+        self._warming = t
+        t.start()
+        return t
+
+    def _note_pointer(self) -> None:
+        self._pointed = self.pointer()
 
     def _warm(self) -> None:
         from .llm import get_model
@@ -222,8 +411,8 @@ class Live:
     def early_hear(self, pcm: bytes) -> None:
         """A short pause: transcribe the audio so far. It is only used if the
         person says nothing more (see _early_text); FLITLI_EARLY_STT=0 turns it off."""
-        if self.busy or os.environ.get("FLITLI_EARLY_STT", "1") == "0" or not pcm:
-            return
+        if self.busy or self.stay or os.environ.get("FLITLI_EARLY_STT", "1") == "0" or not pcm:
+            return  # with stay_connected the session hears it
         from .voice.stt import make_stt
 
         early = Early(pcm)
@@ -241,19 +430,40 @@ class Live:
         early, self._early = self._early, None
         if early is None or rate != RATE or not pcm.startswith(early.pcm):
             return None
-        if mic.has_speech(pcm[len(early.pcm):], rate):
+        if mic.has_speech(pcm[len(early.pcm):], rate, floor_db=noise_floor(pcm, rate)):
             return None
         early.done.wait(EARLY_WAIT_S)
         return early.heard
 
     # ------------------------------------------------------------ the work
     def work(self, pcm: bytes | None = None, rate: int = 16000, text: str | None = None) -> None:
-        """Hear (if audio), then do the task. Runs on the worker thread; tests call it directly."""
-        from .cli import friendly
+        """Hear (if audio), then do the task. Runs on the worker thread; tests call it directly.
+        Speech over a reply (barge-in) is the next task, done right after on this thread."""
+        try:
+            while True:
+                if not self._stopped.is_set():
+                    self.run_state.reset()  # a new task: running, step 0 (#42)
+                self._work_once(pcm, rate, text)
+                pcm, self._pending = self._pending, b""
+                if not pcm:
+                    return
+                self._stopped.clear()
+                rate, text = RATE, None
+        finally:
+            if self.lanes_on:
+                self._close_when_idle()  # the talker keeps the conversation between tasks (Esc ends it)
+            else:
+                self._end_link()  # the task ended: so does its voice session
 
+    def _work_once(self, pcm: bytes | None, rate: int, text: str | None) -> None:
+        from .cli import friendly
+        from .voice import usage as voice_usage
+
+        voice_usage.reset()  # start the per-task listening/speaking/translating tally
         turn = self.turn = Turn(time.perf_counter())
         if pcm:
             turn.speech_end = turn.start - mic.trailing_silence(pcm, rate)
+            self._floor = noise_floor(pcm, rate)
         post = self.post
 
         def timed(event: tuple) -> None:
@@ -262,36 +472,66 @@ class Live:
             post(event)
 
         self.post = timed
+        retried = False
         try:
-            language = self.language
-            if pcm is not None:
-                self.post(("state", "hearing", "Understanding…", ""))
-                from .voice.stt import make_stt
+            while True:
+                try:
+                    self._hear_and_do(pcm, rate, text, turn)
+                    break
+                except Exception as exc:  # the bar shows a plain line, never a traceback
+                    # before anything was done: a talker that refuses flitli's settings (#157),
+                    # or a live session whose connection dropped (#163), is replaced and tried once more
+                    if not retried and not turn.first and (self._fall_back(exc) or self._reconnect(exc)):
+                        retried = True
+                        continue
+                    detail = friendly(exc)
+                    from .hands.checkpoint import latest
 
-                heard = self._early_text(pcm, rate)
-                turn.early = heard is not None
-                if heard is None:
-                    heard = asyncio.run(make_stt(self.cfg.stt_spec(), self.cfg).transcribe(pcm, rate))
-                text, language = heard.text, heard.language or language
-            turn.text = time.perf_counter()
-            text = (text or "").strip()
-            if not text:
-                self.post(("state", "error", "I didn't catch that", "Click the mic and try again"))
-                return
-            self.post(("heard", text))
-            language = language or languages.guess(text)
-            self._do(text, language)
-        except Exception as exc:  # the bar shows a plain line, never a traceback
-            self.post(("state", "error", "Something went wrong", friendly(exc)))
+                    if latest(self.cfg.data_dir) is not None:
+                        detail += " Progress is saved: say \"continue\" to pick it up."
+                    self.post(("state", "error", "Something went wrong", detail))
+                    break
         finally:
             self.post = post
             turn.end = time.perf_counter()
             if _timing_on():
                 print(turn.line(), file=sys.stderr, flush=True)
 
+    def _hear_and_do(self, pcm: bytes | None, rate: int, text: str | None, turn) -> None:
+        """Hear the task (if audio) and do it: one try of _work_once."""
+        language = self.language
+        if pcm is not None:
+            self.post(("state", "hearing", "Understanding…", ""))
+            from .voice.stt import make_stt
+
+            if self.stay:  # through the session that stays open for the task
+                heard = self._link_for_task().hear_now(pcm, rate)
+                if self.lanes_on:  # the talker already answered it: keep its reply and calls
+                    heard = _with_text(heard)
+                    self._heard_turn = heard
+                    if not self.by_ear:  # the always-on microphone also catches noise: no switch for that
+                        self._count_empty(heard)
+            else:
+                heard = self._early_text(pcm, rate)
+                turn.early = heard is not None
+            if heard is None:
+                heard = asyncio.run(make_stt(self.cfg.stt_spec(), self.cfg).transcribe(pcm, rate))
+            text, language = heard.text, heard.language or language
+        turn.text = time.perf_counter()
+        text = (text or "").strip()
+        if not text:
+            if pcm is not None and self.by_ear:  # a sound with no words: back to listening, no error
+                self.post(("state", "done", "", "nothing heard"))
+                return
+            self.post(("state", "error", "I didn't catch that", "Click the mic and try again"))
+            return
+        self.post(("heard", text))
+        language = "en" if self.cfg.translate == "no" else language or languages.guess(text)
+        self._do(text, language)
+
     def _reflex(self, task: str) -> bool:
-        """Do a plain command ("scroll down", "ctrl s dabao") at once, with no
-        model call. False when the task needs the agent."""
+        """Do a plain command ("scroll down", "ctrl s dabao", "dusri screen pe
+        le jao") at once, with no model call. False when the task needs the agent."""
         if not self.screen or sys.platform != "win32":
             return False
         from .screen.reflex import format_plan, match
@@ -304,6 +544,17 @@ class Live:
             print(f"Dry-run plan (no clicks or keys ran):\n{plan_line}", flush=True)
             self.post(("show", {"kind": "plan", "steps": [plan_line]}))
             self.post(("state", "done", f"Dry run: {r.why}", "dry-run"))
+            return True
+        if r.kind == "instant":
+            from .screen import instant
+
+            done = instant.do(r.action, r.target)
+            if not done.ok and r.action == "switch_to":
+                return False  # not open yet: the agent can open it
+            if done.ok:
+                self.post(("state", "done", done.said, f"instant, {done.ms:.0f} ms"))
+            else:
+                self.post(("state", "error", done.said, "instant"))
             return True
         from .screen.control import Windows
 
@@ -323,14 +574,72 @@ class Live:
             if self.turn is not None:
                 self.turn.what = "reflex"
             return
+        said, pointed, self._pointed = task, self._pointed, None
+        from .hands.checkpoint import is_continue, latest
+        from .hands.journal import is_undo
+
+        if is_undo(task):  # "undo", "wapas karo": the last task's file changes (#15)
+            if self.turn is not None:
+                self.turn.what = "undo"
+            self._undo_last(language)
+            return
+        if is_continue(task):  # "continue": the task a dropped connection stopped (#90)
+            saved = latest(self.cfg.data_dir)
+            if saved is not None:
+                if self.turn is not None:
+                    self.turn.what = "agent"
+                self._run_doer(saved.task, language, None, checkpoint=saved)
+                return
+        lanes = None
+        if self.lanes_on:
+            lanes = self._lanes_for(language)
+            heard, self._heard_turn = self._heard_turn, None
+            want = self._lane_for(language)
+            if want is not None and self._lane is not None and want != self._lane:
+                self._switch_lane(want, language)
+                if heard is not None and getattr(heard, "audio", None) is not None:
+                    heard.audio.cancel()  # the old talker's voice stops: the new one answers
+                heard = None  # the new talker answers it, told the conversation so far
+            if heard is not None and heard.text.strip() == task.strip():
+                brief = lanes.turn(heard, language)
+            else:
+                brief = lanes.said(task, language)
+            if brief is None:  # the talker answered, or did it at once: no task for the doer
+                if self.turn is not None:
+                    self.turn.what = "talker"
+                self.post(("state", "done", "", "talker"))
+                return
+            task = brief
         if self.turn is not None:
             self.turn.what = "agent"
+        from .screen.pointing import with_pointed
+
+        task = with_pointed(task, pointed, said)  # "isko PDF bana do": what the pointer was on (#3)
+        self._run_doer(task, language, lanes, lanes.started_id if lanes is not None else "")
+
+    def _run_doer(self, task: str, language: str, lanes, task_id: str = "", background: bool = False,
+                  checkpoint=None) -> None:
+        """Run Flitli's agent on `task`. In the foreground it owns the reply,
+        the microphone and Esc; a background task (#131, started while another
+        ran) only shows its steps, waits for the screen lock, and its finish is
+        said by the talker in one line."""
+        began = time.perf_counter()
         from .hands.agent import DoAgent, Hooks
         from .llm import get_task_model
 
         from .voice.translate import Replies
 
-        warmed = self._take_model()
+        if lanes is not None and task_id:
+            lanes.foreground(task_id, not background)
+        if background:
+            stopped = lambda: self._closing.is_set() or lanes.stopped(task_id)  # noqa: E731
+        elif lanes is not None and task_id:
+            stopped = lambda: self._stopped.is_set() or lanes.stopped(task_id)  # noqa: E731
+        else:
+            stopped = self._stopped.is_set
+        if not background:
+            self._fg_id = task_id
+        warmed = None if background else self._take_model()
         model = get_task_model(
             self.cfg,
             task,
@@ -338,32 +647,43 @@ class Live:
             on_fallback=lambda old, new: self.post(("state", "acting", f"{old} failed; switched to {new}", task)),
         )
         replies = Replies(language, self.cfg)
+        if not background:
+            self._task_language = language
+        link = self._link_for_task() if self.stay else None
 
         def log(step: str) -> None:
             if step.split(" ", 1)[0].lower().rstrip(":") in ("say", "ask", "done"):
                 return  # these show as the reply, the question or the summary
             self.post(("state", "acting", pretty_step(step), task))
+            if lanes is not None:  # the talker hears it as data, and now and then says a line about it
+                threading.Thread(target=self._quietly, args=(lambda: lanes.progress(pretty_step(step), task_id),),
+                                 daemon=True).start()
+            elif link is not None:
+                link.note(pretty_step(step))
 
         def say(text: str) -> None:
             text = replies.text(text)
+            if background:  # shown, and told to the talker; its finish line is the talker's (Lanes.finished)
+                self.post(("state", "acting", text, f"task {task_id}"))
+                return
+            if link is not None:
+                link.note(f"told the user: {text}")
             self.post(("state", "speaking", text, ""))
-            self._speak(text, language)
+            if lanes is not None:  # after any line the talker is still saying
+                with self._line_lock:
+                    over = self._speak(text, language, task)
+            else:
+                over = self._speak(text, language, task)
+            if over and not self._stopped.is_set():  # they talked over the reply: theirs is the next task
+                self._pending = over
+                self.stop()
 
         def confirm(question: str) -> bool:
-            if self._stopped.is_set():
-                return False
-            self._answer.clear()
-            self._yes = False
-            # only the first line is translated; the detail keeps the exact command or path
-            title = replies.text(question.splitlines()[0])
-            if self._stopped.is_set():
-                return False
-            self.post(("state", "asking", title, question))
-            self._speak(title, language)
-            if self.listen is not None and not self._answer.is_set():
-                threading.Thread(target=self._hear_answer, daemon=True).start()
-            self._answer.wait(ANSWER_WAIT_S)
-            return self._yes and not self._stopped.is_set()
+            with self._question:  # one question at a time, whichever task asks (#131)
+                return ask(question)
+
+        def ask(question: str) -> bool:
+            return self._ask_yes(question, language, replies, stopped)
 
         gui = None
         if self.screen:
@@ -371,35 +691,595 @@ class Live:
 
             def screen_log(step: str) -> None:
                 self.post(("state", "acting", step.split(": ", 1)[-1], task))
+                if link is not None:
+                    link.note(f"on screen: {step.split(': ', 1)[-1]}")
 
             gui = make_gui(self.cfg, replies.model_language, confirm, log=screen_log, point=self._point,
-                           stopped=self._stopped.is_set, show=lambda e: self.post(("show", e)),
-                           dry_run=self.dry_run)
-        agent = DoAgent(model, Hooks(confirm=confirm, say=say, log=log, gui=gui), self.cfg.data_dir,
-                        language=replies.model_language, cwd=self.cwd, max_turns=self.cfg.max_turns)
+                           stopped=stopped, show=lambda e: self.post(("show", e)),
+                           dry_run=self.dry_run, hold=self._hold if link is not None and not background else (lambda: False),
+                           hide_overlay=self._hide_overlay if self.cfg.show_in_recordings else None,
+                           gate=lambda: self.run_state.gate(stopped))
+            if lanes is not None:  # one mouse and keyboard: one task's screen step at a time (#131)
+                gui = self._screen.wrap(task_id or "1", gui, stopped)
+        hooks = Hooks(confirm=confirm, say=say, log=log, gui=gui, stopped=stopped,
+                      gate=lambda: self.run_state.gate(stopped))
+        if not background:  # the pill's "Step 3 of 6"
+
+            def progress(step: int, total: int) -> None:
+                self.run_state.progress(step, total)
+                self.post(("progress", step, total))
+
+            hooks.progress = progress
+        if link is not None and not background:
+            hooks.interject, hooks.note = self._interject, link.note
+        if lanes is not None:
+            hooks.note = lambda s: None  # progress notes already reach the talker
+            if background:
+                hooks.interject = lambda: lanes.take_correction(task_id)
+            if self.screen or self.until_changed is not None:
+                hooks.wait = lambda what: lanes.wait(what, self._until_changed, task_id)
+        # no place named: new folders go in the folder open in front, else the Desktop (#160)
+        here = self._front()
+        agent = DoAgent(model, hooks,
+                        self.cfg.data_dir,
+                        language=replies.model_language, cwd=here or self.cwd, max_turns=self.cfg.max_turns,
+                        new_place=here or None,
+                        camera=self.camera,
+                        own_words=(lambda: lanes.own_words(task_id)) if lanes is not None else None,
+                        instructions=self._standing(), checkpoint=checkpoint or self._new_checkpoint(),
+                        journal=self._new_journal(), words=self._words())
+        if background:
+            self._background_run(agent, task, lanes, task_id)
+            return
         self.post(("state", "thinking", "Thinking…", task))
+        until = threading.Event()
+        if link is not None and self.follow is not None:  # the microphone stays open for the task
+            follow = self.follow
+            threading.Thread(target=self._quietly, args=(lambda: follow(link.feed, until),), daemon=True).start()
         loop = asyncio.new_event_loop()
         self._loop = loop
+        turn = self.turn
+        if turn is not None:
+            turn.setup_ms = (time.perf_counter() - began) * 1000
         try:
-            self._task = loop.create_task(agent.run(task))
+            self._task = loop.create_task(agent.run(self._with_cut(task)))
             outcome = loop.run_until_complete(self._task)
+            if turn is not None:
+                turn.doer = outcome
         except asyncio.CancelledError:
-            self.post(("state", "idle", "Stopped", "Nothing more will run"))
+            if lanes is not None:
+                self._quietly(lambda: lanes.finished("stopped by the user", False, task_id))
+            if not self._pending:
+                self.post(("state", "idle", "Stopped", "Nothing more will run"))
             return
         finally:
+            until.set()
             self._loop = self._task = None
             loop.close()
+        from .voice import usage as voice_usage
+
+        outcome.add_voice_usage(voice_usage.read())
+        if lanes is not None:
+            self._quietly(lambda: lanes.finished(outcome.summary, outcome.done, task_id))
+        if self._pending:
+            return  # they talked over the reply; their new task comes next
         if self._stopped.is_set():
             self.post(("state", "idle", "Stopped", "Nothing more will run"))
         elif outcome.done:
-            from .llm.pricing import format_inr
+            from .llm.pricing import format_inr, session_audio
 
             detail = f"{len(outcome.steps)} steps"
             if outcome.cost_inr is not None and outcome.cost_inr > 0:
-                detail += f" · {format_inr(outcome.cost_inr)}"
+                detail += f" · {format_inr(outcome.cost_inr)} (est.)"
+            if outcome.cost_missing:
+                detail += f" · {', '.join(outcome.cost_missing)} price unknown"
+            audio = session_audio(outcome.session_seconds)
+            if audio:
+                detail += f" · {audio}"
             self.post(("state", "done", replies.text(outcome.summary), detail))
         else:
             self.post(("state", "error", "Couldn't finish", outcome.summary))
+
+    # ------------------------------------------------------------ stay connected (#48)
+    def _link_for_task(self):
+        """The Link that keeps this task's voice session open (made on first use)."""
+        if self._link is None or self._link.ended:
+            from .config import ConfigError
+            from .voice import session as live_session
+
+            try:
+                max_s = live_session.MAX_SESSION_S.get(self.cfg.session_layer())
+            except ConfigError:
+                if (self.make_talker if self.lanes_on else self.make_session) is None:
+                    raise
+                max_s = None
+            if self.lanes_on:
+                from .voice.talker import make_talker
+
+                make = self._new_talker
+            else:
+                make = self.make_session or (lambda: live_session.make_session(self.cfg, self.language))
+            self._lock = OnsetLock()
+            self._link = live_session.Link(
+                make, self._lock, on_heard=self._heard_mid_task, idle_s=self.cfg.session_idle_s, max_s=max_s,
+                silence_s=mic.silence_s(), floor_db=self._floor, busy=self._quiet_now,
+                on_status=lambda text: self.post(("session", text)), clock=self.clock)
+            if self.lanes_on and self._lanes is not None:
+                self._link.seed(self._lanes.transcript())  # a new talker hears the conversation so far
+        return self._link
+
+    # ------------------------------------------------------------ two lanes (#125)
+    def _can_talk(self) -> bool:
+        """True when a talker can be made: a fake one, or one whose keys are set."""
+        if self.make_talker is not None:
+            return True
+        from .voice.talker import pick_lane
+
+        return pick_lane(self.cfg, self.language) is not None
+
+    def _first_lane(self) -> str | None:
+        from .voice.talker import pick_lane
+
+        return pick_lane(self.cfg, self.language)
+
+    def _lane_for(self, language: str) -> str | None:
+        """The talker for the language just heard (None: keep the one in use)."""
+        from .voice.talker import pick_lane
+
+        if self.cfg.talker or not language:
+            return None
+        lane = pick_lane(self.cfg, language)
+        return None if lane in self._refused else lane  # a talker that refused the session stays off (#157)
+
+    def _new_talker(self):
+        """A talker for the current lane; one that hears while you speak shows its partial transcript."""
+        if self.make_talker is not None:
+            talker = self.make_talker(self._lane)
+        else:
+            from .voice.talker import make_talker
+
+            talker = make_talker(self.cfg, self.language, self._lane)
+        if hasattr(talker, "on_partial"):
+            talker.on_partial = lambda text: self.post(("state", "hearing", text, "partial"))
+        if hasattr(talker, "on_audio") and getattr(talker, "own_voice", False):
+            talker.on_audio = self._reply_started  # its own voice plays from the first chunk (#168)
+        return talker
+
+    @property
+    def speaking(self) -> bool:
+        """True while one of flitli's lines is waiting to play or playing in the
+        background (a talker's answer after its task ended): the always-on
+        microphone stays shut, so it doesn't hear flitli's own voice (#176)."""
+        with self._lines_lock:
+            return self._lines > 0
+
+    def _play_line(self, fn: Callable[[], None]) -> None:
+        """Run `fn` (one spoken line) on its own thread, after any line still
+        playing; `speaking` is True from now until it ends."""
+        with self._lines_lock:
+            self._lines += 1
+
+        def run() -> None:
+            try:
+                with self._line_lock:
+                    fn()
+            except Exception:
+                pass
+            finally:
+                with self._lines_lock:
+                    self._lines -= 1
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _reply_started(self, reply) -> None:
+        """The talker began to speak (its first audio chunk, on its network
+        thread): play it as it streams in, after any line still playing."""
+        lanes = self._lanes
+        lang = (lanes.language if lanes is not None else "") or self._task_language or self.language
+        if not self.speak_enabled or self._stopped.is_set() or not self._own_voice_for(lang) or not reply.claim():
+            return  # not spoken now: _say_line still gets it with the words, and decides then
+
+        self._play_line(lambda: self._speak_own(reply, ""))
+
+    @staticmethod
+    def _own_voice_for(language: str) -> bool:
+        """True when the live talkers' own voices cover `language` (unknown yet: let it play)."""
+        from .voice import gemini_live
+
+        return not language or gemini_live.can_speak(language)
+
+    def _speak_own(self, reply, text: str) -> None:
+        """Play the talker's own spoken reply; stop() cuts it off, as it does a spoken line."""
+        if not self.speak_enabled or self._stopped.is_set():
+            reply.cancel()
+            return
+        from .voice import tts
+
+        hush = self._hush = threading.Event()
+        try:
+            if self._can_overhear():  # speech over it stops it and is the next request (#178)
+                self._next_turn(self._overheard(lambda echo: tts.say_audio(reply, text, stop=hush, echo=echo), hush))
+            else:
+                tts.say_audio(reply, text, stop=hush)
+        except Exception:  # the answer is on screen even if it can't be played
+            pass
+        finally:
+            self._hush = None
+
+    def _switch_lane(self, lane: str, language: str, why: str = "") -> None:
+        """Change talker (the person switched language, or the live one heard
+        nothing twice), keeping the conversation: the new one is told it."""
+        names = {"gemini-live": "Gemini Live", "openai-live": "OpenAI Realtime", "sarvam": "Sarvam"}
+        self._end_link()
+        self._lane = lane
+        self._empty = 0
+        lang = languages.name(language) if language else ""
+        self.post(("session", why or (f"{lang} via {names.get(lane, lane)}" if lang else names.get(lane, lane))))
+
+    def _fall_back(self, exc: BaseException) -> bool:
+        """A live talker whose server refused flitli's session itself (#157):
+        switch to the Sarvam talker, say so once, and don't go back to the
+        refused one. True when the task should be tried again with it."""
+        from .voice.session import refused
+        from .voice.talker import lane_ready
+
+        if not self.lanes_on or self._lane not in ("gemini-live", "openai-live") or not refused(exc):
+            return False
+        if self.make_talker is None and not lane_ready(self.cfg, "sarvam"):
+            return False
+        names = {"gemini-live": "Gemini Live", "openai-live": "OpenAI Realtime"}
+        self._refused.add(self._lane)
+        print(f"flitli: {names[self._lane]} refused the session ({str(exc)[:160]}); using the Sarvam talker",
+              file=sys.stderr, flush=True)
+        self._switch_lane("sarvam", "", f"Switched to Sarvam: {names[self._lane]} refused the session")
+        return True
+
+    def _reconnect(self, exc: BaseException) -> bool:
+        """The live session's connection dropped (a weak network): close it so
+        the next try opens a new one, which is told the conversation so far.
+        True when the task should be tried again (#163)."""
+        from .voice.session import dropped
+
+        if not self.stay or self._link is None or not dropped(exc):
+            return False
+        print(f"flitli: the voice session dropped ({str(exc)[:160]}); opening a new one", file=sys.stderr, flush=True)
+        self._end_link()
+        self.post(("session", "Reconnected: the voice connection dropped"))
+        return True
+
+    def _count_empty(self, heard) -> None:
+        """Two spoken tasks in a row with no text from a live talker: switch to the Sarvam talker."""
+        from .voice.talker import lane_ready
+
+        if heard is not None and heard.text.strip():
+            self._empty = 0
+            return
+        self._empty += 1
+        if self._empty >= 2 and self._lane in ("gemini-live", "openai-live") and (
+                self.make_talker is not None or lane_ready(self.cfg, "sarvam")):
+            self._switch_lane("sarvam", "", "Switched to Sarvam: the live model heard nothing twice")
+
+    def _lanes_for(self, language: str):
+        """The conversation's Lanes (kept between tasks, like the talker's session)."""
+        from .lanes import Lanes
+
+        if self._lanes is None:
+            self._lanes = Lanes(lambda method, *args: self._link_for_task().ask(method, *args),
+                                speak=self._say_line, on_stop=self._stop_doer, post=lambda e: self.post(e),
+                                language=language or self.language, clock=self.clock,
+                                camera=self.camera.frame if self.camera is not None else None,
+                                on_stop_task=self._stop_task, speaking=self._lock_held,
+                                parallel=True,  # the doer starts while the talker answers the tool call (#125)
+                                on_started=lambda brief, tid: self._start_background(
+                                    brief, self._task_language or self.language, tid))
+        return self._lanes
+
+    def _say_line(self, text: str, language: str, audio=None) -> None:
+        """Say one of the talker's lines in the background, after any line
+        still playing (never two at once), so the doer starts at once.
+        `audio` is the talker's own voice for it (#168): it is played (or is
+        already playing) instead of a second text-to-speech call; with no
+        audio the line is read out as before."""
+        if audio is not None:
+            if audio.claimed:  # already playing as it streamed in
+                return
+            if not self._own_voice_for(language or self._task_language or self.language):
+                audio.cancel()  # a language its voice doesn't cover: shown, and read out where flitli can
+            elif audio.has_audio and audio.claim():
+                self._play_line(lambda: self._speak_own(audio, text))
+                return
+        lang = language or self._task_language or self.language
+        if self.speak_enabled and lang and lang not in self._no_voice:
+            from .voice import tts
+
+            if not tts.can_say(lang, self.cfg):  # no voice for it yet (#1): say so once, the text is shown
+                self._no_voice.add(lang)
+                self.post(("state", "speaking", text,
+                           f"Spoken replies in {languages.name(lang)} aren't available yet, so they show here"))
+
+        self._play_line(lambda: self._speak_plain(text, lang))
+
+    def _ask_yes(self, question: str, language: str, replies, stopped: Callable[[], bool]) -> bool:
+        """Ask aloud and on the bar; True only for their own yes (spoken or a click)."""
+        if stopped():
+            return False
+        self._answer.clear()
+        self._yes = False
+        # only the first line is translated; the detail keeps the exact command or path
+        title = replies.text(question.splitlines()[0])
+        if stopped():
+            return False
+        self.post(("state", "asking", title, question))
+        self._asking = True  # a spoken yes or no is the answer, not a correction
+        try:
+            over = self._speak(title, language)
+            if over:  # they answered over the question
+                threading.Thread(target=self._hear_answer, args=(over,), daemon=True).start()
+            elif self.listen is not None and not self._answer.is_set():
+                threading.Thread(target=self._hear_answer, daemon=True).start()
+            self._answer.wait(ANSWER_WAIT_S)
+        finally:
+            self._asking = False
+        return self._yes and not stopped()
+
+    def _undo_last(self, language: str) -> None:
+        """'undo', 'wapas karo' (#15): put back the last task's file changes, after a yes."""
+        from .hands import journal
+        from .voice.translate import Replies
+
+        replies = Replies(language, self.cfg)
+        last = journal.last(self.cfg.data_dir)
+        if last is None:
+            self.post(("state", "done", replies.text("Nothing to undo"), "No task has changed your files since the last undo"))
+            return
+        n = len(last.changes)
+        listed = "\n".join(journal.describe(c) for c in last.changes[:8]) + (f"\n… and {n - 8} more" if n > 8 else "")
+        if not self._ask_yes(f"Undo the last task's {n} change{'s' if n != 1 else ''}?\n{listed}", language, replies,
+                             self._stopped.is_set):
+            self.post(("state", "idle", replies.text("Nothing was changed"), ""))
+            return
+        report = journal.undo(last)
+        undone = sum(1 for _, what, _ in report if what == "undone")
+        stayed = [f"{journal.describe(c)}: {why}" for c, what, why in report if what != "undone"]
+        self.post(("state", "done", replies.text(f"Undid {undone} of {n} changes"),
+                   "; ".join(stayed[:3]) or "Everything is back as it was"))
+
+    @staticmethod
+    def _words() -> list[str]:
+        from .hands.names import load_words
+
+        try:
+            return load_words()
+        except OSError:
+            return []
+
+    def _new_journal(self):
+        from .hands.journal import Journal
+
+        return Journal(self.cfg.data_dir)
+
+    def _new_checkpoint(self):
+        from .hands.checkpoint import Checkpoint
+
+        return Checkpoint.new(self.cfg.data_dir)
+
+    def _standing(self) -> str:
+        """Your standing instructions (#132), read for each task so an edit counts at once."""
+        standing = getattr(self.cfg, "standing", None)
+        if standing is None:
+            return ""
+        try:
+            return standing().text
+        except Exception:  # an unreadable file was reported at start; the task goes on without it
+            return ""
+
+    def _lock_held(self) -> bool:
+        """True while the person is talking (the onset lock is held)."""
+        return bool(self._lock.held)
+
+    def _stop_task(self, task_id: str) -> None:
+        """The talker's stop_task for one task: the foreground one stops as
+        before; a background one stops before its next step (Lanes marked it)."""
+        if not task_id or task_id == self._fg_id:
+            self._stop_doer()
+
+    def _start_background(self, brief: str, language: str, task_id: str) -> None:
+        """A task the talker started while another one runs (#131)."""
+        lanes = self._lanes
+
+        def run() -> None:
+            try:
+                self._run_doer(brief, language, lanes, task_id, background=True)
+            except Exception as exc:  # a failed background task ends with a line, never silently
+                why = f"could not finish: {exc}"
+                self._quietly(lambda: lanes.finished(why, False, task_id))
+
+        thread = threading.Thread(target=run, name=f"flitli-task-{task_id}", daemon=True)
+        self._background = {k: t for k, t in self._background.items() if t.is_alive()}
+        self._background[task_id] = thread
+        thread.start()
+
+    def _background_run(self, agent, task: str, lanes, task_id: str) -> None:
+        """Run a background task's agent on its own event loop, then tell the talker."""
+        loop = asyncio.new_event_loop()
+        try:
+            outcome = loop.run_until_complete(agent.run(task))
+        finally:
+            loop.close()
+        lanes.finished(outcome.summary, outcome.done, task_id)
+        self.post(("task", task_id, "done" if outcome.done else "stopped", outcome.summary))
+
+    def _until_changed(self, limit_s: float, stopped: Callable[[], bool]) -> bool:
+        """Wait for the waiting task's window (the front one now) to change; no model call (#131)."""
+        stop = lambda: stopped() or self._closing.is_set()  # noqa: E731
+        if self.until_changed is not None:
+            return self.until_changed(limit_s, stop)
+        from .screen.capture import front_rect
+        from .screen.watch import wait_for_change
+
+        try:
+            return wait_for_change(limit_s, stop, rect=front_rect())
+        except Exception:  # no screen to watch: wait the time out, still stoppable
+            end = self.clock() + limit_s
+            while self.clock() < end and not stop():
+                time.sleep(0.2)
+            return False
+
+    def _stop_doer(self) -> None:
+        """The talker's stop_task: the doer stops before its next step; the talker stays."""
+        self._stopped.set()
+        self.answer(False)
+        loop, task = self._loop, self._task
+        if loop is not None and task is not None and not task.done():
+            loop.call_soon_threadsafe(task.cancel)
+
+    def _close_when_idle(self) -> None:
+        """Close the talker after session_idle_s with no new task (a new one keeps it)."""
+        link = self._link
+        if link is None:
+            return
+
+        def later() -> None:
+            if not self.busy and self._link is link and self.clock() - getattr(link, "_last", 0.0) >= self.cfg.session_idle_s - 0.5:
+                self._end_link()
+
+        timer = threading.Timer(self.cfg.session_idle_s, later)
+        timer.daemon = True
+        timer.start()
+
+    def _end_link(self) -> None:
+        """Close the task's voice session. Returns once it is closed, even when
+        another thread (Esc, or a spoken "ruko") started closing it first."""
+        link = self._link
+        if link is None:
+            return
+        link.end()
+        if self._link is link:
+            self._link = None
+
+    def _drop_unused_link(self) -> None:
+        """Someone started talking but no task followed: close the session opened for it."""
+        if not self.busy:
+            self._end_link()
+
+    def _quiet_now(self) -> bool:
+        """True while flitli speaks or waits for a yes/no: speech then is not a correction."""
+        return self._hush is not None or self._asking
+
+    def _interject(self) -> str:
+        """Before each step: wait while the person talks, then what they said ('' for nothing)."""
+        self._lock.wait(stopped=self._stopped.is_set)
+        said = self._lock.take()
+        lanes = self._lanes
+        if lanes is not None:  # a correction the talker passed on by itself
+            said = " ".join(t for t in (said, lanes.take_correction(self._fg_id)) if t)
+        return said
+
+    def _hold(self) -> bool:
+        """Before each screen step: wait while the person talks; True when they said a change."""
+        self._lock.wait(stopped=self._stopped.is_set)
+        return self._lock.pending()
+
+    def _heard_mid_task(self, heard) -> str:
+        """Something said mid-task, understood: stop, answer it, or return it as a correction."""
+        from .voice.session import kind
+
+        if heard is None or not heard.text.strip():
+            return ""
+        self.post(("heard", heard.text))
+        if self.lanes_on and self._lanes is not None:  # the talker decides: correct, stop, answer, act
+            lanes = self._lanes
+            language = heard.language or self._task_language or self.language
+            brief = lanes.turn(heard, language)
+            if brief is not None and lanes.started_id:  # "meanwhile, do this": a second task (#131)
+                self._start_background(brief, language, lanes.started_id)
+            return lanes.take_correction(self._fg_id)
+        what = kind(heard)
+        if what == "stop":
+            self.stop()
+            return ""
+        if what == "question":  # answered while the task waits, then the task goes on
+            self.post(("state", "speaking", heard.reply, ""))
+            self._speak_plain(heard.reply, heard.language or self._task_language or self.language)
+            return ""
+        return heard.text
+
+    def _speak_plain(self, text: str, language: str) -> None:
+        """Say `text` aloud with no listening over it; stop() cuts it off."""
+        if not self.speak_enabled or not text.strip() or self._stopped.is_set():
+            return
+        from .voice import tts
+
+        hush = self._hush = threading.Event()
+        try:
+            if not tts.can_say(language, self.cfg):
+                pass
+            elif self._can_overhear():  # speech over it stops it and is the next request (#178)
+                self._next_turn(self._overheard(
+                    lambda echo: tts.say(text, language, self.cfg, stop=hush, echo=echo), hush))
+            else:
+                tts.say(text, language, self.cfg, stop=hush)
+        except Exception:  # the answer is on screen even if it can't be spoken
+            pass
+        finally:
+            self._hush = None
+
+    def _can_overhear(self) -> bool:
+        """Listen over a talker's line: barge-in is on, there is a microphone,
+        and no task runs in the foreground (then the microphone already goes to
+        the talker, as a correction)."""
+        return bool(self.barge_in and self.overhear is not None and self._task is None
+                    and not self._stopped.is_set())
+
+    def _overheard(self, play: Callable, hush: threading.Event) -> bytes:
+        """Run `play(echo)` (one spoken line) while overhear() feeds the
+        microphone to a BargeIn: if the person talks over it, it stops (hush)
+        and what they said is returned once they pause, else b""."""
+        from .voice.barge import MAX_SECONDS, BargeIn, Echo
+
+        echo, until = Echo(), threading.Event()
+        cut = BargeIn(echo=echo, stop=hush, floor_db=self._floor, silence_s=mic.silence_s())
+        overhear = self.overhear
+        ear = threading.Thread(target=self._quietly, args=(lambda: overhear(cut, until),), daemon=True)
+        ear.start()
+        try:
+            play(echo)
+        finally:
+            until.set()
+        if not cut.cut_in:
+            ear.join(1.0)
+            return b""
+        self.post(("state", "listening", "", ""))
+        ear.join(MAX_SECONDS + 2)  # until they pause
+        return cut.audio()
+
+    def _next_turn(self, pcm: bytes) -> None:
+        """What the person said over a line: the next request, now if nothing
+        runs, else right after the task that is ending (the worker's _pending)."""
+        if not pcm:
+            return
+        if not self.busy:
+            self.start_audio(pcm, RATE)
+            return
+        self._pending = pcm
+
+        def later() -> None:  # the worker may already be past the point where it takes _pending
+            deadline = time.monotonic() + 10.0
+            while self.busy and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if not self.busy and self._pending is pcm:
+                self._pending = b""
+                self.start_audio(pcm, RATE)
+
+        threading.Thread(target=self._quietly, args=(later,), daemon=True).start()
+
+    def _hide_overlay(self, hidden: bool) -> None:
+        """Ask the overlay to withdraw (or restore) its windows around the
+        model's screenshot, so it stays out of that shot even when
+        show_in_recordings keeps it visible to screen recorders."""
+        done = threading.Event()
+        self.post(("hide_overlay", hidden, done))
+        done.wait(1.0)
 
     def _point(self, x: int, y: int, why: str) -> None:
         """Show the next spot on screen (the window flies the butterfly there)
@@ -408,11 +1288,23 @@ class Live:
         self.post(("point", x, y, why, landed))
         landed.wait(1.5)
 
-    def _hear_answer(self) -> None:
-        """Listen for a spoken yes or no. Clicking (answer()) still works meanwhile."""
+    def _with_cut(self, task: str) -> str:
+        """The task for the model, with a note when it was said over an earlier reply."""
+        cut, self._cut = self._cut, None
+        if cut is None:
+            return task
+        earlier, heard = cut
+        what = f'they heard only: "{heard}"' if heard else "they heard none of it"
+        return (f"{task}\n\n(The user said this while you were speaking a reply during an earlier task, "
+                f'"{earlier}". That task was stopped. Of your reply, {what}.)')
+
+    def _hear_answer(self, pcm: bytes | None = None) -> None:
+        """Listen for a spoken yes or no (or use `pcm`, said over the question).
+        Clicking (answer()) still works meanwhile."""
         try:
             self.post(("state", "listening", "", ""))
-            pcm = self.listen() if self.listen else b""
+            if pcm is None:
+                pcm = self.listen() if self.listen else b""
             if not pcm or self._answer.is_set():
                 self.post(("state", "asking", "", ""))
                 return
@@ -424,14 +1316,47 @@ class Live:
         except Exception:  # an answer that can't be heard leaves the question open
             self.post(("state", "asking", "", ""))
 
-    def _speak(self, text: str, language: str) -> None:
+    def _speak(self, text: str, language: str, task: str = "") -> bytes:
+        """Say `text` aloud; stop() cuts it off mid-sentence. With barge-in the
+        microphone stays open meanwhile: if the person talks over the reply, it
+        stops at once and what they said is returned (else b"")."""
         if not self.speak_enabled or not text.strip() or self._stopped.is_set():
-            return
+            return b""
         from .voice import tts
 
+        hush = self._hush = threading.Event()
         try:
             if not tts.can_say(language, self.cfg):
-                return
-            tts.say(text, language, self.cfg)
+                return b""
+            if not (self.barge_in and self.overhear is not None):
+                tts.say(text, language, self.cfg, stop=hush)
+                return b""
+            return self._speak_over(text, language, task, hush)
         except Exception:  # the words are on screen even if they can't be spoken
-            pass
+            return b""
+        finally:
+            self._hush = None
+
+    def _speak_over(self, text: str, language: str, task: str, hush: threading.Event) -> bytes:
+        """Speak while overhear() feeds the microphone to a BargeIn."""
+        from .voice import tts
+        from .voice.barge import MAX_SECONDS, BargeIn, Echo
+
+        echo, until = Echo(), threading.Event()
+        cut = BargeIn(echo=echo, stop=hush, floor_db=self._floor, silence_s=mic.silence_s())
+        overhear = self.overhear
+        ear = threading.Thread(target=self._quietly, args=(lambda: overhear(cut, until),), daemon=True)
+        ear.start()
+        spoken = None
+        try:
+            spoken = tts.say(text, language, self.cfg, stop=hush, echo=echo)
+        finally:
+            until.set()
+        if not cut.cut_in:
+            ear.join(1.0)
+            return b""
+        self.post(("state", "listening", "", ""))
+        ear.join(MAX_SECONDS + 2)  # until they pause
+        if task:  # what the model is told with the next task
+            self._cut = (task, spoken.heard if spoken is not None else "")
+        return cut.audio()

@@ -75,7 +75,7 @@ def test_model_auto_pick(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "g")
     assert load().model_spec().startswith("gemini:")
     monkeypatch.setenv("CLAUDE_API_KEY", "c")
-    assert load().model_spec() == "anthropic:claude-sonnet-5-5"  # Claude thinks...
+    assert load().model_spec() == "anthropic:claude-haiku-5-5"  # Claude thinks...
     assert load().stt_spec() == "sarvam:saaras:v4"  # ...and Sarvam listens
 
 
@@ -493,14 +493,11 @@ def test_short_vs_long_task_routing_and_fallback(tmp_path, monkeypatch, capsys):
     cfg = load()
 
     short_specs = cfg.model_candidates("check git status")
-    assert short_specs == [
-        "anthropic:claude-haiku-5-5",
-        "anthropic:claude-sonnet-5-5",
-        "gemini:gemini-3.5-flash",
-    ]
+    # Haiku is the default Claude brain, so a short task needs no separate fast model.
+    assert short_specs == ["anthropic:claude-haiku-5-5", "gemini:gemini-3.5-flash"]
 
     long_specs = cfg.model_candidates("convert report.docx in Documents to PDF and then email it to the team")
-    assert long_specs == ["anthropic:claude-sonnet-5-5", "gemini:gemini-3.5-flash"]
+    assert long_specs == ["anthropic:claude-haiku-5-5", "gemini:gemini-3.5-flash"]
 
     # Explicit --provider, FLITLI_PROVIDER, and config.toml provider remain pinned (never cross-vendor).
     assert load(provider="openai:gpt-5").model_candidates("check git status") == ["openai:gpt-5"]
@@ -536,7 +533,7 @@ def test_short_vs_long_task_routing_and_fallback(tmp_path, monkeypatch, capsys):
     assert res.cached_tokens == 500_000
     assert res.cost_inr == pytest.approx(pricing.cost_inr("gemini:gemini-3.5-flash", 1_000_000, 100_000, 500_000))
     out = capsys.readouterr().out
-    assert "anthropic:claude-sonnet-5-5" in out and "switched to gemini:gemini-3.5-flash" in out
+    assert "anthropic:claude-haiku-5-5" in out and "switched to gemini:gemini-3.5-flash" in out
 
     # Explicit provider error fails without falling back to another vendor.
     pinned_model = get_task_model(load(provider="anthropic:claude-sonnet-5-5"), "hi", client=mock_client(handler))

@@ -211,7 +211,7 @@ class FakeWatcher:
     def signature(self):
         return b"same"
 
-    def look(self, encode=True):
+    def look(self, encode=True, redact_boxes=None, fresh=False):
         self.encoded.append(encode)
         return Shot(b"\x89PNG" if encode else b"", 1000, 500, 1.0)
 
@@ -230,4 +230,4 @@ def test_watcher_look_without_encoding_keeps_the_size():
 
     w = Watcher(lambda: (Image.new("RGB", (3000, 1000), "white"), 5, 0), max_width=1500)
     full, bare = w.look(), w.look(encode=False)
-    assert bare.png == b"" and (bare.width, bare.height, bare.scale, bare.left) == (full.width, full.height, full.scale, 5)
+    assert bare.image == b"" and (bare.width, bare.height, bare.scale, bare.left) == (full.width, full.height, full.scale, 5)

@@ -156,7 +156,7 @@ def _cfg(monkeypatch, **keys):
 
 
 def test_screen_model_prefers_claude_then_gemini(monkeypatch):
-    assert _cfg(monkeypatch, SARVAM_API_KEY="s", CLAUDE_API_KEY="c").screen_spec() == "anthropic:claude-sonnet-5-5"
+    assert _cfg(monkeypatch, SARVAM_API_KEY="s", CLAUDE_API_KEY="c").screen_spec() == "anthropic:claude-haiku-5-5"
     monkeypatch.delenv("CLAUDE_API_KEY")
     assert _cfg(monkeypatch, GEMINI_API_KEY="g").screen_spec().startswith("gemini:")
 
@@ -188,7 +188,7 @@ def test_agent_prompt_mentions_the_screen_agent_only_when_on():
 
 # ------------------------------------------------------------ screenshots reach each API
 def test_adapters_send_screenshots():
-    msgs = [Message("system", "s"), Message("user", "look", images=[b"png"])]
+    msgs = [Message("system", "s"), Message("user", "look", images=[b"png"])]  # unknown bytes: labelled PNG
     a = Anthropic("m", "k", "u").payload(msgs, 10)["messages"][0]["content"]
     assert a[0]["type"] == "image" and a[0]["source"]["data"] == "cG5n" and a[1] == {"type": "text", "text": "look"}
     o = OpenAIChat("m", "k", "u").payload(msgs, 10)["messages"][1]["content"]
@@ -256,7 +256,7 @@ def test_watcher_spots_change_and_settles():
     assert w.settle(timeout=2, quiet=0.05)
     assert w.signature() == fingerprint(Image.new("RGB", (200, 100), "white"))
     shot = w.look()
-    assert shot.png.startswith(b"\x89PNG") and (shot.width, shot.scale) == (200, 1.0)
+    assert shot.image.startswith(b"\xff\xd8\xff") and (shot.width, shot.scale) == (200, 1.0)  # JPEG by default
 
 
 def test_a_step_that_changed_nothing_is_noted():
@@ -378,7 +378,7 @@ def test_look_gets_a_screenshot_next_turn():
     a = ScreenAgent(model, shot, FakeControl(), ScreenHooks(), settle_s=0,
                     reader_factory=lambda: FakeReader(Snapshot("App", items)))
     assert a.run("x") == "ok"
-    assert model.seen[0][1].images == [] and model.seen[1][1].images == [shot().png]
+    assert model.seen[0][1].images == [] and model.seen[1][1].images == [shot().image]
 
 
 def test_unknown_target_is_reported_not_clicked():
@@ -396,7 +396,7 @@ def test_claude_is_the_first_choice_for_brain_and_screen(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "x")
     monkeypatch.setenv("CLAUDE_API_KEY", "x")
     cfg = load()
-    assert cfg.model_spec() == "anthropic:claude-sonnet-5-5" and cfg.screen_spec() == "anthropic:claude-sonnet-5-5"
+    assert cfg.model_spec() == "anthropic:claude-haiku-5-5" and cfg.screen_spec() == "anthropic:claude-haiku-5-5"
 
 
 # ------------------------------------------------------------ careful with the person's things
@@ -663,7 +663,12 @@ def test_private_app_sends_no_screenshot_and_watch_redacts(monkeypatch):
     redacted = w.look(encode=True, redact_boxes=[(10, 10, 30, 20)])
     import io
 
-    with Image.open(io.BytesIO(redacted.png)) as img:
+    with Image.open(io.BytesIO(redacted.image)) as img:  # JPEG: close to the colours, not exact
+        assert max(img.getpixel((20, 20))) < 12
+        assert all(abs(a - b) < 12 for a, b in zip(img.getpixel((2, 2)), (200, 100, 50)))
+    png = Watcher(grab=lambda: (Image.new("RGB", (100, 80), (200, 100, 50)), 0, 0), fmt="png")
+    png.capture()
+    with Image.open(io.BytesIO(png.look(encode=True, redact_boxes=[(10, 10, 30, 20)]).image)) as img:
         assert img.getpixel((20, 20)) == (0, 0, 0)
         assert img.getpixel((2, 2)) == (200, 100, 50)
 
@@ -673,7 +678,7 @@ def test_snap_none_fails_closed_and_normal_app_capture_and_failures(tmp_path):
 
     # Direct redact_shot(shot, None) fails closed instead of returning unredacted bytes.
     hidden, note = redact_shot(shot(), None)
-    assert hidden.png == b"" and "Screenshot hidden" in note
+    assert hidden.image == b"" and "Screenshot hidden" in note
 
     # When reader_factory fails / returns snap=None with a private front title, no screenshot is taken or uploaded.
     shots_taken = []
@@ -715,3 +720,102 @@ def test_snap_none_fails_closed_and_normal_app_capture_and_failures(tmp_path):
         settle_s=0, reader_factory=lambda: FakeReader(normal_snap),
     )
     assert a_ok.run("edit note") == "ok" and model4.seen[0][1].images == [b"\x89PNG fake"]
+
+
+# ------------------------------------------------------------ JPEG screenshots (#115)
+JPEG = b"\xff\xd8\xff\xe0 fake"
+PNG = b"\x89PNG\r\n\x1a\n fake"
+
+
+def test_adapters_label_jpeg_and_png_screenshots():
+    for data, mime in ((JPEG, "image/jpeg"), (PNG, "image/png")):
+        msgs = [Message("system", "s"), Message("user", "look", images=[data])]
+        a = Anthropic("m", "k", "u").payload(msgs, 10)["messages"][0]["content"]
+        assert a[0]["source"]["media_type"] == mime
+        o = OpenAIChat("m", "k", "u").payload(msgs, 10)["messages"][1]["content"]
+        assert o[1]["image_url"]["url"].startswith(f"data:{mime};base64,")
+        g = Gemini("m", "k", "u").payload(msgs, 10)["contents"][0]["parts"]
+        assert g[0]["inline_data"]["mime_type"] == mime
+
+
+def test_screenshot_format_setting(tmp_path, monkeypatch):
+    missing = tmp_path / "none.toml"
+    assert load(missing).screenshot_format == "jpeg"
+    monkeypatch.setenv("FLITLI_SCREENSHOT_FORMAT", "PNG")
+    assert load(missing).screenshot_format == "png"
+    monkeypatch.setenv("FLITLI_SCREENSHOT_FORMAT", "jpg")
+    assert load(missing).screenshot_format == "jpeg"
+    monkeypatch.delenv("FLITLI_SCREENSHOT_FORMAT")
+    file = tmp_path / "config.toml"
+    file.write_text('screenshot_format = "png"\n', encoding="utf-8")
+    assert load(file).screenshot_format == "png"
+    file.write_text('screenshot_format = "gif"\n', encoding="utf-8")
+    with pytest.raises(ConfigError, match="jpeg or png"):
+        load(file)
+
+
+def test_watcher_encodes_jpeg_by_default_and_png_when_asked():
+    from PIL import Image
+
+    from flitli.screen.capture import image_format
+    from flitli.screen.watch import Watcher
+
+    def grab():
+        return Image.new("RGB", (2560, 1440), (30, 120, 200)), 0, 0
+
+    jpeg, png = Watcher(grab=grab), Watcher(grab=grab, fmt="png")
+    for w in (jpeg, png):
+        w.capture()
+    j, p = jpeg.look(), png.look()
+    assert image_format(j.image) == "jpeg" and j.ext == "jpg"
+    assert image_format(p.image) == "png" and p.ext == "png"
+    assert (j.width, j.height, j.scale) == (p.width, p.height, p.scale) == (1280, 720, 2.0)  # 1280 px limit kept
+
+
+def test_password_boxes_are_blacked_out_before_encoding(monkeypatch):
+    """With the live watcher, the agent passes the password boxes to the
+    watcher, which blacks them out on the raw frame and encodes once."""
+    import io
+
+    from PIL import Image
+
+    from flitli.screen import capture, redact, watch
+
+    encoded = []
+    real = capture.encode_image
+
+    def spy(img, fmt="jpeg", quality=capture.JPEG_QUALITY):
+        encoded.append((img.getpixel((50, 42)), fmt))
+        return real(img, fmt, quality)
+
+    monkeypatch.setattr(watch, "encode_image", spy)
+    monkeypatch.setattr(redact, "redact_image", lambda *a, **k: pytest.fail("no decode and re-encode needed"))
+    w = watch.Watcher(grab=lambda: (Image.new("RGB", (200, 120), (240, 240, 240)), 0, 0))
+    items = pick([raw("Edit", "Password", (20, 30, 80, 25), password=True)])
+    shown = []
+    model = Fake(replies=[json.dumps({"action": "done", "summary": "ok"})])
+    a = ScreenAgent(model, shot, FakeControl(), ScreenHooks(show=shown.append), watcher=w,
+                    reader_factory=lambda: FakeReader(Snapshot("Sign in", items)))
+    assert a.run("sign in") == "ok"
+    assert encoded == [((0, 0, 0), "jpeg")]  # black before the encoder saw the picture
+    sent = model.seen[0][1].images[0]
+    assert sent[:3] == b"\xff\xd8\xff"
+    with Image.open(io.BytesIO(sent)) as img:
+        assert max(img.getpixel((50, 42))) < 12 and min(img.getpixel((5, 5))) > 228
+    assert any(e.get("kind") == "privacy" and "Blacked out 1 password field" in e.get("note", "") for e in shown)
+
+
+def test_redact_image_keeps_the_format():
+    import io
+
+    from PIL import Image
+
+    from flitli.screen.capture import encode_image, image_format
+    from flitli.screen.redact import redact_image
+
+    img = Image.new("RGB", (100, 60), (240, 240, 240))
+    for fmt in ("jpeg", "png"):
+        out, count = redact_image(encode_image(img, fmt), [(10, 10, 20, 20)])
+        assert count == 1 and image_format(out) == fmt
+        with Image.open(io.BytesIO(out)) as back:
+            assert max(back.getpixel((20, 20))) < 12

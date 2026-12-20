@@ -2,14 +2,36 @@
 
 "scroll down", "neeche scroll karo", "press ctrl+s", "enter dabao" are plain
 enough to act on directly, so they take a fraction of a second instead of a
-round trip to the model. Anything else returns None and goes to the agent.
-Reflexes never do anything risky: no clicks, no typing, no closing.
+round trip to the model. So are window moves and everyday settings ("full
+screen karo", "dusri screen pe le jao", "4 windows banao", "awaaz kam karo"),
+whose phrases live in one data file per language in `reflex_phrases/` and
+run as instant actions (`instant.py`). Anything else returns None and goes to
+the agent. Reflexes never do anything risky: no clicks, no typing, no closing.
+
+Adding a language is one file, `reflex_phrases/<code>.json`, with no code
+change:
+
+    {"language": "ta", "name": "Tamil", "reviewed": false,
+     "fillers": ["words to ignore", ...],
+     "words": {"number": {"irandu": "2"}, "screen": {"adutha": "next"}},
+     "actions": {"maximize": ["phrase", ...],
+                 "tile": ["{number} windows", ["split screen", "2"]],
+                 "move_to_screen": ["{screen} screen"], "switch_to": ["{app} ..."]}}
+
+A phrase is a string or [phrase, target]. {number}, {screen} and {app} are
+filled from what was said; `words` maps the language's own words to the
+English ones `instant.py` knows (`monitors.WHICH`, digits). "reviewed": false
+marks a file no native speaker has checked yet.
 """
 
 from __future__ import annotations
 
+import json
 import re
+import unicodedata
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 
 from .control import key_codes
 
@@ -19,31 +41,122 @@ SCROLL = ("scroll", "स्क्रॉल", "સ્ક્રોલ")
 PRESS = ("press", "hit", "dabao", "dabaao", "daba", "dabavo", "दबाओ", "दबाएं", "દબાવો")
 POLITE = r"(please|plz|karo|kar do|kardo|kijiye|करो|कर दो|कीजिए|કરો|કરી દો|thoda|zara|aur|more|a bit|little)"
 # key combinations a reflex may press; nothing that closes, deletes or sends
-SAFE_KEYS = {"ctrl+s", "ctrl+c", "ctrl+z", "ctrl+y", "ctrl+a", "ctrl+f", "ctrl+t", "ctrl+plus", "ctrl+minus",
+SAFE_KEYS = {"ctrl+s", "ctrl+c", "ctrl+z", "ctrl+y", "ctrl+a", "ctrl+f", "ctrl+t", "ctrl+plus", "ctrl+minus", "ctrl+0",
              "enter", "tab", "esc", "escape", "space", "home", "end", "pageup", "pagedown", "up", "down",
              "left", "right", "backspace", "f5"}
 
 
+PHRASES = Path(__file__).with_name("reflex_phrases")
+MAX_WORDS = 8  # longer than this is a real task, not a reflex
+
+
 @dataclass
 class Reflex:
-    kind: str  # "scroll" or "key"
+    kind: str  # "scroll", "key" or "instant"
     amount: int = 0  # scroll: negative is down
     keys: str = ""
     why: str = ""
+    action: str = ""  # instant: a name from instant.ACTIONS
+    target: str = ""  # instant: monitor, window count or app name
 
 
 def _clean(text: str) -> str:
+    # one spelling for one sound: drop nukta dots and invisible joiners
+    text = unicodedata.normalize("NFC", text).replace("\u093c", "").replace("\u0abc", "")
+    text = text.replace("\u200c", "").replace("\u200d", "")
     text = re.sub(r"[.!?।,]", " ", text.lower())
     text = re.sub(rf"\b{POLITE}\b", " ", text)
     return " ".join(text.split())
+
+
+@lru_cache(maxsize=1)
+def phrase_files() -> dict[str, dict]:
+    """Every language file in reflex_phrases/, by language code."""
+    out = {}
+    for f in sorted(PHRASES.glob("*.json")):
+        data = json.loads(f.read_text(encoding="utf-8"))
+        out[data.get("language", f.stem)] = data
+    return out
+
+
+@lru_cache(maxsize=1)
+def _vocab() -> tuple[frozenset, dict, dict]:
+    """(fillers, number words, screen words) across all languages: people mix them."""
+    fillers: set[str] = set()
+    numbers: dict[str, str] = {"2": "2", "3": "3", "4": "4"}
+    screens: dict[str, str] = {str(i): str(i) for i in range(1, 10)}
+    for data in phrase_files().values():
+        fillers.update(_clean(w) for w in data.get("fillers", []))
+        words = data.get("words", {})
+        numbers.update({_clean(k): v for k, v in words.get("number", {}).items()})
+        screens.update({_clean(k): v for k, v in words.get("screen", {}).items()})
+    return frozenset(fillers), numbers, screens
+
+
+def _strip(text: str) -> str:
+    fillers = _vocab()[0]
+    return " ".join(w for w in _clean(text).split() if w not in fillers)
+
+
+SLOT = {"number": r"(?P<number>\S+)", "screen": r"(?P<screen>\S+(?: wali| वाली| વાળી)?)", "app": r"(?P<app>.+?)"}
+
+
+@lru_cache(maxsize=1)
+def _patterns() -> list[tuple[re.Pattern, str, str]]:
+    """(pattern, action, fixed target) for every phrase; phrases without an
+    app name first, so "switch to dark mode" is dark mode, not an app."""
+    found = []
+    for data in phrase_files().values():
+        for action, phrases in data.get("actions", {}).items():
+            for p in phrases:
+                text, target = (p[0], p[1]) if isinstance(p, list) else (p, "")
+                parts = []
+                for w in _strip(text).split():
+                    m = re.fullmatch(r"\{(\w+)\}", w)
+                    parts.append(SLOT[m.group(1)] if m else re.escape(w))
+                if parts:
+                    found.append((re.compile(" ".join(parts)), action, target))
+    found.sort(key=lambda f: "(?P<app>" in f[0].pattern)
+    return found
+
+
+def _instant(text: str) -> Reflex | None:
+    t = _strip(text)
+    if not t or len(t.split()) > MAX_WORDS:
+        return None
+    _, numbers, screens = _vocab()
+    for pattern, action, target in _patterns():
+        m = pattern.fullmatch(t)
+        if not m:
+            continue
+        slots = m.groupdict()
+        if slots.get("number") is not None:
+            target = numbers.get(slots["number"], "")
+            if not target:
+                continue
+        if slots.get("screen") is not None:
+            word = slots["screen"]
+            target = screens.get(word) or screens.get(word.split()[0], "")
+            if not target:
+                continue
+        if slots.get("app") is not None:
+            app = slots["app"].strip()
+            if len(app.split()) > 3 or re.search(r"\w\.\w|[/\\:@]", text):
+                continue  # a web address or a long description: the agent's job
+            target = app
+        why = action.replace("_", " ") + (f" {target}" if target else "")
+        return Reflex("instant", why=why, action=action, target=target)
+    return None
 
 
 def match(text: str) -> Reflex | None:
     """A reflex for `text`, or None when it needs the agent."""
     t = _clean(text)
     words = t.split()
-    if not words or len(words) > 5:
+    if not words:
         return None
+    if len(words) > 5:
+        return _instant(text)
     if any(w in SCROLL for w in words) or (len(words) <= 2 and words[0] in DOWN + UP):
         rest = [w for w in words if w not in SCROLL]
         if rest and all(w in DOWN for w in rest):
@@ -61,7 +174,7 @@ def match(text: str) -> Reflex | None:
         except ValueError:
             return None
         return Reflex("key", keys=combo, why=f"press {combo}")
-    return None
+    return _instant(text)
 
 
 def format_plan(r: Reflex, step: int = 1) -> str:
@@ -69,4 +182,6 @@ def format_plan(r: Reflex, step: int = 1) -> str:
     if r.kind == "scroll":
         direction = "up" if r.amount > 0 else "down"
         return f"{step}. scroll {direction} ({r.amount:+d})"
+    if r.kind == "instant":
+        return f"{step}. instant {r.why}"
     return f"{step}. key {r.keys} ({r.why})"

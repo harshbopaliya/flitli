@@ -32,6 +32,7 @@ class Router:
     failure_marker: str = FAILURE_MARKER
     usage: Usage = field(default_factory=Usage)
     last: ChatModel | None = None  # the model that answered the last turn
+    answers: list = field(default_factory=list)  # (model name, cached input tokens) per turn, for flitli bench
     _failures: int = 0
     _warmed: weakref.WeakSet = field(default_factory=weakref.WeakSet)
     _tasks: set = field(default_factory=set)
@@ -87,6 +88,7 @@ class Router:
             self.usage.input_tokens = sum(m.usage.input_tokens for m in used)
             self.usage.output_tokens = sum(m.usage.output_tokens for m in used)
             self.usage.cached_tokens = sum(getattr(m.usage, "cached_tokens", 0) for m in used)
+            self.answers.append((getattr(model, "name", ""), self.usage.cached_tokens))
 
 
 async def _warm(model: ChatModel) -> None:

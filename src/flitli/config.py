@@ -26,7 +26,7 @@ from __future__ import annotations
 import ipaddress
 import os
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -38,7 +38,7 @@ from .constants import BRAIN_MODELS, BRAIN_ORDER, SCREEN_ORDER, VOICE_LAYERS
 class Vendor:
     """How to reach one model provider."""
 
-    kind: str  # adapter in flitli.llm: openai, anthropic, gemini, sarvam, azure, fake
+    kind: str  # adapter in flitli.llm: openai, anthropic, gemini, sarvam, azure, bedrock, vertex, fake
     base_url: str
     key_envs: tuple[str, ...] = ()
     default_model: str = ""
@@ -55,7 +55,10 @@ VENDORS: dict[str, Vendor] = {
     "gemini": Vendor("gemini", "https://generativelanguage.googleapis.com/v1beta", ("GEMINI_API_KEY", "GOOGLE_API_KEY"), BRAIN_MODELS["gemini"]),
     "openai": Vendor("openai", "https://api.openai.com/v1", ("OPENAI_API_KEY",)),
     "azure": Vendor("azure", "", ("AZURE_OPENAI_API_KEY", "AZURE_AI_API_KEY")),
-    "bedrock": Vendor("openai", "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1", ("AWS_BEARER_TOKEN_BEDROCK",)),
+    # Converse API (#9): a Bedrock API key, else AWS credentials; region from AWS_REGION or ~/.aws/config
+    "bedrock": Vendor("bedrock", "", ("AWS_BEARER_TOKEN_BEDROCK",)),
+    # Vertex AI (#4): a service account, gcloud sign-in or VERTEX_ACCESS_TOKEN; GOOGLE_CLOUD_PROJECT, GOOGLE_CLOUD_LOCATION
+    "vertex": Vendor("vertex", ""),
     "deepseek": Vendor("openai", "https://api.deepseek.com/v1", ("DEEPSEEK_API_KEY",)),
     "mistral": Vendor("openai", "https://api.mistral.ai/v1", ("MISTRAL_API_KEY",)),
     "moonshot": Vendor("openai", "https://api.moonshot.ai/v1", ("MOONSHOT_API_KEY", "KIMI_API_KEY")),
@@ -74,7 +77,8 @@ VENDORS: dict[str, Vendor] = {
 }
 ALIASES = {"claude": "anthropic", "google": "gemini", "kimi": "moonshot", "grok": "xai", "aws": "bedrock"}
 
-SEEING_KINDS = ("anthropic", "gemini", "openai", "azure", "fake")  # adapters that send images
+SCREENSHOT_FORMATS = ("jpeg", "png")  # screen.capture.FORMATS
+SEEING_KINDS = ("anthropic", "gemini", "openai", "azure", "bedrock", "vertex", "fake")  # adapters that send images
 DEFAULT_PRIVATE_APPS: tuple[str, ...] = (
     "1password",
     "bitwarden",
@@ -183,6 +187,65 @@ class Config:
     screen_guard_model: str = ""  # optional small local vendor:model for guard second opinion
     private_apps: tuple[str, ...] = ()  # empty = use screen.redact.DEFAULT_PRIVATE_APPS
     screen_debug: bool = False  # never save screenshots to disk unless explicitly enabled
+    screenshot_format: str = "jpeg"  # how screenshots go to the model: jpeg (smaller, faster) or png
+    barge_in: bool = True  # in flitli live, talking over a spoken reply stops it and starts a new task
+    stay_connected: bool = False  # in flitli live, one voice session stays open for the whole task (#48)
+    session_idle_s: float = 120.0  # with stay_connected: close the session after this long with nobody speaking
+    lanes: bool = True  # in flitli live, a live talker answers at once and the agent works behind it (#125); needs a live voice layer
+    show_in_recordings: bool = False  # let the live overlay appear in screen recordings; off by default
+    always_listen: bool = False  # flitli live: the microphone stays open between tasks, so you just speak (#125)
+    camera: bool = False  # one webcam frame when the person asks (#129); off by default, never saved
+    drag_pause_ms: int = 20  # between a screen drag's small moves (#94): raise it for apps that miss fast drags
+    instructions: str = ""  # your standing instructions for every task (#132): the text, or a path to a file
+    status_pill: bool = True  # flitli live: a small pill with the step count, Pause and Stop while a task runs (#42)
+    audit_log: bool = True  # one local line per screen step (no screenshots, no typed text), for flitli audit (#56)
+    instructions_file: str = ""  # --instructions-file; else ~/.config/flitli/instructions.md when it exists
+    reasoning: str = "off"  # how much every model thinks before answering: off, low, medium, high or default
+    # who translates: "" (Sarvam, as always), gemini, openai or sarvam (vendor or vendor:model),
+    # or "no" (--no-translate: you speak English, nothing is translated either way)
+    translate: str = ""
+    talker_voice: bool = True  # flitli live: Gemini Live / OpenAI Realtime talkers speak in their own voice, no second text-to-speech call (#168)
+    talker: str = ""  # flitli live's talker: gemini-live, openai-live or sarvam; "" = by language (#126)
+    speed: str = field(default_factory=lambda: constants.SPEED)  # fast, balanced or smart (#130): see SPEED_TABLE
+    prompt_cache: bool = True  # ask providers to reuse the repeated start of each prompt; off to measure the gain
+    hand_set: frozenset = field(default_factory=frozenset, repr=False, compare=False)  # set by hand: wins over speed
+
+    def standing(self):
+        """Your standing instructions (instructions.Standing), read now."""
+        from . import instructions
+
+        return instructions.load(str(self.instructions or ""), self.instructions_file or None)
+
+    def speed_settings(self) -> "Speed":
+        """What the speed setting sets (balanced for an unknown value)."""
+        return SPEED_TABLE.get(str(self.speed or "").strip().lower(), SPEED_TABLE["balanced"])
+
+    def speed_model(self, vendor: str) -> str:
+        """The brain (and screen reader) for `vendor` at this speed."""
+        return self.speed_settings().models.get(vendor) or VENDORS[vendor].default_model
+
+    def screen_fast_spec(self) -> str:
+        """The small model for routine screen steps: set by hand, else the
+        speed's (fast only, and only when it is smaller than the screen model)."""
+        if self.screen_fast or "screen_fast" in self.hand_set:
+            return self.screen_fast
+        if not self.speed_settings().screen_fast:
+            return ""
+        try:
+            vendor, model = split_spec(self.screen_spec())
+        except ConfigError:
+            return ""
+        fast = constants.SCREEN_FAST_MODELS.get(vendor, "")
+        return f"{vendor}:{fast}" if fast and fast != model else ""
+
+    def with_speed(self, speed: str) -> "Config":
+        """A copy at another speed; what was set by hand stays."""
+        if speed not in SPEED_TABLE:
+            raise ConfigError(f"speed must be one of {', '.join(SPEEDS)}")
+        out = replace(self, speed=speed)
+        if "reasoning" not in self.hand_set:
+            out.reasoning = SPEED_TABLE[speed].reasoning
+        return out
 
     def vendor(self, name: str) -> Vendor:
         name = ALIASES.get(name, name)
@@ -215,7 +278,7 @@ class Config:
             return self.provider
         for name in BRAIN_ORDER:
             if self.api_key(name):
-                return f"{name}:{VENDORS[name].default_model}"
+                return f"{name}:{self.speed_model(name)}"
         raise ConfigError(
             "no model chosen: pass --provider (for example gemini:gemini-3.5-flash or ollama:qwen3), "
             "or set a key such as SARVAM_API_KEY, ANTHROPIC_API_KEY or GEMINI_API_KEY"
@@ -234,10 +297,11 @@ class Config:
             if not self.api_key(name):
                 continue
             v = VENDORS[name]
-            if short and v.fast_model and v.fast_model != v.default_model:
+            model = self.speed_model(name)
+            if short and v.fast_model and v.fast_model != model:
                 specs.append(f"{name}:{v.fast_model}")
-            if v.default_model:
-                specs.append(f"{name}:{v.default_model}")
+            if model:
+                specs.append(f"{name}:{model}")
         if not specs:
             return [self.model_spec()]
         return specs
@@ -250,7 +314,7 @@ class Config:
             return self.screen
         for name in SCREEN_ORDER:
             if self.api_key(name):
-                return f"{name}:{VENDORS[name].default_model}"
+                return f"{name}:{self.speed_model(name)}"
         main = self.model_spec()
         vendor, _ = split_spec(main)
         if self.vendor(vendor).kind in SEEING_KINDS:
@@ -291,11 +355,52 @@ class Config:
             return f"openai:{constants.OPENAI_STT_MODEL}"
         raise ConfigError("no speech-to-text: set SARVAM_API_KEY (22 Indian languages), GEMINI_API_KEY (Gemini Live) or OPENAI_API_KEY (OpenAI live), or pass --stt")
 
+    def session_layer(self) -> str:
+        """The voice layer that keeps a session open for stay_connected:
+        gemini-live or openai-live (Sarvam has no live session)."""
+        layer = self.voice()
+        if layer == "sarvam":
+            if self.voice_layer or not (self.api_key("gemini") or self.api_key("openai")):
+                raise ConfigError("stay_connected needs the gemini-live or openai-live voice layer "
+                                  "(set GEMINI_API_KEY or OPENAI_API_KEY, or pass --voice-layer)")
+            layer = "gemini-live" if self.api_key("gemini") else "openai-live"
+        if not self.api_key("gemini" if layer == "gemini-live" else "openai"):
+            raise ConfigError(f"stay_connected with {layer} needs " + ("GEMINI_API_KEY" if layer == "gemini-live" else "OPENAI_API_KEY"))
+        return layer
+
 
 FIELDS = (
     "provider", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
-    "private_apps", "screen_debug", "voice_layer", "language", "data_dir", "max_turns",
+    "private_apps", "screen_debug", "screenshot_format", "barge_in", "stay_connected", "session_idle_s", "lanes", "talker", "talker_voice", "speed", "prompt_cache",
+    "show_in_recordings", "always_listen", "camera", "drag_pause_ms", "instructions", "instructions_file", "status_pill", "audit_log", "voice_layer", "language", "data_dir", "max_turns", "reasoning", "translate",
 )
+
+REASONING_LEVELS = ("off", "low", "medium", "high", "default")
+
+
+@dataclass(frozen=True)
+class Speed:
+    """What one speed setting sets (#130). Settings given by hand win."""
+
+    name: str
+    models: dict  # vendor -> brain and screen model (constants.SPEED_MODELS); others keep their default
+    reasoning: str  # how much every model thinks first
+    screen_fast: bool  # routine screen steps go to a small model (constants.SCREEN_FAST_MODELS)
+    settle_s: float  # wait after a screen step before the next look
+    quiet_s: float  # the screen counts as settled after this long without change
+    flight: float  # the pointer's flight time, times the usual
+
+
+SPEEDS = ("fast", "balanced", "smart")
+SPEED_TABLE = {
+    "fast": Speed("fast", constants.SPEED_MODELS.get("fast", {}), "off", True, 0.4, 0.2, 0.6),
+    "balanced": Speed("balanced", constants.SPEED_MODELS.get("balanced", {}), "off", False, 0.7, 0.35, 1.0),
+    "smart": Speed("smart", constants.SPEED_MODELS.get("smart", {}), "medium", False, 0.9, 0.5, 1.0),
+}  # how much a model thinks: llm/base.py
+_REASONING_ALIASES = {"none": "off", "no": "off", "false": "off", "0": "off", "disabled": "off",
+                      "on": "default", "auto": "default", "provider": "default"}
+_NO_TRANSLATION = ("no", "none", "off", "false", "0", "english")
+TRANSLATE_VENDORS = ("gemini", "openai", "sarvam")  # who may translate replies (--translate vendor:model)
 
 ENV_FILES = (Path(".env"), Path.home() / ".config" / "flitli" / ".env")
 
@@ -340,6 +445,7 @@ def load(path: str | Path | None = None, **overrides) -> Config:
     """Defaults, then the config file, then FLITLI_<FIELD> variables, then
     `overrides` (command-line flags; None means not given)."""
     cfg = Config()
+    hand: set[str] = set()  # settings given by hand win over the speed setting
     file = Path(path or os.environ.get("FLITLI_CONFIG") or DEFAULT_PATH).expanduser()
     if file.is_file():
         try:
@@ -349,6 +455,7 @@ def load(path: str | Path | None = None, **overrides) -> Config:
         for key in FIELDS:
             if key in data:
                 setattr(cfg, key, data[key])
+                hand.add(key)
         urls = data.get("base_urls", {})
         if not isinstance(urls, dict):
             raise ConfigError(f"{file}: base_urls must be a table")
@@ -360,9 +467,29 @@ def load(path: str | Path | None = None, **overrides) -> Config:
         env = os.environ.get(f"FLITLI_{key.upper()}")
         if env:
             setattr(cfg, key, env)
+            hand.add(key)
     for key, value in overrides.items():
         if value is not None:
             setattr(cfg, key, value)
+            hand.add(key)
+    cfg.hand_set = frozenset(hand)
+    cfg.talker = str(cfg.talker or "").strip().lower()
+    if cfg.talker in ("auto", "default"):
+        cfg.talker = ""
+    if cfg.talker and cfg.talker not in constants.TALKERS:
+        raise ConfigError(f"talker must be one of {', '.join(constants.TALKERS)} (or empty to pick by language)")
+    cfg.speed = str(cfg.speed or "balanced").strip().lower()
+    if cfg.speed not in SPEED_TABLE:
+        raise ConfigError(f"speed must be one of {', '.join(SPEEDS)}")
+    if "reasoning" not in hand:
+        cfg.reasoning = SPEED_TABLE[cfg.speed].reasoning
+    if isinstance(cfg.prompt_cache, str):
+        low = cfg.prompt_cache.strip().lower()
+        if low not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            raise ConfigError("prompt_cache must be true or false")
+        cfg.prompt_cache = low in {"1", "true", "yes", "on"}
+    else:
+        cfg.prompt_cache = bool(cfg.prompt_cache)
     if isinstance(cfg.screen_guard, str):
         low = cfg.screen_guard.strip().lower()
         if low in {"1", "true", "yes", "on"}:
@@ -381,6 +508,99 @@ def load(path: str | Path | None = None, **overrides) -> Config:
         cfg.screen_debug = cfg.screen_debug.strip().lower() in {"1", "true", "yes", "on"}
     else:
         cfg.screen_debug = bool(cfg.screen_debug)
+    if isinstance(cfg.barge_in, str):
+        low = cfg.barge_in.strip().lower()
+        if low not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            raise ConfigError("barge_in must be true or false")
+        cfg.barge_in = low in {"1", "true", "yes", "on"}
+    else:
+        cfg.barge_in = bool(cfg.barge_in)
+    if isinstance(cfg.stay_connected, str):
+        low = cfg.stay_connected.strip().lower()
+        if low not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            raise ConfigError("stay_connected must be true or false")
+        cfg.stay_connected = low in {"1", "true", "yes", "on"}
+    else:
+        cfg.stay_connected = bool(cfg.stay_connected)
+    if isinstance(cfg.lanes, str):
+        low = cfg.lanes.strip().lower()
+        if low not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            raise ConfigError("lanes must be true or false")
+        cfg.lanes = low in {"1", "true", "yes", "on"}
+    else:
+        cfg.lanes = bool(cfg.lanes)
+    try:
+        cfg.session_idle_s = float(cfg.session_idle_s)
+    except (TypeError, ValueError):
+        raise ConfigError("session_idle_s must be a number of seconds") from None
+    if not 5 <= cfg.session_idle_s <= 3600:
+        raise ConfigError("session_idle_s must be between 5 and 3600 seconds")
+    level = str(cfg.reasoning or "off").strip().lower()
+    cfg.reasoning = _REASONING_ALIASES.get(level, level)
+    if cfg.reasoning not in REASONING_LEVELS:
+        raise ConfigError(f"reasoning must be one of {', '.join(REASONING_LEVELS)}")
+    cfg.translate = str(cfg.translate or "").strip()
+    if cfg.translate.lower() in _NO_TRANSLATION:
+        cfg.translate = "no"
+        cfg.language = "en"  # no translation: you speak English, the model answers in English
+    elif cfg.translate.lower() in ("default", "auto"):
+        cfg.translate = ""
+    elif cfg.translate:
+        vendor, model = split_spec(cfg.translate)
+        if vendor not in TRANSLATE_VENDORS:  # reported now, not mid-task
+            raise ConfigError(f"translate can use {', '.join(TRANSLATE_VENDORS)} (vendor:model, "
+                              "e.g. gemini:gemini-3.5-flash), or no for English only")
+        cfg.translate = f"{vendor}:{model}" if model else vendor
+    fmt = str(cfg.screenshot_format or "jpeg").strip().lower()
+    fmt = "jpeg" if fmt == "jpg" else fmt
+    if fmt not in SCREENSHOT_FORMATS:
+        raise ConfigError("screenshot_format must be jpeg or png")
+    cfg.screenshot_format = fmt
+    if isinstance(cfg.audit_log, str):
+        low = cfg.audit_log.strip().lower()
+        if low not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            raise ConfigError("audit_log must be true or false")
+        cfg.audit_log = low in {"1", "true", "yes", "on"}
+    else:
+        cfg.audit_log = bool(cfg.audit_log)
+    if isinstance(cfg.status_pill, str):
+        low = cfg.status_pill.strip().lower()
+        if low not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            raise ConfigError("status_pill must be true or false")
+        cfg.status_pill = low in {"1", "true", "yes", "on"}
+    else:
+        cfg.status_pill = bool(cfg.status_pill)
+    if isinstance(cfg.talker_voice, str):
+        low = cfg.talker_voice.strip().lower()
+        if low not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            raise ConfigError("talker_voice must be true or false")
+        cfg.talker_voice = low in {"1", "true", "yes", "on"}
+    else:
+        cfg.talker_voice = bool(cfg.talker_voice)
+    if isinstance(cfg.always_listen, str):
+        low = cfg.always_listen.strip().lower()
+        if low not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            raise ConfigError("always_listen must be true or false")
+        cfg.always_listen = low in {"1", "true", "yes", "on"}
+    else:
+        cfg.always_listen = bool(cfg.always_listen)
+    if isinstance(cfg.camera, str):
+        low = cfg.camera.strip().lower()
+        if low not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            raise ConfigError("camera must be true or false")
+        cfg.camera = low in {"1", "true", "yes", "on"}
+    else:
+        cfg.camera = bool(cfg.camera)
+    if isinstance(cfg.show_in_recordings, str):
+        cfg.show_in_recordings = cfg.show_in_recordings.strip().lower() in {"1", "true", "yes", "on"}
+    else:
+        cfg.show_in_recordings = bool(cfg.show_in_recordings)
+    try:
+        cfg.drag_pause_ms = int(cfg.drag_pause_ms)
+    except (TypeError, ValueError):
+        raise ConfigError("drag_pause_ms must be a whole number of milliseconds") from None
+    if not 0 <= cfg.drag_pause_ms <= 500:
+        raise ConfigError("drag_pause_ms must be between 0 and 500")
     try:
         cfg.max_turns = int(cfg.max_turns)
     except (TypeError, ValueError):

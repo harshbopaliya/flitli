@@ -10,7 +10,8 @@ what it does, and a glowing screen edge; none of it shows up in Flitli's own
 screenshots. `flitli live --demo` replays a scripted tour. When it needs a yes or no it asks
 aloud and listens (clicking the butterfly also means yes). To stop: move the
 mouse while it works on screen, press Esc twice in any app, or click the
-butterfly. Drag it anywhere. Right-click: type a task, or quit.
+butterfly. Drag it anywhere. Right-click: type a task, turn Always listen on or
+off (just speak between tasks, no click: --always-listen), or quit.
 
 Everything here runs on Tk's own thread (a 40 ms tick, plus a 16 ms loop for
 the animation while the stage is visible); the task runs on a worker thread
@@ -63,20 +64,27 @@ PARK_EVERY_S = 0.4  # how often the resting arrow checks which window is in fron
 POINT_HOLD_S = 2.0  # after the agent points somewhere, leave the arrow there this long
 
 
-def ghost(win: tk.Misc, click_through: bool) -> None:  # pragma: no cover - Windows only
-    """Hide a window from screenshots (so the model never sees Flitli itself)
-    and, for the flying pointer, let clicks pass through to the app below."""
-    if sys.platform != "win32":
-        return
-    import ctypes
+WDA_NONE = 0x00  # visible to capture, so screen recorders can see it
+WDA_EXCLUDEFROMCAPTURE = 0x11  # exclude from all capture (Windows 10 2004 and later)
 
-    user32 = ctypes.windll.user32
+
+def ghost(win: tk.Misc, click_through: bool, exclude_from_capture: bool = True, user32=None) -> None:
+    """Hide a window from screenshots (so the model never sees Flitli itself),
+    unless exclude_from_capture is False (show_in_recordings, for demo
+    recordings). For the flying pointer, let clicks pass through to the app
+    below. Pass user32 to test without a real window."""
+    if user32 is None:
+        if sys.platform != "win32":  # pragma: no cover - Windows only
+            return
+        import ctypes
+
+        user32 = ctypes.windll.user32
     win.update_idletasks()
     hwnd = user32.GetAncestor(win.winfo_id(), 2)  # the top-level window
     if click_through:
         ex = user32.GetWindowLongW(hwnd, -20)
         user32.SetWindowLongW(hwnd, -20, ex | 0x80000 | 0x20 | 0x80 | 0x08000000)  # layered, transparent, tool, no-activate
-    user32.SetWindowDisplayAffinity(hwnd, 0x11)  # exclude from capture (Windows 10 2004 and later)
+    user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE if exclude_from_capture else WDA_NONE)
 
 
 def key_down(code: int) -> bool:  # pragma: no cover - Windows only
@@ -129,6 +137,11 @@ class Overlay:  # pragma: no cover - a window
         self.recorder = None  # the task being spoken
         self.answer_rec = None  # a yes/no being spoken (recorded by the worker)
         self.live = live_factory(self.events.put, self._listen_for_answer)
+        # always listening between tasks (#125): just speak, no click; the menu turns it off and on
+        self.always_listen = bool(getattr(getattr(self.live, "cfg", None), "always_listen", False))
+        self.ear = None  # the ear.Ear that finds spoken tasks
+        self.ear_stream = None  # the open microphone while nothing runs
+        self.last_work = time.monotonic()  # when flitli last worked or spoke
         self.root = tk.Tk()
         self.root.title("Flitli")
         self.root.overrideredirect(True)  # no frame, no taskbar button
@@ -160,21 +173,38 @@ class Overlay:  # pragma: no cover - a window
         self.root.geometry(f"{SIZE}x{SIZE}+{self.x}+{self.y}")
         self.menu = tk.Menu(self.root, tearoff=0)
         self.menu.add_command(label="Type a task", command=self._type)
+        self.listen_var = tk.BooleanVar(value=self.always_listen)
+        self.menu.add_checkbutton(label="Always listen", variable=self.listen_var, command=self._toggle_listen)
+        self.menu.add_command(label="Last task's screen steps", command=self._show_audit)
         self.menu.add_command(label="Quit", command=self.root.destroy)
         self.canvas.bind("<ButtonPress-1>", self._on_press)
         self.canvas.bind("<B1-Motion>", self._on_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_release)
         self.canvas.bind("<Button-3>", lambda e: self.menu.tk_popup(e.x_root, e.y_root))
         self.esc_was_down = False  # Esc is read from the keyboard state in _tick, in any app
+        self._show_in_recordings = bool(getattr(getattr(self.live, "cfg", None), "show_in_recordings", False))
+        self._stage_shown_before = False  # was the stage visible before we hid it for a screenshot
         self.stage = self.pointer = self.caption = self.glow = None
         try:
-            self.stage = Stage(self.root)  # hidden until needed
+            self.stage = Stage(self.root, exclude_from_capture=not self._show_in_recordings)  # hidden until needed
             self.pointer = AgentPointer(self.stage, self.fly_frames)
             self.caption = Caption(self.stage)
             self.glow = EdgeGlow(self.stage)
         except Exception as exc:
             print(f"flitli: the on-screen pointer is unavailable: {exc}", file=sys.stderr)
             self.stage = None
+        # the status pill (#42): the step count, Pause and Stop, while a task runs
+        self.pill = None
+        self.run_state, self.step, self.total = "running", 0, 0
+        cfg = getattr(self.live, "cfg", None)
+        if getattr(cfg, "status_pill", True) and hasattr(self.live, "toggle_pause"):
+            try:
+                from .ui.status import StatusPill
+
+                self.pill = StatusPill(self.root, on_pause=self._pause_clicked, on_stop=self._stop_clicked,
+                                       exclude_from_capture=not self._show_in_recordings)
+            except Exception as exc:
+                print(f"flitli: the status pill is unavailable: {exc}", file=sys.stderr)
         if hasattr(self.live, "size"):  # the demo tours the real screen
             self.live.size = (sw, sh)
         self.fast_on = False
@@ -184,7 +214,7 @@ class Overlay:  # pragma: no cover - a window
         self.last_point = 0.0  # when the agent last pointed at a spot
         self.last_park = 0.0
         self.park_rect: tuple[int, int, int, int] | None = None
-        ghost(self.root, click_through=False)
+        ghost(self.root, click_through=False, exclude_from_capture=not self._show_in_recordings)
         self.root.after(TICK_MS, self._tick)
 
     # ------------------------------------------------------------ the on-screen stage
@@ -247,8 +277,10 @@ class Overlay:  # pragma: no cover - a window
         if now - self.last_point < POINT_HOLD_S or self.pointer.busy and self.pointer.position is not None:
             return
         rect = foreground_rect()
-        if rect is None:
-            rect = (self.stage.left, self.stage.top, self.stage.width, self.stage.height)
+        if rect is None:  # no window in front: rest on the main monitor, not across all of them
+            from .screen.monitors import stage_area
+
+            rect = stage_area(self.stage)
         if not force and rect == self.park_rect and self.pointer.position is not None:
             return
         self.park_rect = rect
@@ -276,6 +308,29 @@ class Overlay:  # pragma: no cover - a window
         elif kind in ("idle", "done", "error"):
             self._ui(self.glow.set_mode, "off")
 
+    def _on_hide(self, hidden: bool, done) -> None:  # ("hide_overlay", hidden, done_event)
+        """Withdraw the overlay while the model takes its own screenshot, so it
+        stays out of that shot even when show_in_recordings leaves it in capture.
+        Only used when show_in_recordings is on."""
+        try:
+            if hidden:
+                self._stage_shown_before = self.stage is not None and self.stage.visible
+                self.root.withdraw()
+                if self.pill is not None:
+                    self.pill.win.withdraw()
+                if self.stage is not None:
+                    self.stage.hide()
+            else:
+                self.root.deiconify()
+                if self.pill is not None and self.pill.shown:
+                    self.pill.win.deiconify()
+                if self.stage is not None and self._stage_shown_before:
+                    self.stage.show()
+                self._stage_shown_before = False
+        finally:
+            if done is not None:
+                done.set()
+
     def _on_point(self, event) -> None:  # ("point", x, y, why, done_event)
         _, x, y, why, done = event
         if self.stage is None:
@@ -295,7 +350,7 @@ class Overlay:  # pragma: no cover - a window
         self._stage_on()
         self.last_show = time.monotonic()
         kind = d.get("kind")
-        if kind in ("click", "type", "scroll"):
+        if kind in ("click", "type", "scroll", "drag", "press", "release"):
             self.last_point = self.last_show
         if kind == "step":
             self._say(f"Step {d.get('n', '')} · {d.get('why') or d.get('action', '')}".strip())
@@ -323,6 +378,13 @@ class Overlay:  # pragma: no cover - a window
         elif kind == "scroll":
             self._ui(self.pointer.scroll, d["x"], d["y"], d.get("amount", 0))
             self._say("Scrolling")
+        elif kind == "drag":  # the butterfly travels the drag's path, start to drop
+            self._ui(self.pointer.click, d["x"], d["y"], "left", 1)
+            self._ui(self.pointer.fly_to, d["x2"], d["y2"], "Dragging")
+            self._say("Dragging")
+        elif kind in ("press", "release"):
+            self._ui(self.pointer.click, d["x"], d["y"], "left", 1)
+            self._say("Holding the button" if kind == "press" else "Letting go")
         elif kind == "wait":
             self._say("Waiting")
         elif kind == "privacy":
@@ -336,6 +398,12 @@ class Overlay:  # pragma: no cover - a window
         if kind == "error" and detail:
             print(f"flitli: {title}: {detail}", file=sys.stderr)
         self._set("idle" if kind == "idle" else kind)
+        if kind in ("idle", "done", "error"):
+            self.step = self.total = 0
+            if self.pill is not None:
+                self._ui_pill(self.pill.hide)
+        elif kind in ("thinking", "acting", "speaking", "asking"):
+            self._update_pill()
         if kind in ("idle", "done", "error"):
             self.park_rect = None
             self._land()
@@ -356,6 +424,43 @@ class Overlay:  # pragma: no cover - a window
             if title:
                 self._say(title, accent=PINK)
 
+    def _show_audit(self) -> None:
+        """The last task's screen steps (#56), in the caption; flitli audit --undo reverses them."""
+        from .screen import audit
+        from .ui.caption import format_step_list
+
+        cfg = getattr(self.live, "cfg", None)
+        steps = audit.last_task(cfg.data_dir) if cfg is not None else []
+        lines = [f"{i}. {audit.describe(e)}" for i, e in enumerate(steps, 1)] or ["No screen steps logged yet"]
+        if self.stage is None:
+            print("\n".join(lines))
+            return
+        self._stage_on()
+        self.docked = True
+        self._ui(lambda: self.caption.say("Last task's screen steps", format_step_list(lines, max_lines=6), PINK,
+                                          keep_newlines=True))
+        self._ui(self.caption.dock_top)
+        self.caption_until = time.monotonic() + 8.0
+
+    # ------------------------------------------------------------ the status pill (#42)
+    def _ui_pill(self, fn, *args) -> None:
+        try:
+            fn(*args)
+        except Exception as exc:
+            print(f"flitli: status pill error: {exc}", file=sys.stderr)
+
+    def _update_pill(self) -> None:
+        if self.pill is None or self.kind in ("idle", "done", "error", "listening"):
+            return
+        self._ui_pill(self.pill.show, self.run_state, self.step, self.total, (self.x, self.y, SIZE))
+
+    def _pause_clicked(self) -> None:
+        self.run_state = self.live.toggle_pause()
+        self._update_pill()
+
+    def _stop_clicked(self) -> None:
+        self.live.stop()
+
     # ------------------------------------------------------------ input
     def _on_press(self, event) -> None:
         self.press = (event.x_root, event.y_root)
@@ -369,6 +474,8 @@ class Overlay:  # pragma: no cover - a window
         self.press = (event.x_root, event.y_root)
         self.x, self.y = self.x + dx, self.y + dy
         self.root.geometry(f"+{self.x}+{self.y}")
+        if self.pill is not None and self.pill.shown:
+            self._update_pill()  # the pill stays above the butterfly
 
     def _on_release(self, event) -> None:
         if not self.dragged:
@@ -413,6 +520,61 @@ class Overlay:  # pragma: no cover - a window
             self._set("hearing")
         else:
             self._set("idle")
+
+    def _toggle_listen(self) -> None:
+        self.always_listen = bool(self.listen_var.get())
+        self._say("Always listening: just speak" if self.always_listen else "Click me or press Ctrl+Alt+O to speak",
+                  accent=PINK, for_s=FLASH_S)
+
+    def _ear_tick(self) -> None:
+        """Open the always-on microphone while nothing runs, close it otherwise (#125)."""
+        from .voice.ear import should_listen
+
+        now = time.monotonic()
+        # a line still playing after its task (the talker's answer) counts as work: the
+        # microphone would hear flitli's own voice (#176)
+        busy = self.live.busy or bool(getattr(self.live, "speaking", False))
+        if busy or self.kind not in ("idle", "listening", "done", "error"):
+            self.last_work = now
+        want = should_listen(self.always_listen, busy, self.recorder is not None,
+                             self.answer_rec is not None, self.entry_win is not None, self.kind,
+                             now - self.last_work)
+        if want and self.ear_stream is None:
+            from .voice import mic
+            from .voice.ear import Ear
+
+            if self.ear is None:
+                self.ear = Ear(silence_s=mic.silence_s(), on_speech=lambda: mic._fire(mic.hooks.speech))
+            try:
+                self.ear_stream = mic.EarStream(self.ear, lambda pcm: self.events.put(("ear", pcm)))
+            except Exception as exc:
+                print(f"flitli: always listening is off, the microphone didn't start: {exc}", file=sys.stderr)
+                self.always_listen = False
+                self.listen_var.set(False)
+                return
+        elif not want and self.ear_stream is not None:
+            stream, self.ear_stream = self.ear_stream, None
+            try:
+                stream.close()
+            except Exception:
+                pass
+            if self.kind == "listening" and self.recorder is None:
+                self._set("idle")
+            return
+        if self.ear_stream is not None and self.recorder is None and self.answer_rec is None:
+            hearing = self.ear.hearing
+            if hearing and self.kind != "listening":
+                self._set("listening")
+            elif not hearing and self.kind == "listening":
+                self._set("idle")
+
+    def _ear_heard(self, pcm: bytes) -> None:
+        """A spoken task from the always-on microphone: the same as a click, then a pause."""
+        if self.live.busy or getattr(self.live, "speaking", False) or self.recorder is not None or not self.always_listen:
+            return  # something else started meanwhile, or flitli is speaking (#176)
+        self.live.start_audio(pcm, RATE, by_ear=True)
+        self.last_work = time.monotonic()
+        self._set("hearing")
 
     def _listen_for_answer(self) -> bytes:
         """Called on the worker thread: record one spoken yes/no. The window
@@ -482,7 +644,7 @@ class Overlay:  # pragma: no cover - a window
         """Beat the wings: faster while working, with the voice while listening."""
         speed = {"hearing": 0.5, "thinking": 0.5, "acting": 0.6, "speaking": 0.35, "asking": 0.2, "done": 0.25}.get(kind, 0.0)
         if kind == "listening":
-            rec = self.answer_rec or self.recorder
+            rec = self.answer_rec or self.recorder or self.ear_stream
             speed = 0.15 + 0.6 * (rec.level if rec is not None else 0.0)
         if speed:
             self.frame = (self.frame + speed) % FRAMES
@@ -508,7 +670,7 @@ class Overlay:  # pragma: no cover - a window
             return
         width = 3
         if kind == "listening":
-            rec = self.answer_rec or self.recorder
+            rec = self.answer_rec or self.recorder or self.ear_stream
             level = rec.level if rec is not None else 0.0
             width = 2 + round(6 * level)
         elif kind in ("speaking", "asking"):
@@ -527,10 +689,26 @@ class Overlay:  # pragma: no cover - a window
                         self._on_state(event)
                     elif event[0] == "point":
                         self._on_point(event)
+                    elif event[0] == "hide_overlay":
+                        self._on_hide(event[1], event[2])
                     elif event[0] == "show":
                         self._on_show(event[1])
+                    elif event[0] == "ear":  # always listening: a spoken task (#125)
+                        self._ear_heard(event[1])
                     elif event[0] == "heard":
                         self._say("You said", event[1], PINK, HEARD_S, dock=True)
+                    elif event[0] == "session":  # the live voice session's status (#48)
+                        if self.stage is not None:
+                            self._ui(self.caption.set_badge, event[1])
+                    elif event[0] == "run":  # running, paused or stopping (#42)
+                        self.run_state = event[1]
+                        self._update_pill()
+                    elif event[0] == "progress":  # Step 3 of 6 (#42)
+                        self.step, self.total = event[1], event[2]
+                        self._update_pill()
+                    elif event[0] == "task":  # a task's state when several run (#131): task 2 waiting
+                        if self.stage is not None:
+                            self._ui(self.caption.set_badge, f"Task {event[1]}: {event[2]}")
                 except Exception as exc:
                     print(f"flitli: event error: {exc}", file=sys.stderr)
         except queue.Empty:
@@ -543,6 +721,11 @@ class Overlay:  # pragma: no cover - a window
                 self._set("idle")
             elif why:
                 self._send()
+        if self.always_listen or self.ear_stream is not None:
+            try:
+                self._ear_tick()
+            except Exception as exc:
+                print(f"flitli: always listening: {exc}", file=sys.stderr)
         down = shortcut_down()
         if down and not self.shortcut_was_down:
             self._activate()

@@ -23,7 +23,8 @@ def test_spoken_task_runs_and_reports_each_step(tmp_path, monkeypatch):
     live, events = _live(tmp_path, monkeypatch, ['write "notes.txt" <<EOF\nnamaste\nEOF', 'done "notes.txt bana di"'])
     live.work(pcm=b"\0\0" * 1600)
     assert ("heard", "Desktop par notes.txt banao") in events
-    assert kinds(events) == ["hearing", "thinking", "acting", "speaking", "done"]
+    assert kinds(events) == ["hearing", "thinking", "acting", "speaking", "speaking", "done"]
+    assert ("state", "speaking", f'Making the file "notes.txt" in {tmp_path}', "") in events  # name and place (#86)
     assert ("state", "acting", "Writing notes.txt", "Desktop par notes.txt banao") in events
     assert events[-1][2] == "notes.txt bana di"
     assert (tmp_path / "notes.txt").read_text(encoding="utf-8") == "namaste\n"
@@ -132,7 +133,7 @@ def test_spoken_task_reuses_warmed_model_and_falls_back(tmp_path, monkeypatch):
 
     def fake_get_model(spec, cfg, client=None):
         made.append(spec)
-        if spec == "anthropic:claude-sonnet-5-5":
+        if spec == "anthropic:claude-haiku-5-5":
             return WarmedPrimary(model=spec)
         if spec == "gemini:gemini-3.5-flash":
             return BackupModel(model=spec, replies=['done "spoken fallback ok"'])
@@ -143,16 +144,16 @@ def test_spoken_task_reuses_warmed_model_and_falls_back(tmp_path, monkeypatch):
     events: list[tuple] = []
     live = Live(cfg, events.append, speak=False, screen=False, cwd=str(tmp_path))
 
-    # _warm() warms anthropic:claude-sonnet-5-5; spoken task reuses it cleanly and falls back to Gemini.
+    # _warm() warms anthropic:claude-haiku-5-5; spoken task reuses it cleanly and falls back to Gemini.
     live._warm()
     assert warmed_calls == ["warmed"]
     made.clear()
     live.work(pcm=b"\0\0" * 1600)
 
-    # Reused warmed primary instead of creating a duplicate instance for anthropic:claude-sonnet-5-5.
+    # Reused warmed primary instead of creating a duplicate instance for anthropic:claude-haiku-5-5.
     assert made == ["gemini:gemini-3.5-flash"]
     assert any(
-        e[:2] == ("state", "acting") and "anthropic:claude-sonnet-5-5 failed; switched to gemini:gemini-3.5-flash" in e[2]
+        e[:2] == ("state", "acting") and "anthropic:claude-haiku-5-5 failed; switched to gemini:gemini-3.5-flash" in e[2]
         for e in events
     )
     assert events[-1][:3] == ("state", "done", "spoken fallback ok")
@@ -164,9 +165,9 @@ def test_spoken_task_reuses_warmed_model_and_falls_back(tmp_path, monkeypatch):
     ))
     made.clear()
     live2._warm()
-    assert made == ["anthropic:claude-sonnet-5-5"]
+    assert made == ["anthropic:claude-haiku-5-5"]
     made.clear()
     live2.work(pcm=b"\0\0" * 1600)
-    # Long task reuses warmed anthropic:claude-sonnet-5-5; only backup candidate is instantiated lazily by get_task_model
-    assert "anthropic:claude-sonnet-5-5" not in made
+    # Long task reuses warmed anthropic:claude-haiku-5-5; only backup candidate is instantiated lazily by get_task_model
+    assert "anthropic:claude-haiku-5-5" not in made
     assert events[-1][:3] == ("state", "done", "warmed direct ok")

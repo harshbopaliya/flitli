@@ -149,7 +149,8 @@ def test_openai_system_first_and_cache_key(monkeypatch):
     assert body["messages"][0] == {"role": "system", "content": LONG}
     assert body["prompt_cache_key"] == again["prompt_cache_key"]  # same prompt start, same cache
     assert model.usage.cached_tokens == 1024 and model.usage.input_tokens == 1200
-    assert body["max_tokens"] == 1500 and "reasoning_effort" not in body
+    assert body["max_completion_tokens"] == 1500 and "max_tokens" not in body  # OpenAI's name (#80)
+    assert body["reasoning_effort"] == "none"  # thinking off by default
 
 
 def test_other_chat_completions_servers_get_no_cache_key(monkeypatch):

@@ -10,6 +10,9 @@ back to the model next turn, until it writes `done`. Actions, cheapest first:
     find "words or *.glob"   search the local file-tree index
     tree "folder"            list a folder from the index
     gui "goal"               a step only the screen can do: the screen agent looks and clicks
+    camera "what to look at" one webcam frame, when the camera is on and the person asked (#129)
+    wait "what for"          the next step needs a slow app: wait for its window to change (#131)
+    trash "path"             delete a file or folder into Flitli's bin, so flitli undo can bring it back (#15)
     ask "question"           ask the user yes/no before anything irreversible
     say "text"               tell the user something, in their language
     done "summary"           finish, with a short summary in the user's language
@@ -17,6 +20,7 @@ back to the model next turn, until it writes `done`. Actions, cheapest first:
 
 from __future__ import annotations
 
+import os
 import platform
 import re
 import shlex
@@ -27,11 +31,11 @@ from typing import Callable
 
 from .. import languages
 from ..llm.base import Message
-from ..llm.pricing import cost_inr
+from ..llm.pricing import cost_inr, stt_cost_inr, translate_cost_inr, tts_cost_inr
 from . import apps, browser, shell
 from .filetree import FileTree, user_folders
 
-VERBS = ("run", "write", "app", "browser", "find", "tree", "gui", "ask", "say", "done")
+VERBS = ("run", "write", "app", "browser", "find", "tree", "gui", "camera", "wait", "trash", "ask", "say", "done")
 MAX_TURNS = 15
 MAX_ACTIONS_PER_TURN = 8
 # Room for a whole program in one reply (a small game is ~3,000 tokens).
@@ -126,6 +130,15 @@ def parse(text: str) -> list[Action]:
     return actions
 
 
+def _norm(path: Path) -> str:
+    """A path to compare by: resolved, and in one case on Windows."""
+    try:
+        path = path.resolve()
+    except OSError:
+        pass
+    return os.path.normcase(str(path))
+
+
 def split_args(rest: str) -> list[str]:
     try:
         return shlex.split(rest, posix=True)
@@ -156,6 +169,17 @@ class Hooks:
     say: Callable[[str], None]  # text for the user (printed and maybe spoken)
     log: Callable[[str], None] = lambda s: None  # step-by-step trace
     gui: Callable[[str], str] | None = None  # goal -> result text
+    stopped: Callable[[], bool] = lambda: False  # True once the user stopped the task (no more steps run)
+    # Called before each step: waits while the user is talking mid-task (the onset lock,
+    # voice/session.py) and returns what they said as a correction ("" for none).
+    interject: Callable[[], str] = lambda: ""
+    note: Callable[[str], None] = lambda s: None  # a step finished: what came of it (for the live voice session)
+    # The next step depends on something slow outside Flitli (#131): wait for the window to change,
+    # with no model call, while other tasks work. "what for" -> what came of it. None: no waiting here.
+    wait: Callable[[str], str] | None = None
+    # The status pill (#42): before each step, wait while paused; False when stopping, so no step starts.
+    gate: Callable[[], bool] = lambda: True
+    progress: Callable[[int, int], None] = lambda step, total: None  # "Step 3 of 6"
 
 
 @dataclass
@@ -167,7 +191,91 @@ class Outcome:
     input_tokens: int = 0
     output_tokens: int = 0
     cached_tokens: int = 0
-    cost_inr: float | None = None
+    # screen agent's own model usage, summed over this task's gui steps
+    screen_input_tokens: int = 0
+    screen_output_tokens: int = 0
+    # voice usage this task (filled by the voice layer after the agent runs)
+    stt_seconds: float = 0.0
+    session_seconds: list[float] = field(default_factory=list)  # audio sent to each live voice session
+    tts_chars: int = 0
+    translate_chars: int = 0
+    # cost of each part in INR; None means the price for that part is not known
+    model_cost_inr: float | None = None
+    screen_cost_inr: float | None = None
+    listen_cost_inr: float | None = None
+    speak_cost_inr: float | None = None
+    translate_cost_inr: float | None = None
+    session_cost_inr: float | None = None
+    cost_missing: list[str] = field(default_factory=list)  # parts that ran but have no price
+    cost_inr: float | None = None  # total of the known parts, None when none is known
+    # where the time went (#170), in milliseconds: the model's replies (and the first
+    # one alone), the actions, and of those the screen agent's gui steps
+    model_ms: float = 0.0
+    first_model_ms: float = 0.0
+    model_calls: int = 0
+    act_ms: float = 0.0
+    screen_ms: float = 0.0
+
+    def recompute_cost(self) -> None:
+        """Set cost_inr (sum of known parts) and cost_missing (parts that ran
+        but have no price) from the per-part costs. A part counts only when it
+        actually ran, so a task with no voice or screen use still totals to the
+        model cost alone, and an unknown price is listed, never shown as zero."""
+        model_ran = bool(self.input_tokens or self.output_tokens or self.model_cost_inr is not None)
+        parts = {
+            "model": (self.model_cost_inr, model_ran),
+            "screen": (self.screen_cost_inr, self.screen_input_tokens or self.screen_output_tokens),
+            "listening": (self.listen_cost_inr, self.stt_seconds),
+            "speaking": (self.speak_cost_inr, self.tts_chars),
+            "translating": (self.translate_cost_inr, self.translate_chars),
+            "voice session": (self.session_cost_inr, sum(self.session_seconds)),
+        }
+        known = [cost for cost, used in parts.values() if used and cost is not None]
+        self.cost_missing = [name for name, (cost, used) in parts.items() if used and cost is None]
+        self.cost_inr = sum(known) if known else None
+
+    def add_voice_usage(self, usage) -> None:
+        """Fold a voice.usage.VoiceUsage tally (listening, speaking, translating)
+        into the cost, then recompute the total. Call once after the agent runs."""
+        self.stt_seconds = usage.stt_seconds
+        self.tts_chars = usage.tts_chars
+        self.translate_chars = usage.translate_chars
+        if usage.stt_seconds:
+            self.listen_cost_inr = stt_cost_inr(usage.stt_vendor, usage.stt_seconds)
+        if usage.tts_chars:
+            self.speak_cost_inr = tts_cost_inr(usage.tts_vendor, usage.tts_chars)
+        if usage.translate_chars:
+            self.translate_cost_inr = _translate_cost(usage)
+        self.session_seconds = [s for s in getattr(usage, "sessions", {}).values() if s > 0]
+        if self.session_seconds:
+            self.session_cost_inr = stt_cost_inr(usage.session_vendor, sum(self.session_seconds))
+        self.recompute_cost()
+
+
+def _translate_cost(usage) -> float | None:
+    """Translating in INR: Sarvam by characters, a chat model by its tokens;
+    None when either part ran and has no known price."""
+    model_chars = getattr(usage, "translate_model_chars", 0)
+    api_chars = usage.translate_chars - model_chars
+    total = 0.0
+    if api_chars:
+        part = translate_cost_inr(usage.translate_vendor, api_chars)
+        if part is None:
+            return None
+        total += part
+    if model_chars:
+        part = cost_inr(getattr(usage, "translate_model", ""), getattr(usage, "translate_input_tokens", 0),
+                        getattr(usage, "translate_output_tokens", 0))
+        if part is None:
+            return None
+        total += part
+    return total
+
+
+def said_note(said: str) -> str:
+    """How words the user said mid-task reach the model."""
+    return (f'While you were working, the user said: "{said}". Treat it as a correction to the task: '
+            "change your plan to follow it, and do not undo their earlier work unless they asked.")
 
 
 def compact(messages: list[Message], full_turns: int = FULL_TURNS, keep_chars: int = OLD_RESULT_CHARS) -> list[Message]:
@@ -192,10 +300,22 @@ GUI_ON = """a screen agent looks at the screen and uses mouse and keyboard in AN
                            open, asks the person once before opening one, and never touches their open work.
                            The result says what happened."""
 GUI_OFF = """only when nothing above can do it. No screen agent is running now: tell the user what to click."""
+WAIT_ON = """  wait "what for"          when the next step depends on something slow outside you (an image being generated, a
+                           download, an app or a page loading): wait once for its window to change instead of
+                           checking again and again. Other tasks may work meanwhile. The result says if it changed.
+"""
+CAMERA_ON = """  camera "what to look at" one picture from the user's webcam, only when the user asked you to look at them or
+                           through the camera ("how many fingers am I holding up?"). It comes with the next results,
+                           once; answer from it with say or done. Never use it to look at the screen.
+"""
 
 
 def system_prompt(language: str, found_apps: dict[str, str], has_browser: bool, tree_summary: str, cwd: str,
-                  has_screen: bool = False) -> str:
+                  has_screen: bool = False, has_camera: bool = False, has_wait: bool = False,
+                  instructions: str = "", new_place: str = "", words: list[str] | None = None) -> str:
+    from ..instructions import block
+    from .names import words_block
+
     lang = languages.name(language) if language else (
         "the same language and the same script as the user's own message (first work out which language it is; "
         "English when it is in English; an Indian language typed in Latin letters is answered in that language, "
@@ -220,10 +340,12 @@ Write actions, one per line, and nothing else. Use the first one that can do the
                            browser open URL | browser snapshot -i | browser click @e1 | browser fill @e2 "text"
                            | browser press Enter | browser get url | browser get text @e3 | browser close
                            After open or click, take a new snapshot before using refs again.
+  trash "path"             delete a file or folder: it goes to Flitli's bin, so the user can undo it. Use this,
+                           never rm, del or Remove-Item, and ask first as for any delete.
   find "words or *.ext"    search by name, or use "photos from yesterday" or "PDFs from last week".
   tree "folder"            list a folder from the index.
   gui "goal"               {GUI_ON if has_screen else GUI_OFF}
-  ask "question"           a yes/no question to the user. Ask BEFORE anything that sends, posts, buys, pays,
+{CAMERA_ON if has_camera else ""}{WAIT_ON if has_wait else ""}  ask "question"           a yes/no question to the user. Ask BEFORE anything that sends, posts, buys, pays,
                            deletes, overwrites or installs, unless the user already asked for exactly that.
   say "text"               a short message to the user.
   done "summary"           finish. One or two plain sentences: what you did and where the result is.
@@ -235,8 +357,13 @@ Rules:
 - When the user asks for a program, script or game: write the file, open it in VS Code so they see the code
   (app vscode "path"; Notepad if VS Code is not installed, even when they named Notepad), then start it so they
   see it running.
+- When the user only asks to open an app and names no file or folder, open the app alone (app NAME with no
+  arguments, or start it with no arguments). Never open it on the working folder or a folder they didn't name.
 - Prefer run and app over browser, and browser over gui. Never use gui for files, folders, documents or settings.
-- Write files with write, in the folder the user named; if none, use the working folder.
+- Write files with write, in the folder the user named; if none, new folders and documents go in
+  {new_place or cwd}.
+- Before you create a folder or a document, say its name and where it goes in one short line
+  ("I am making a folder called Demo on your Desktop"). Spell names exactly as the user said them.
 - Start programs that keep running (a game, an app window, a server) without waiting for them:
   {'Start-Process' if shell.shell_name() == 'PowerShell' else 'nohup ... &'}. A run that waits more than {int(shell.TIMEOUT_S)} s is stopped.
 - Up to {MAX_ACTIONS_PER_TURN} actions a turn; you see all their results next turn. When one fails, read the error and fix it.
@@ -249,13 +376,15 @@ Apps with a CLI on this computer:
 
 The user's folders (find and tree search these):
 {tree_summary}
-"""
+{words_block(words or [])}{block(instructions)}"""
 
 
 class DoAgent:
     def __init__(self, provider, hooks: Hooks, data_dir: str, language: str = "", cwd: str | None = None,
                  max_turns: int = MAX_TURNS, tree: FileTree | None = None,
-                 browser_profile: bool = False, browser_cdp: str = ""):
+                 browser_profile: bool = False, browser_cdp: str = "", camera=None,
+                 own_words: Callable[[], str] | None = None, instructions: str = "", checkpoint=None,
+                 journal=None, new_place: str | None = None, words: list[str] | None = None):
         self.provider = provider
         self.hooks = hooks
         self.language = language
@@ -267,6 +396,22 @@ class DoAgent:
         self._browser_approved: bool | None = None
         self.found_apps = apps.installed()
         self.has_browser = browser.available()
+        self.camera = camera  # a camera.Camera when the camera setting is on (#129), else None
+        self.task = ""  # the person's request, to check that they asked before the camera is used
+        # their own words when the task text is someone else's (the talker's English brief, lanes.py)
+        self.own_words = own_words
+        self.instructions = instructions  # the person's standing instructions (#132), never a safety switch
+        # a checkpoint.Checkpoint: progress saved after each turn, so a dropped connection can resume (#90)
+        self.checkpoint = checkpoint
+        # a journal.Journal: what the task created, moved, replaced or binned, for flitli undo (#15)
+        self.journal = journal
+        self.data_dir = data_dir
+        # where new folders and documents go when the user names no place (#86); live: the Desktop
+        self.new_place = new_place or self.cwd
+        self._task_text = ""  # the task being done, to tell which folders it names (#159)
+        self.words = list(words or [])  # the user's own words, spelled their way
+        self._said: list[str] = []  # what the agent told the user in this task
+        self._frames: list[bytes] = []  # webcam frames for the next results message, sent once
 
     def execute(self, action: Action) -> str | None:
         """Run one action. Returns its result text for the model, or None for
@@ -279,6 +424,12 @@ class DoAgent:
                 summary = f"This command {why}" + (f" ({preview})" if preview else "")
                 if not self.hooks.confirm(f"{summary}:\n  {arg}\nRun it?"):
                     return "the user said no; do not run it. Find another way or ask what they want."
+            from .names import made_folders
+
+            for folder in made_folders(arg):
+                stop = self._before_making(folder, is_folder=True)
+                if stop:
+                    return stop
             return shell.run(arg, cwd=self.cwd).text()
         if action.cut_off:
             return "this block had no end line (your reply may have been cut off), so nothing ran. Send it again, shorter if needed."
@@ -291,7 +442,10 @@ class DoAgent:
             why = _app_needs_confirmation(parts[0], parts[1:], arg)
             if why and not self.hooks.confirm(f"This app command {why}:\n  app {arg}\nRun it?"):
                 return "the user said no; do not run it. Find another way or ask what they want."
-            return apps.run(parts[0], parts[1:], cwd=self.cwd).text()
+            args, dropped = self._unasked_folders(parts[1:])
+            note = (f"(left out {', '.join(dropped)}: the user named no folder, so the app opened on its own)\n"
+                    if dropped else "")
+            return note + apps.run(parts[0], args, cwd=self.cwd).text()
         if verb == "browser":
             args = split_args(arg)
             if (self.browser_profile or self.browser_cdp) and self._browser_approved is None:
@@ -314,41 +468,234 @@ class DoAgent:
             result = self.hooks.gui(arg)
             self.hooks.log(f"screen: {result}")
             return result
+        if verb == "camera":
+            return self.look(arg)
+        if verb == "trash":
+            return self.trash(arg)
+        if verb == "wait":
+            if self.hooks.wait is None:
+                return "nothing to wait with here; take the next step, or tell the user to come back later."
+            return self.hooks.wait(arg)
         if verb == "ask":
             return "the user said yes" if self.hooks.confirm(arg) else "the user said no"
         if verb == "say":
+            self._said.append(arg)
             self.hooks.say(arg)
             return "said"
         if verb == "done":
             return None
         return f"unknown action {verb}"
 
-    def write(self, path: str, content: str) -> str:
+    def look(self, what: str) -> str:
+        """One webcam frame for the next request (#129): only with the camera
+        on, a model that can read pictures, and the person's own request (their
+        words in the task, or their yes to a question about it)."""
+        from .. import camera as camera_mod
+
+        if self.camera is None:
+            return ("the camera is off, so you cannot look. Tell the user they can turn it on with --camera "
+                    "or camera = true in the config file.")
+        if camera_mod.blind(self.provider):
+            return "this model cannot read pictures, so you cannot look through the camera. Tell the user."
+        words = self.own_words() if self.own_words is not None else self.task
+        if not camera_mod.asked(words) and not self.hooks.confirm(
+                "Take one picture with your webcam to answer this? It is not saved."):
+            return "the user said no; do not look through the camera."
+        try:
+            frame = self.camera.frame()
+        except camera_mod.CameraError as exc:
+            return f"no picture: {exc}. Tell the user."
+        self._frames.append(frame)
+        self.hooks.log("camera: one picture from the webcam (not saved)")
+        return (f"one webcam picture is attached to these results ({len(frame) // 1024} KB), to look for: "
+                f"{what or 'what the user asked'}. You see it this once; answer from it.")
+
+    def trash(self, path: str) -> str:
+        """Delete into Flitli's bin (kept 30 days) after the person's yes."""
+        from .journal import Journal
+
         if not path:
-            return 'write needs a path: write "folder/file.py" <<EOF'
+            return 'trash needs a path: trash "folder/file.txt"'
         target = Path(path).expanduser()
         if not target.is_absolute():
             target = Path(self.cwd) / target
+        if not target.exists():
+            return f"{target} does not exist"
+        if not self.hooks.confirm(f"Delete {target}? It goes to Flitli's bin, so you can undo it."):
+            return "the user said no; nothing was deleted."
+        if self.journal is None:
+            self.journal = Journal(self.data_dir)
+        try:
+            return self.journal.trash(target)
+        except OSError as exc:
+            return f"could not move {target} to the bin: {exc}"
+
+    def _resolve_new(self, path: str) -> Path:
+        target = Path(path).expanduser()
+        return target if target.is_absolute() else Path(self.new_place) / target
+
+    def _before_making(self, path: str | Path, is_folder: bool = False) -> str:
+        """Before creating a folder or document (#86): say its name and place
+        (unless already said), and ask once when a folder's name looks misheard.
+        Returns a reason to stop, or ""."""
+        from .filetree import user_folders
+        from .names import place, unclear
+
+        target = self._resolve_new(str(path))
+        if target.exists():
+            return ""
+        new_folder = target if is_folder else next(
+            (p for p in reversed(target.parents) if not p.exists()), None)  # the first folder it makes
+        name = target.name
+        where = place(target.parent, user_folders())
+        if new_folder is not None and unclear(new_folder.name):
+            if not self.hooks.confirm(f'Make a folder called "{new_folder.name}" in '
+                                      f'{place(new_folder.parent, user_folders())}? The name may be misheard.'):
+                return (f'the user said "{new_folder.name}" is not the right name. Tell them with say that you '
+                        "will use the name they say next, then finish with done.")
+        if not any(name.lower() in s.lower() for s in self._said):
+            line = f'Making the {"folder" if is_folder else "file"} "{name}" in {where}'
+            self._said.append(line)
+            self.hooks.say(line)
+        return ""
+
+    def write(self, path: str, content: str) -> str:
+        if not path:
+            return 'write needs a path: write "folder/file.py" <<EOF'
+        target = self._resolve_new(path)
+        stop = self._before_making(target)
+        if stop:
+            return stop
         if target.is_dir():
             return f"{target} is a folder, not a file"
         if target.exists() and not self.hooks.confirm(f"Replace the file {target}?"):
             return "the user said no; the file was not changed."
         try:
+            if self.journal is not None and target.exists():
+                self.journal.before_overwrite(target)  # flitli undo puts the old one back (#15)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8", newline="")
         except OSError as exc:
             return f"could not write {target}: {exc}"
         return f"wrote {target} ({content.count(chr(10))} lines)"
 
+    def _finalize(self, out: Outcome) -> None:
+        """Fold the screen model's tokens into the cost, then recompute the total.
+        make_gui returns ScreenAgent.run (a bound method), so its __self__ is the
+        screen agent that holds the token counts; a plain fallback gui has none."""
+        screen = getattr(self.hooks.gui, "__self__", None)
+        if screen is not None and hasattr(screen, "screen_input_tokens"):
+            out.screen_input_tokens = screen.screen_input_tokens
+            out.screen_output_tokens = screen.screen_output_tokens
+            if screen.screen_input_tokens or screen.screen_output_tokens:
+                out.screen_cost_inr = cost_inr(
+                    screen.screen_model_name, screen.screen_input_tokens, screen.screen_output_tokens)
+        out.recompute_cost()
+
+    def _unasked_folders(self, args: list[str]) -> tuple[list[str], list[str]]:
+        """An app opened on the working folder, the new-files folder, the
+        Desktop or the home folder when the task names none of them (#159):
+        "open VS Code" must not open the Desktop as a project. Returns the
+        arguments to keep and the ones left out."""
+        from .filetree import user_folders
+        from .names import DESKTOP_WORDS
+
+        task = (self._task_text or "").lower()
+        if not task:
+            return args, []
+        own = {Path(self.cwd), Path(self.new_place), Path.home(), *user_folders().values()}
+        own = {_norm(p) for p in own}
+        keep, dropped = [], []
+        for a in args:
+            target = Path(a) if Path(a).is_absolute() else Path(self.cwd) / a
+            try:
+                is_own = target.is_dir() and _norm(target) in own
+            except OSError:
+                is_own = False
+            if not is_own:
+                keep.append(a)
+                continue
+            name = target.resolve().name.lower()
+            words = DESKTOP_WORDS if name == "desktop" else ()
+            if name and (name in task or any(w in task for w in words)):
+                keep.append(a)  # they named it
+            else:
+                dropped.append(a)
+        return keep, dropped
+
     async def run(self, task: str) -> Outcome:
+        """Do `task` (or, with a saved checkpoint, go on with the saved one).
+        The checkpoint is deleted when the task ends, done or stopped; when a
+        request fails (a dropped connection), it stays for "continue"."""
+        import asyncio
+
+        cp = self.checkpoint
+        self._task_text = task
+        if self.journal is not None:
+            self.journal.begin(task, self.cwd)  # lists the folders while the model plans the first step
+        try:
+            out = await self._run(task)
+        except asyncio.CancelledError:  # stopped by the person
+            if cp is not None:
+                cp.delete()
+            raise
+        finally:
+            if self.journal is not None:  # what changed, for flitli undo, however the task ended
+                try:
+                    await asyncio.to_thread(self.journal.finish)
+                except Exception:
+                    pass
+        if cp is not None:
+            cp.delete()
+        return out
+
+    async def _run(self, task: str) -> Outcome:
+        from .checkpoint import resumed_note
+
         out = Outcome()
-        system = system_prompt(self.language, self.found_apps, self.has_browser, self.tree.summary(), self.cwd,
-                               has_screen=self.hooks.gui is not None)
-        messages = [Message("system", system), Message("user", task)]
+        cp = self.checkpoint
+        first = 1
+        if cp is not None and cp.resumable:  # "continue": the saved task, from its next turn
+            task, messages, out.steps, first = cp.task, list(cp.messages), list(cp.steps), cp.turn + 1
+            again = bool(cp.started) and self.hooks.confirm(
+                f"Before the connection dropped, this step had started and may not have finished:\n  {cp.started}\n"
+                "Run it again if it is still needed?")
+            note = resumed_note(cp.started, again)
+            if messages and messages[-1].role == "user":
+                messages[-1] = Message("user", messages[-1].content + "\n\n" + note)
+            else:
+                messages.append(Message("user", note))
+            cp.started = ""
+        else:
+            system = system_prompt(self.language, self.found_apps, self.has_browser, self.tree.summary(), self.cwd,
+                                   has_screen=self.hooks.gui is not None, has_camera=self.camera is not None,
+                                   has_wait=self.hooks.wait is not None, instructions=self.instructions,
+                                   new_place=self.new_place if self.new_place != self.cwd else "", words=self.words)
+            messages = [Message("system", system), Message("user", task)]
+            if cp is not None:  # held, written at the first step: a drop in turn 1 can resume too
+                cp.task, cp.messages, cp.turn = task, list(messages), 0
+        self.task, self._frames = task, []
         recent: list[tuple[str, ...]] = []
         cost_known = True
         total_cost = 0.0
-        for turn in range(1, self.max_turns + 1):
+        for turn in range(first, self.max_turns + 1):
+            if self.hooks.stopped():
+                out.summary = "Stopped by the user."
+                self._finalize(out)
+                return out
+            if not self.hooks.gate():  # paused: no new model call until resumed
+                out.summary = "Stopped by the user."
+                self._finalize(out)
+                return out
+            said = self.hooks.interject()  # said while the model was thinking
+            if self.hooks.stopped():
+                out.summary = "Stopped by the user."
+                self._finalize(out)
+                return out
+            if said:
+                self.task += "\n" + said  # their own words: may ask for the camera
+                last = messages[-1]
+                messages[-1] = Message(last.role, last.content + "\n\n" + said_note(said))
             out.turns = turn
             reply = ""
             usage = getattr(self.provider, "usage", None)
@@ -356,8 +703,16 @@ class DoAgent:
                 usage.input_tokens = usage.output_tokens = 0
                 if hasattr(usage, "cached_tokens"):
                     usage.cached_tokens = 0
+            asked = time.perf_counter()
             async for chunk in self.provider.stream(compact(messages), max_tokens=MAX_REPLY_TOKENS):
                 reply += chunk
+            took = (time.perf_counter() - asked) * 1000
+            out.model_ms += took
+            out.model_calls += 1
+            if out.model_calls == 1:
+                out.first_model_ms = took
+            for m in messages:  # a webcam frame is sent once, then dropped (#129)
+                m.images = []
             usage = getattr(self.provider, "usage", None)
             if usage is not None:
                 turn_in = usage.input_tokens
@@ -372,28 +727,62 @@ class DoAgent:
                     cost_known = False
                 else:
                     total_cost += turn_cost
-                out.cost_inr = total_cost if cost_known else None
+                out.model_cost_inr = total_cost if cost_known else None
             actions = parse(reply)[:MAX_ACTIONS_PER_TURN]
             messages.append(Message("assistant", reply))
             signature = tuple(a.raw for a in actions)
             recent = (recent + [signature])[-REPEAT_LIMIT:]
             if actions and len(recent) == REPEAT_LIMIT and len(set(recent)) == 1:
                 out.summary = "Stopped: the same steps kept repeating without progress."
+                self._finalize(out)
                 return out
             if not actions:
                 messages.append(Message("user", "Write actions only, one per line (run, write, app, browser, find, tree, gui, ask, say, done)."))
+                if cp is not None:
+                    cp.save(task, messages, out.steps, turn)
                 continue
             results: list[str] = []
             for i, action in enumerate(actions, 1):
+                if self.hooks.stopped():
+                    out.summary = "Stopped by the user."
+                    self._finalize(out)
+                    return out
+                said = self.hooks.interject()  # the onset lock: wait while they talk
+                if self.hooks.stopped() or not self.hooks.gate():  # Pause waits here; Stop ends here
+                    out.summary = "Stopped by the user."
+                    self._finalize(out)
+                    return out
+                if said:
+                    self.task += "\n" + said
+                    results.append(f"[{i}] and the actions after it did not run. " + said_note(said))
+                    break
+                self.hooks.progress(len(out.steps) + 1, len(out.steps) + len(actions) - i + 1)
                 self.hooks.log(action.raw)
                 out.steps.append(action.raw)
+                if self.journal is not None:
+                    self.journal.ready()  # the folders are listed before anything changes
+                if cp is not None and action.verb != "done":
+                    cp.start(action.raw)
+                acted = time.perf_counter()
                 result = self.execute(action)
+                took = (time.perf_counter() - acted) * 1000
+                out.act_ms += took
+                if action.verb == "gui":
+                    out.screen_ms += took
+                if cp is not None and action.verb != "done":
+                    cp.finish(action.raw)
                 if result is None:
                     out.done = True
                     out.summary = action.arg
                     self.hooks.say(action.arg)
+                    self._finalize(out)
                     return out
                 results.append(f"[{i}] {action.raw}\n{result}")
-            messages.append(Message("user", "Results:\n\n" + "\n\n".join(results)))
+                self.hooks.note(f"{action.raw} -> {result.strip().splitlines()[0][:120] if result.strip() else 'done'}")
+            frames, self._frames = self._frames, []
+            messages.append(Message("user", "Results:\n\n" + "\n\n".join(results), images=frames))
+            if cp is not None:  # this turn is kept: a dropped connection resumes from the next one
+                cp.save(task, messages, out.steps, turn)
         out.summary = "Stopped: the turn limit was reached before the task was done."
+        self._finalize(out)
         return out

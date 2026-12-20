@@ -51,10 +51,14 @@ def heading(start: Point, end: Point, t: float) -> float:
     return math.degrees(math.atan2(dy, dx))
 
 
-def flight_ms(start: Point, end: Point, base: int = 260, per_px: float = 0.35, most: int = 700) -> int:
-    """Flight duration in milliseconds, growing with distance."""
+FLIGHT_SCALE = 1.0  # the speed setting's pointer pace (config.Speed.flight), set when flitli live starts
+
+
+def flight_ms(start: Point, end: Point, base: int = 260, per_px: float = 0.35, most: int = 700,
+              scale: float | None = None) -> int:
+    """Flight duration in milliseconds, growing with distance, times the speed's pace."""
     dist = math.hypot(end[0] - start[0], end[1] - start[1])
-    return int(min(most, base + per_px * dist))
+    return int(min(most, base + per_px * dist) * (FLIGHT_SCALE if scale is None else scale))
 
 
 def bob(now: float, amplitude: float = 3.0, period: float = 1.1) -> float:

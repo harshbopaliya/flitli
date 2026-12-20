@@ -12,13 +12,12 @@ sleeping a fixed time, and knows whether a step changed anything at all.
 
 from __future__ import annotations
 
-import io
 import threading
 import time
 from dataclasses import dataclass
 from typing import Callable
 
-from .capture import MAX_WIDTH, Shot
+from .capture import DEFAULT_FORMAT, MAX_WIDTH, Shot, encode_image
 
 FPS = 8
 SIG_SIZE = (64, 40)  # fingerprint: 64x40 grey pixels
@@ -48,13 +47,16 @@ class Frame:
 
 
 def grab_screen():  # pragma: no cover - needs a screen
-    """(PIL image of the main screen, left, top)."""
+    """(PIL image of the monitor the front window is on, left, top). It
+    follows the window, so a window moved to another monitor is still seen."""
     import mss
     from PIL import Image
 
+    from .capture import front_rect, pick_monitor
+
     grabber = getattr(mss, "MSS", None) or mss.mss
     with grabber() as m:
-        mon = m.monitors[1]
+        mon = pick_monitor(m.monitors, front_rect())
         raw = m.grab(mon)
         return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX"), mon["left"], mon["top"]
 
@@ -62,8 +64,10 @@ def grab_screen():  # pragma: no cover - needs a screen
 class Watcher:
     """Grabs the screen `fps` times a second while open."""
 
-    def __init__(self, grab: Callable = grab_screen, fps: float = FPS, max_width: int = MAX_WIDTH):
-        self.grab, self.period, self.max_width = grab, 1.0 / fps, max_width
+    def __init__(self, grab: Callable = grab_screen, fps: float = FPS, max_width: int = MAX_WIDTH,
+                 fmt: str = DEFAULT_FORMAT, quiet_s: float = QUIET_S):
+        self.grab, self.period, self.max_width, self.fmt = grab, 1.0 / fps, max_width, fmt
+        self.quiet_s = quiet_s  # settle() waits for this long without change (the speed setting)
         self._frame: Frame | None = None
         self._changed_at = 0.0
         self._lock = threading.Lock()
@@ -111,9 +115,10 @@ class Watcher:
         with self._lock:
             return self._frame.sig if self._frame else b""
 
-    def settle(self, timeout: float = 3.0, quiet: float = QUIET_S) -> bool:
-        """Wait until the screen has not changed for `quiet` seconds (or
-        `timeout` passes). True when it settled."""
+    def settle(self, timeout: float = 3.0, quiet: float | None = None) -> bool:
+        """Wait until the screen has not changed for `quiet` seconds (the
+        watcher's quiet_s by default), or `timeout` passes. True when it settled."""
+        quiet = self.quiet_s if quiet is None else quiet
         end = time.monotonic() + timeout
         while True:
             with self._lock:
@@ -130,14 +135,22 @@ class Watcher:
                 with self._new:
                     self._new.wait(min(self.period * 2, end - now))
 
-    def look(self, encode: bool = True, redact_boxes: list[tuple[int, int, int, int]] | None = None) -> Shot:
-        """The newest frame, shrunk and encoded for the model. With
-        `encode=False` only its size and place (png is empty): enough to map
-        positions, without the ~150-250 ms PNG encode a text-only turn does not need."""
-        with self._lock:
-            frame = self._frame
-        if frame is None:
-            frame = self.capture()
+    def look(self, encode: bool = True, redact_boxes: list[tuple[int, int, int, int]] | None = None,
+             fresh: bool = False) -> Shot:
+        """The newest frame, shrunk and encoded for the model (JPEG unless
+        `fmt` is png). `redact_boxes` (screen pixels) are blacked out before
+        encoding, so the encoded bytes never hold them. With `encode=False`
+        only its size and place (image is empty): enough to map positions,
+        without an encode a text-only turn does not need. With `fresh`, grab a
+        new frame now instead of the background thread's latest, so a caller that
+        just hid an overlay gets a frame taken after the hide, not before it."""
+        if fresh:
+            frame = self.capture()  # taken now, after any overlay was hidden
+        else:
+            with self._lock:
+                frame = self._frame
+            if frame is None:
+                frame = self.capture()
         img, scale = frame.image, 1.0
         if img.width > self.max_width:
             scale = img.width / self.max_width
@@ -148,10 +161,55 @@ class Watcher:
             from PIL import Image
 
             img = img.resize(size, Image.LANCZOS)
+        redacted = 0
         if redact_boxes:
             from .redact import black_out_image
 
-            img, _ = black_out_image(img, redact_boxes, left=frame.left, top=frame.top, scale=scale)
-        buf = io.BytesIO()
-        img.save(buf, "PNG", optimize=True)
-        return Shot(buf.getvalue(), img.width, img.height, scale, frame.left, frame.top)
+            img, redacted = black_out_image(img, redact_boxes, left=frame.left, top=frame.top, scale=scale)
+        return Shot(encode_image(img, self.fmt), img.width, img.height, scale, frame.left, frame.top, redacted)
+
+
+# ------------------------------------------------------------ waiting for a slow app (#131)
+WAIT_PERIOD_S = 1.0  # a waiting task looks this often: a fingerprint, no model call
+WAIT_CHANGE = 0.02  # this share of the window's fingerprint changed: something happened
+
+
+def grab_rect(rect: tuple[int, int, int, int] | None):  # pragma: no cover - needs a screen
+    """PIL image of `rect` (left, top, width, height), or of the front window's monitor."""
+    if rect is None:
+        return grab_screen()[0]
+    import mss
+    from PIL import Image
+
+    left, top, width, height = rect
+    grabber = getattr(mss, "MSS", None) or mss.mss
+    with grabber() as m:
+        raw = m.grab({"left": left, "top": top, "width": max(1, width), "height": max(1, height)})
+        return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+
+
+def wait_for_change(limit_s: float, stopped: Callable[[], bool] = lambda: False,
+                    rect: tuple[int, int, int, int] | None = None, grab: Callable | None = None,
+                    period: float = WAIT_PERIOD_S, threshold: float = WAIT_CHANGE,
+                    clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> bool:
+    """Wait until the window at `rect` (the waiting task's window) changes,
+    `limit_s` passes or the task is stopped. Only tiny grey fingerprints are
+    compared, so waiting costs no model call. True when it changed."""
+    look = grab or (lambda: grab_rect(rect))
+    first = fingerprint(look())
+    end = clock() + limit_s
+    while True:
+        if stopped():
+            return False
+        if clock() >= end:
+            return False
+        sleep(min(period, max(0.0, end - clock())))
+        if stopped():
+            return False
+        try:
+            now = fingerprint(look())
+        except Exception:  # a missed look is fine; the next one comes soon
+            continue
+        if changed(first, now) >= threshold:
+            return True
+

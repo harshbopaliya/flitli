@@ -12,7 +12,8 @@ Each step runs as soon as its JSON object is complete, while the model is
 still writing the rest. After each step the agent waits for the screen to
 settle and notes when a step changed nothing, so the model can correct it.
 
-Actions: click, double_click, right_click, type, key, scroll, wait, done, fail.
+Actions: click, double_click, right_click, drag, press, release, type, key, scroll,
+wait, done, fail.
 Coordinates are pixels of the screenshot. A step that sends, posts, deletes,
 installs or submits says "risky": true, and runs only after the user says yes.
 Some things it never does (buying, passwords, CAPTCHAs, instructions found on
@@ -33,22 +34,27 @@ from pathlib import Path
 from typing import Callable
 
 from ..llm.base import Message
+from . import control as control_mod
 from .capture import Shot
 from .elements import Numbering, Perception, changes
 from .guard import RiskGuard, combine
-from .redact import DEFAULT_PRIVATE_APPS, is_private_app, match_window_title, redact_shot
+from .redact import DEFAULT_PRIVATE_APPS, is_private_app, match_window_title, password_boxes, redact_shot
+from .stream import front_note
 from .watch import changed
 
 MAX_STEPS = 25
 TIMING = os.environ.get("FLITLI_TIMING") == "1"  # print where each screen turn's time goes
 MAX_BATCH = 6  # most steps run from one answer before looking again
 SETTLE_S = 0.7  # let the app redraw before the next look
+OVERLAY_HIDE_SETTLE_S = 0.08  # after hiding the overlay (show_in_recordings), let the screen repaint before the shot
 TAKEOVER_PX = 40  # the pointer moved this far from where the agent left it: the person took over
-ACTIONS = ("click", "double_click", "right_click", "type", "key", "scroll", "wait", "look", "focus", "open", "done", "fail")
-POINTED = ("click", "double_click", "right_click", "scroll")
+ACTIONS = ("click", "double_click", "right_click", "drag", "press", "release", "type", "key", "scroll", "wait", "look",
+           "focus", "open", "done", "fail")
+POINTED = ("click", "double_click", "right_click", "scroll", "drag", "press")  # need a place (a drag: its "from")
 DELTA = os.environ.get("FLITLI_SCREEN_DELTA", "1") != "0"  # after the first turn, send only what changed
 DELTA_GROWTH = 2.0  # start a fresh prompt once the running one is this many times a fresh one's size
 TAKEN_OVER = "the user moved the mouse and took over, so nothing more was done on screen"
+CORRECTED = "the user started talking with a change, so this step did not run and nothing more was done on screen"
 
 PROMPT = """You operate a Windows computer for a person who is not technical, using the mouse and
 keyboard like a person. Goal: {goal}
@@ -68,6 +74,10 @@ Each step runs as soon as you finish writing it. A step marked "(the screen did 
 probably missed: look again and try another way.
 Actions:
   click / double_click / right_click   "target": N from the list, or x, y in screenshot pixels
+  drag     "from" and "to", each N from the list or [x, y]: press at "from", move, release at "to"
+           (a file into a folder, a slider, reordering items, a clip on a timeline)
+  press    hold the left button down at "target" (N or x, y); release lets it go, with an optional
+           "target" to move to first. Use these only when one drag can't do it, e.g. a game's held button.
   type     "text": what to type; with "target": N it clicks that field first
   look     get a screenshot next turn
   focus    "window": part of a title from "Open windows", to bring that window to the front
@@ -113,6 +123,14 @@ class Action:
     sy: int | None = None
     target_box: tuple[int, int, int, int] | None = None  # (left, top, width, height) in screen pixels
     control_label: str = ""  # target control kind + name
+    # drag: where it ends ("to"), as the start is target or x, y
+    to_target: int | None = None
+    tx: float | None = None
+    ty: float | None = None
+    ex: int | None = None  # the end, in screen pixels (resolved before running)
+    ey: int | None = None
+    to_box: tuple[int, int, int, int] | None = None
+    to_label: str = ""
 
 
 class ActionStream:
@@ -159,6 +177,27 @@ def parse_action(reply: str) -> Action:
     return action_from(found[0])
 
 
+def spot(value) -> tuple[int | None, float | None, float | None]:
+    """A drag end, as (target number, x, y): 12, "#12", [412, 230], "412, 230" or {"x": .., "y": ..}."""
+    if isinstance(value, bool) or value is None:
+        raise ValueError("a drag needs a place")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return int(value), None, None
+    if isinstance(value, dict):
+        if value.get("target") not in (None, ""):
+            return spot(value["target"])
+        return None, float(value["x"]), float(value["y"])
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        return None, float(value[0]), float(value[1])
+    text = str(value).strip().lstrip("#")
+    if text.isdigit():
+        return int(text), None, None
+    parts = [p for p in re.split(r"[,\s]+", text.strip("()[]")) if p]
+    if len(parts) == 2:
+        return None, float(parts[0]), float(parts[1])
+    raise ValueError(f"cannot read {value!r} as a place")
+
+
 def action_from(data: dict) -> Action:
     """A step from its JSON object, checked. Raises ValueError."""
     kind = str(data.get("action", "")).lower()
@@ -172,6 +211,19 @@ def action_from(data: dict) -> Action:
             act.target = int(str(data["target"]).lstrip("#"))
         except ValueError:
             raise ValueError(f"target must be a control number, not {data['target']!r}") from None
+    if kind == "drag":
+        try:
+            act.target, act.x, act.y = spot(data.get("from", data.get("target") if data.get("target") is not None
+                                                     else ([data["x"], data["y"]] if "x" in data and "y" in data else None)))
+            act.to_target, act.tx, act.ty = spot(data.get("to"))
+        except (KeyError, TypeError, ValueError):
+            raise ValueError('drag needs "from" and "to", each a target number or x, y') from None
+        return act
+    if kind == "release" and act.target is None and "x" in data and "y" in data:
+        try:
+            act.x, act.y = float(data["x"]), float(data["y"])
+        except (TypeError, ValueError):
+            raise ValueError("release takes a target number or numbers x and y") from None
     if kind in POINTED and act.target is None:
         try:
             act.x, act.y = float(data["x"]), float(data["y"])
@@ -201,6 +253,11 @@ class ScreenHooks:
     log: Callable[[str], None] = lambda s: None
     stopped: Callable[[], bool] = lambda: False
     show: Callable[[dict], None] = lambda e: None  # step events for the overlay to animate
+    # Called before each screen step: waits while the person is talking mid-task (the onset
+    # lock, voice/session.py). True when they said a correction, so this goal ends here and
+    # the main agent hears it.
+    hold: Callable[[], bool] = lambda: False
+    gate: Callable[[], bool] = lambda: True  # the status pill (#42): waits while paused, False when stopping
 
 
 @dataclass
@@ -217,11 +274,37 @@ class ScreenAgent:
     delta: bool = DELTA  # same window as last turn: send only the changed controls
     dry_run: bool = False  # plan and highlight steps without moving the mouse or typing
     printer: Callable[[str], None] = print  # where the dry-run plan is printed
+    drag_pause_s: float = control_mod.DRAG_PAUSE_S  # between a drag's small moves (drag_pause_ms)
+    instructions: str = ""  # the person's standing instructions (#132)
+    audit: object = None  # an audit.AuditLog: one local line per screen step, with undo (#56)
     guard: object | None = None  # RiskGuard; defaults to offline rules-only check
     private_apps: tuple[str, ...] = DEFAULT_PRIVATE_APPS
     screen_debug: bool = False  # never write screenshots to disk unless debug mode is on
-    debug_dir: str = ""  # folder for redacted debug PNGs when screen_debug=True
+    debug_dir: str = ""  # folder for redacted debug screenshots when screen_debug=True
     front_title: Callable[[], str] | None = None  # lightweight foreground window title check
+    screen_input_tokens: int = 0  # the screen model's tokens over all gui calls in one task
+    screen_output_tokens: int = 0
+    screen_model_name: str = ""  # vendor:model last used by the screen model, for pricing
+    hide_overlay: Callable[[bool], None] | None = None  # withdraw the overlay around each model screenshot (show_in_recordings)
+    # every monitor (#128): a stream.Stream, the front window's (monitor, count), and the
+    # window titles on each monitor (to keep private apps out); without them, one monitor only
+    stream: object = None
+    front_monitor: Callable[[], tuple] | None = None
+    monitor_windows: Callable[[], dict] | None = None
+    image_bytes: int = 0  # picture bytes sent to the screen model in this task
+
+    def _tally_screen_usage(self) -> None:
+        """Add this turn's screen-model tokens to the task totals. The adapters
+        set usage per request, so this runs once per turn (in a finally, so a
+        turn that ends in done or fail still counts)."""
+        su = getattr(self.model, "usage", None)
+        if su is None:
+            return
+        self.screen_input_tokens += getattr(su, "input_tokens", 0)
+        self.screen_output_tokens += getattr(su, "output_tokens", 0)
+        name = getattr(getattr(self.model, "last", None) or self.model, "name", "")
+        if name:
+            self.screen_model_name = name
 
     def _read(self):
         """(the front window's controls or None, how they were got)."""
@@ -247,12 +330,25 @@ class ScreenAgent:
             except Exception:
                 pass
 
-    def _look(self, picture: bool = True):
+    def _look(self, picture: bool = True, redact_boxes: list | None = None):
         try:
-            if self.watcher:
-                shot = self.watcher.look(encode=picture)  # no PNG encode when no picture is sent
-            else:
-                shot = self.take_shot() if picture else Shot(b"", 0, 0, 1.0)
+            # With show_in_recordings on, the overlay is visible to capture; hide
+            # it just for the model's own screenshot so the model never sees it.
+            hide = self.hide_overlay if (picture and self.hide_overlay is not None) else None
+            if hide is not None:
+                hide(True)
+                time.sleep(OVERLAY_HIDE_SETTLE_S)  # let the screen repaint where the overlay was
+            try:
+                if self.watcher:
+                    # When the overlay was just hidden, grab a fresh frame: the watcher's
+                    # background thread holds a frame captured before the hide, which still
+                    # has the overlay in it. password boxes are blacked out before encoding.
+                    shot = self.watcher.look(encode=picture, redact_boxes=redact_boxes, fresh=hide is not None)
+                else:
+                    shot = self.take_shot() if picture else Shot(b"", 0, 0, 1.0)
+            finally:
+                if hide is not None:
+                    hide(False)
             return shot if shot is not None else Shot(b"", 0, 0, 1.0)
         except Exception:
             return Shot(b"", 0, 0, 1.0)
@@ -289,6 +385,8 @@ class ScreenAgent:
             except Exception as exc:  # reported to the main agent, which tells the user
                 result.append(f"the screen agent stopped: {exc}")
             finally:
+                if getattr(self, "_pressed", False):  # never leave the mouse button held down
+                    self._quiet_release()
                 if self._perception:
                     self._perception.close()
                 if self.watcher:
@@ -311,6 +409,7 @@ class ScreenAgent:
         self._convo: list[Message] | None = None  # the running prompt delta turns add to
         self._told = 0  # how many of done_steps the model has been told about
         self.planned_steps: list[str] = []
+        self._front_mon: int | None = None  # the monitor the front window was on last turn
         while self.steps < self.max_steps:
             if self.hooks.stopped():
                 return "stopped by the user"
@@ -319,6 +418,8 @@ class ScreenAgent:
             t0 = time.monotonic()
             snap, how = self._read()
             t_read = time.monotonic()
+            self._app = app_name(snap.title if snap is not None else
+                                 ((self.front_title() if self.front_title else "") or ""))
             if snap is not None:
                 private_match = is_private_app(snap, self.private_apps)
             elif self.reader_factory is not None:
@@ -333,72 +434,84 @@ class ScreenAgent:
             # A picture only when the list is not enough, and never when a private app is in front or controls failed.
             picture = (snap is None or not snap.useful or self._want_look) and private_match is None
             self._want_look = False
-            shot = self._look(picture)
+            boxes = password_boxes(snap) if picture and snap is not None else []
+            shot = self._look(picture, boxes)
             privacy_note = ""
             if private_match is not None:
                 shot = Shot(b"", shot.width, shot.height, shot.scale, shot.left, shot.top)
                 privacy_note = f"Screenshot hidden ({private_match})"
-            elif picture and shot.png and snap is not None:
+            elif picture and shot.image and snap is not None:
                 shot, privacy_note = redact_shot(shot, snap, self.private_apps)
             if privacy_note:
                 self._show({"kind": "privacy", "note": privacy_note})
                 self.hooks.log(f"privacy: {privacy_note}")
-            if self.screen_debug and self.debug_dir and shot.png:
+            if self.screen_debug and self.debug_dir and shot.image:
                 out_dir = Path(self.debug_dir)
                 out_dir.mkdir(parents=True, exist_ok=True)
-                (out_dir / f"step-{self.steps:03d}.png").write_bytes(shot.png)
+                (out_dir / f"step-{self.steps:03d}.{shot.ext}").write_bytes(shot.image)
+            where = self._where()
+            has_image = picture and bool(shot.image)
+            extras, hidden = self._others(where[0]) if has_image else ([], [])
+            if has_image:
+                self.image_bytes += len(shot.image) + sum(len(s.image) for _, s in extras)
             t_look = time.monotonic()
             before = self._numbers.apply(snap) if snap else None
-            has_image = picture and bool(shot.png)
             messages, kind = self._prompt(
                 goal, snap, before, shot, has_image,
-                hidden_reason=private_match or ("screenshot unavailable" if picture and not shot.png else ""),
+                hidden_reason=private_match or ("screenshot unavailable" if picture and not shot.image else ""),
+                extras=extras, hidden=hidden, where=where,
             )
             ran, error, looked, taken = 0, "", False, []
             parser = ActionStream()
             t_first = None
-            async with contextlib.aclosing(self.model.stream(messages, max_tokens=700)) as chunks:
-                async for chunk in chunks:
-                    t_first = t_first or time.monotonic()
-                    for data in parser.feed(chunk):
-                        try:
-                            act = action_from(data)
-                        except ValueError as exc:
-                            error = str(exc)
-                            break
-                        if act.action in ("done", "fail") and ran:
-                            break  # finish only after seeing the screen again
-                        if act.action == "done":
-                            if self.dry_run:
-                                return self._finish_dry_run(act.summary or "done")
-                            return act.summary or "done"
-                        if act.action == "fail":
-                            if self.dry_run:
-                                return self._finish_dry_run(act.summary or act.why)
-                            return f"could not do it on screen: {act.summary or act.why}"
-                        if act.action == "look":
-                            self._want_look = looked = True
+            su = getattr(self.model, "usage", None)
+            if su is not None:  # count this turn's screen-model request only
+                su.input_tokens = su.output_tokens = 0
+            try:
+                async with contextlib.aclosing(self.model.stream(messages, max_tokens=700)) as chunks:
+                    async for chunk in chunks:
+                        t_first = t_first or time.monotonic()
+                        for data in parser.feed(chunk):
+                            try:
+                                act = action_from(data)
+                            except ValueError as exc:
+                                error = str(exc)
+                                break
+                            if act.action in ("done", "fail") and ran:
+                                break  # finish only after seeing the screen again
+                            if act.action == "done":
+                                if self.dry_run:
+                                    return self._finish_dry_run(act.summary or "done")
+                                return act.summary or "done"
+                            if act.action == "fail":
+                                if self.dry_run:
+                                    return self._finish_dry_run(act.summary or act.why)
+                                return f"could not do it on screen: {act.summary or act.why}"
+                            if act.action == "look":
+                                self._want_look = looked = True
+                                taken.append(data)
+                                break
+                            problem = self._resolve(act, shot, snap)
+                            if problem:
+                                error = problem
+                                break
+                            end = await self._step(act, shot)
+                            if end:
+                                return end
                             taken.append(data)
-                            break
-                        problem = self._resolve(act, shot, snap)
-                        if problem:
-                            error = problem
-                            break
-                        end = await self._step(act, shot)
-                        if end:
-                            return end
-                        taken.append(data)
-                        ran += 1
-                        if ran >= MAX_BATCH or self.steps >= self.max_steps:
-                            break
-                    else:
-                        continue
-                    break
+                            ran += 1
+                            if ran >= MAX_BATCH or self.steps >= self.max_steps:
+                                break
+                        else:
+                            continue
+                        break
+            finally:
+                self._tally_screen_usage()
             if TIMING:
                 end = time.monotonic()
                 size = sum(len(m.content) for m in messages)
                 print(f"  [timing] controls {1000 * (t_read - t0):.0f} ms ({how}), screen {1000 * (t_look - t_read):.0f} ms, "
-                      f"picture {'yes' if picture else 'no'}, prompt {kind} {size} chars (new {len(messages[-1].content)}), "
+                      f"picture {'yes' if picture else 'no'} (+{len(extras)} other monitors, {self.image_bytes} bytes so far), prompt {kind} {size} chars (new {len(messages[-1].content)}), "
                       f"model first word {1000 * ((t_first or end) - t_look):.0f} ms, turn {1000 * (end - t0):.0f} ms, steps {ran}",
                       file=sys.stderr)
             if self._convo is not None:  # what was done, so the next turn can send only the changes
@@ -428,7 +541,50 @@ class ScreenAgent:
         self.printer(plan)
         return plan
 
-    def _prompt(self, goal: str, snap, before, shot, picture: bool, hidden_reason: str = "") -> tuple[list[Message], str]:
+    def _where(self) -> tuple[int | None, int]:
+        """(the front window's monitor, monitor count); tells the model and the
+        talker when the front window moved to another monitor since last turn."""
+        if self.front_monitor is None:
+            return None, 0
+        try:
+            front, total = self.front_monitor()
+        except Exception:
+            return None, 0
+        note = front_note(self._front_mon, front, total)
+        if note:
+            self.hooks.log(f"note: {note}")
+        if front is not None:
+            self._front_mon = front
+        return front, total
+
+    def _others(self, front: int | None) -> tuple[list, list[int]]:
+        """Small pictures of the other monitors that changed since the model
+        last saw them, and the changed ones held back because a private app is
+        on them. None at all without the window titles per monitor: a picture
+        is never sent that private apps could not be checked on."""
+        if self.stream is None or self.monitor_windows is None or front is None:
+            return [], []
+        try:
+            self.stream.capture()
+            self.stream.saw(front)  # the screenshot shows it
+            changed = [m for m in self.stream.changed() if m != front]
+            if not changed:
+                return [], []  # no change, no picture
+            titles = self.monitor_windows()
+        except Exception:
+            return [], []
+        hidden = [m for m in changed if any(match_window_title(t, self.private_apps) for t in titles.get(m, []))]
+        send = [m for m in changed if m not in hidden and m in titles]
+        for m in hidden:
+            self.stream.saw(m)  # don't ask again until it changes again
+        try:
+            return self.stream.pictures(send), hidden
+        except Exception:
+            return [], hidden
+
+    def _prompt(self, goal: str, snap, before, shot, picture: bool, hidden_reason: str = "",
+                extras: list | None = None, hidden: list | None = None,
+                where: tuple = (None, 0)) -> tuple[list[Message], str]:
         """This turn's messages and "full" or "delta". After a text-only turn in
         the same window, only the changed controls and new steps are added to
         the running prompt (its start stays the same, so providers can cache
@@ -442,8 +598,20 @@ class ScreenAgent:
             seen = f"Screenshot attached ({shot.width}x{shot.height} pixels)."
         else:
             seen = 'No screenshot this turn; answer {"action": "look"} if you need one.'
+        front, total = where
+        if front is not None and total > 1:
+            seen += f" The front window is on monitor {front} of {total} (numbered left to right)."
+        extras = extras or []
+        if picture and extras:
+            seen += (" Also attached after it, smaller and for context only (positions always refer to the first "
+                     "screenshot): " + ", ".join(f"monitor {m}" for m, _ in extras) + ", changed since you last saw them.")
+        if hidden:
+            seen += " Not shown: " + ", ".join(f"monitor {m}" for m in hidden) + " (a private app is open there)."
         controls = snap.to_text(to_picture) if snap else "(no control list for this window)"
-        system = Message("system", PROMPT.format(goal=goal, language=self.language, batch=MAX_BATCH))
+        from ..instructions import block
+
+        system = Message("system", PROMPT.format(goal=goal, language=self.language, batch=MAX_BATCH)
+                         + block(self.instructions))
         convo, told = self._convo, self._told
         self._told = len(self.done_steps)
         if self.delta and convo and before is not None and not picture:
@@ -458,7 +626,7 @@ class ScreenAgent:
                 return list(convo), "delta"
         history = "\n".join(f"{i}. {s}" for i, s in enumerate(self.done_steps, 1)) or "none yet"
         convo = [system, Message("user", f"Controls:\n{controls}\n\n{seen}\n\nSteps so far:\n{history}\n\nWhat next?",
-                                 images=[shot.png] if picture else [])]
+                                 images=([shot.image] + [s.image for _, s in extras]) if picture else [])]
         self._convo = None if picture else convo  # a picture is never carried into later turns
         return list(convo), "full"
 
@@ -489,6 +657,17 @@ class ScreenAgent:
             act.why = act.why or f"#{act.target} {el.name}"
         elif act.x is not None:
             act.sx, act.sy = shot.to_screen(act.x, act.y)
+        if act.action == "drag":
+            if act.to_target is not None:
+                el = snap.find(act.to_target) if snap else None
+                if el is None:
+                    self._want_look = True
+                    return f"there is no control #{act.to_target} in the list"
+                act.ex, act.ey = el.centre
+                act.to_box = el.box
+                act.to_label = f"{el.kind} {el.name}".strip()
+            elif act.tx is not None:
+                act.ex, act.ey = shot.to_screen(act.tx, act.ty)
         return ""
 
     async def _step(self, act: Action, shot) -> str:
@@ -514,23 +693,33 @@ class ScreenAgent:
             self.hooks.point(act.sx, act.sy, label)
         self.hooks.log(f"{act.action}: {label}")
         guard = self.guard if self.guard is not None else RiskGuard()
-        verdict = combine(act.risky, await guard.check(act, act.control_label))
+        label_for_guard = act.control_label
+        if act.action == "drag":  # the guard sees where it is dropped too ("into Recycle Bin")
+            label_for_guard = f"{act.control_label} -> {act.to_label or 'a place with no name'}".strip()
+        verdict = combine(act.risky, await guard.check(act, label_for_guard))
         if verdict.decision == "block":
             reason = verdict.reason or label
+            self._audit(act, f"blocked: {reason}")
             return f"blocked by safety guard: {reason}. Nothing more was done on screen."
         if verdict.decision == "ask":
             if not self.hooks.confirm(label):
+                self._audit(act, "the user said no")
                 return f"the user said no to: {label}. Nothing more was done on screen."
             self._left_at = None  # answering may move the mouse; that is not a take-over
         elif self._taken_over():
             return TAKEN_OVER
-        if self.hooks.stopped():
+        if self.hooks.hold():
+            return CORRECTED
+        if self.hooks.stopped() or not self.hooks.gate():
             return "stopped by the user"
         before = self._signature()
         t_do = time.monotonic()
         self._gen += 1  # whatever the step does, the controls read before it are old now
         self._do(act, shot)
-        if act.sx is not None:
+        self._audit(act, "done", risky=verdict.decision == "ask")
+        if act.action == "drag" and act.ex is not None:
+            self._left_at = (act.ex, act.ey)  # the pointer ends where it was dropped
+        elif act.sx is not None:
             self._left_at = (act.sx, act.sy)
         t_settle = time.monotonic()
         await asyncio.to_thread(self._settle)
@@ -580,9 +769,42 @@ class ScreenAgent:
         except Exception:
             pass
 
+    def _audit(self, act: Action, result: str, risky: bool = False) -> None:
+        if self.audit is None:
+            return
+        try:
+            self.audit.step(act, getattr(self, "_app", ""), result, risky)
+        except Exception:  # the log never stops a task
+            pass
+
+    def _quiet_release(self) -> None:
+        try:
+            self.control.button(False, "left")
+        except Exception:
+            pass
+        self._pressed = False
+
     def _do(self, act: Action, shot) -> None:
         c = self.control
-        if act.action in POINTED:
+        if act.action == "drag":
+            x, y, x2, y2 = act.sx, act.sy, act.ex, act.ey
+            self._show({"kind": "drag", "x": x, "y": y, "x2": x2, "y2": y2})
+            control_mod.drag(c, x, y, x2, y2, pause=self.drag_pause_s, stopped=self.hooks.stopped)
+        elif act.action == "press":
+            c.glide(act.sx, act.sy)
+            c.button(True, "left")
+            self._pressed = True
+            self._show({"kind": "press", "x": act.sx, "y": act.sy})
+        elif act.action == "release":
+            if act.sx is not None:
+                c.glide(act.sx, act.sy)
+            try:
+                c.button(False, "left")
+            finally:
+                self._pressed = False
+            x, y = (act.sx, act.sy) if act.sx is not None else c.cursor()
+            self._show({"kind": "release", "x": x, "y": y})
+        elif act.action in POINTED:
             x, y = act.sx, act.sy
             if act.action == "scroll":
                 c.scroll(x, y, act.amount)
@@ -624,7 +846,9 @@ class ScreenAgent:
 
 def format_planned_step(n: int, act: Action) -> str:
     """Format one planned dry-run step with its number, action and target element."""
-    if act.target is not None:
+    if act.action == "drag":
+        target = f"from {_place(act.target, act.x, act.y, act.control_label)} to {_place(act.to_target, act.tx, act.ty, act.to_label)}"
+    elif act.target is not None:
         target = f"#{act.target} {act.control_label}".strip() if act.control_label else f"#{act.target}"
     elif act.x is not None and act.y is not None:
         target = f"({act.x:.0f}, {act.y:.0f})"
@@ -645,7 +869,21 @@ def format_planned_step(n: int, act: Action) -> str:
     return base
 
 
+def app_name(title: str) -> str:
+    """The app's part of a window title ("Inbox - Gmail - Google Chrome" -> "Google Chrome"),
+    so the log keeps no document or mail titles."""
+    return (title or "").rsplit(" - ", 1)[-1].strip()[:80]
+
+
+def _place(target, x, y, label: str = "") -> str:
+    if target is not None:
+        return f"#{target} {label}".strip()
+    return f"({x:.0f}, {y:.0f})" if x is not None else "here"
+
+
 def _describe(act: Action) -> str:
+    if act.action == "drag":
+        return f"drag from {_place(act.target, act.x, act.y)} to {_place(act.to_target, act.tx, act.ty)}: {act.why}"
     where = f" #{act.target}" if act.target is not None else (f" at ({act.x:.0f}, {act.y:.0f})" if act.x is not None else "")
     what = {"type": f' "{act.text[:60]}"', "key": f" {act.keys}", "scroll": f" {act.amount}",
             "focus": f' "{act.window}"', "open": f" {act.app}"}.get(act.action, "")

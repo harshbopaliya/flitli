@@ -31,16 +31,28 @@ def pulse_level(now: float, period: float) -> float:
     return 0.5 + 0.5 * math.sin(2 * math.pi * now / period)
 
 
+def glow_areas(stage) -> list[tuple[int, int, int, int]]:
+    """Canvas rectangles to put a border round: each monitor on its own, so
+    screens of different sizes each get a full frame; the whole stage when the
+    monitors are unknown."""
+    found = list(getattr(stage, "monitors", None) or [])
+    if not found:
+        return [(0, 0, stage.width, stage.height)]
+    return [(m.left - stage.left, m.top - stage.top, m.width, m.height) for m in found]
+
+
 class EdgeGlow:  # pragma: no cover - drawn on a canvas
     def __init__(self, stage) -> None:
         self.stage = stage
         self.mode = "off"
         c = stage.canvas
-        w, h = stage.width, stage.height
         self.ids = []
-        for width, inset, _ in LAYERS:
-            self.ids.append(c.create_rectangle(inset, inset, w - inset, h - inset,
-                                               outline=DARK, width=width, state="hidden"))
+        self.soft = []
+        for left, top, w, h in glow_areas(stage):
+            for width, inset, soft in LAYERS:
+                self.ids.append(c.create_rectangle(left + inset, top + inset, left + w - inset, top + h - inset,
+                                                   outline=DARK, width=width, state="hidden"))
+                self.soft.append(soft)
 
     def set_mode(self, mode: str) -> None:
         self.mode = mode if mode in MODES else "off"
@@ -55,7 +67,7 @@ class EdgeGlow:  # pragma: no cover - drawn on a canvas
             return
         colour, period = MODES[self.mode]
         level = pulse_level(now, period)
-        for i, (_, _, soft) in zip(self.ids, LAYERS):
+        for i, soft in zip(self.ids, self.soft):
             # brighter toward the pulse peak; outer layers stay softer
             t = soft - 0.45 * level
             self.stage.canvas.itemconfigure(i, outline=blend(colour, DARK, t))

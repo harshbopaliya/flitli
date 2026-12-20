@@ -19,8 +19,14 @@ class Sarvam(OpenAIChat):
     async def list_models(self) -> list[str] | None:
         return None
 
-    def payload(self, messages: list[Message], max_tokens: int) -> dict:
-        body = super().payload(messages, max_tokens)
+    def reasoning_steps(self) -> list[dict]:
+        if self.reasoning == "default":
+            return [{}]
+        if self.reasoning == "off":
+            return [{"reasoning_effort": None}]  # null turns thinking off: short plans, faster first line
+        return [{"reasoning_effort": self.reasoning}, {}]
+
+    def payload(self, messages: list[Message], max_tokens: int, step: int | None = None) -> dict:
+        body = super().payload(messages, max_tokens, step)
         body.pop("stream_options")
-        body["reasoning_effort"] = None  # thinking off: short plans, faster first line
         return body
