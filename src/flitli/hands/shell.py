@@ -282,10 +282,33 @@ def _preview_stop(command: str) -> str:
 def _preview_git(command: str) -> str:
     cleaned = _strip_unquoted_comment(command)
     low = cleaned.lower()
-    if "push" in low:
+        if "push" in low:
         tokens = _split_tokens(cleaned)
-        rest = [t for t in tokens[2:] if not t.startswith("-")]
-        target = " ".join(rest[:2]) if rest and not _has_dynamic_syntax(cleaned) else "remote"
+
+        rest = [
+            t for t in tokens[2:]
+            if not t.startswith("-")
+        ]
+
+        target = (
+            " ".join(rest[:2])
+            if rest and not _has_dynamic_syntax(cleaned)
+            else "remote"
+        )
+
+        force_push = any(
+            token in {"--force", "--force-with-lease", "-f"}
+            or token.startswith("--force-with-lease=")
+            or re.fullmatch(r"-[a-zA-Z]*f[a-zA-Z]*", token)
+            for token in tokens[2:]
+        )
+
+        if force_push:
+            return (
+                f"force-push commits to {target}. "
+                "This can overwrite history on the remote"
+            )
+
         return f"push commits to {target}"
     if "reset --hard" in low:
         return "discard all uncommitted local changes"
