@@ -196,10 +196,20 @@ def _preview_delete(command: str, base: Path) -> str:
     verb = "clear" if "clear-content" in cleaned.lower() else "delete"
     if _has_dynamic_syntax(cleaned):
         return f"{verb} targets resolved at runtime (contains subexpression or variable; review carefully)"
-    tokens_low = {t.lower() for t in _split_tokens(cleaned)}
-    if tokens_low & {"-recurse", "-r", "-recursive", "/s"}:
-        return f"{verb} files and subfolders recursively; read it fully"
-    args = _extract_delete_args(cleaned)
+        tokens_low = {t.lower() for t in _split_tokens(cleaned)}
+
+    recursive_flags = {
+        "-recurse",
+        "-recursive",
+        "--recursive",
+        "/s",
+    }
+
+    if tokens_low & recursive_flags or any(
+        re.fullmatch(r"-[a-z]*r[a-z]*", token)
+        for token in tokens_low
+    ):
+        return f"{verb} files and subfolders recursively; read it fully"    args = _extract_delete_args(cleaned)
     found, missing, network = _resolve_targets(args, base)
     parts: list[str] = []
     if found:
