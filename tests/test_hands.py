@@ -660,3 +660,79 @@ def test_agent_writes_file_and_asks_before_replacing(tmp_path):
     assert out.done
     assert (tmp_path / "snake" / "snake.py").read_text(encoding="utf-8") == 'print("सांप")\n'
     assert len(asked) == 1 and "Replace" in asked[0]
+
+
+
+@pytest.mark.parametrize(
+    "flag",
+    [
+        "-rf",
+        "-fr",
+        "-Rf",
+        "-fR",
+        "-vfr",
+        "--recursive",
+    ],
+)
+def test_preview_recursive_rm(tmp_path, flag):
+    folder = tmp_path / "sub"
+    folder.mkdir()
+
+    child = folder / "keep.txt"
+    child.write_text("keep", encoding="utf-8")
+
+    preview = preview_command(
+        f"rm {flag} sub",
+        cwd=tmp_path,
+    )
+
+    assert "recursively" in preview
+    assert "1 folder" not in preview
+    assert child.exists()
+    assert child.read_text(encoding="utf-8") == "keep"
+
+
+@pytest.mark.parametrize(
+    "flag",
+    [
+        "--force",
+        "--force-with-lease",
+        "--force-with-lease=main",
+        "-f",
+        "-uf",
+    ],
+)
+def test_preview_force_push(tmp_path, flag):
+    preview = preview_command(
+        f"git push {flag} origin main",
+        cwd=tmp_path,
+    )
+
+    assert "force-push" in preview
+    assert "origin main" in preview
+    assert "overwrite history on the remote" in preview
+
+
+def test_preview_normal_git_push(tmp_path):
+    preview = preview_command(
+        "git push origin main",
+        cwd=tmp_path,
+    )
+
+    assert preview == "push commits to origin main"
+    assert "force-push" not in preview
+    assert "overwrite history" not in preview
+
+
+def test_preview_non_recursive_rm(tmp_path):
+    target = tmp_path / "keep.txt"
+    target.write_text("safe", encoding="utf-8")
+
+    preview = preview_command(
+        "rm -f keep.txt",
+        cwd=tmp_path,
+    )
+
+    assert "recursively" not in preview
+    assert target.exists()
+    assert target.read_text(encoding="utf-8") == "safe"
