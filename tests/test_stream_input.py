@@ -12,7 +12,7 @@ import pytest
 from flitli import languages
 from flitli.config import Config
 from flitli.voice import indic, mic, talker, tts
-from flitli.voice.audio import to_wav
+from flitli.voice.audio import RATE, to_wav
 from flitli.voice.ear import Ear
 from flitli.voice.sarvam_stream import SarvamStreamSTT
 from flitli.voice.stt import STTError
@@ -54,6 +54,40 @@ def test_transcript_is_timed_before_talker_response():
 
     try:
         asyncio.run(ask())
+    finally:
+        usage.reset()
+
+
+def test_sarvam_reuses_recent_same_loop_model_connection():
+    from flitli.voice.stt import Transcript
+    from flitli.voice import usage
+
+    class Model:
+        def __init__(self):
+            self.warms = 0
+
+        async def warm(self):
+            self.warms += 1
+
+        async def stream(self, messages, max_tokens):
+            yield '{"say":"Yes","calls":[]}'
+
+    class STT:
+        async def realtime(self, blocks, on_partial):
+            await asyncio.sleep(0)  # let the connection warm while the audio is sent
+            return Transcript("test", "gu")
+
+    async def check():
+        model = Model()
+        agent = talker.SarvamTalker(model, STT(), "gu")
+        await agent.open()
+        blocks = SimpleNamespace(sent=RATE * 2)
+        await agent.hear_stream(blocks)
+        await agent.hear_stream(blocks)
+        assert model.warms == 1
+
+    try:
+        asyncio.run(check())
     finally:
         usage.reset()
 

@@ -229,6 +229,7 @@ class Live:
         self._early: Early | None = None
         self._model = None  # warmed up while the person talked
         self._warming: threading.Thread | None = None
+        self._warm_lock = threading.Lock()
         self.turn: Turn | None = None
         # barge-in: overhear(cut, until) feeds the microphone to a barge.BargeIn while a reply plays
         self.barge_in = cfg.barge_in if barge_in is None else barge_in
@@ -258,6 +259,7 @@ class Live:
         self.by_ear = False  # the task being heard came from the always-on microphone (#166)
         self._line_lock = threading.Lock()  # one spoken line at a time
         self._lines, self._lines_lock = 0, threading.Lock()  # lines waiting or playing (speaking, #176)
+        self._line_hush = threading.Event()  # all speech queued for the same turn
         self._lane = self._first_lane() if self.lanes_on else None  # gemini-live, openai-live or sarvam (#126)
         self._empty = 0  # spoken tasks in a row the live talker heard nothing in
         self._refused: set[str] = set()  # live talkers whose server refused the session (#157)
@@ -313,6 +315,7 @@ class Live:
     def _start(self, fn: Callable[[], None]) -> None:
         if self.busy:
             return
+        self._discard_lines()
         self._stopped.clear()
         if not any(t.is_alive() for t in self._background.values()):
             self._closing.clear()
@@ -336,6 +339,10 @@ class Live:
     def stop(self) -> None:
         """Stop the task at its next step (a command already running finishes first)."""
         self._stopped.set()
+        self._discard_lines()
+        hush = self._hush
+        if hush is not None:
+            hush.set()  # cut playback before waiting for a network session to close
         self.run_state.stop()
         self.answer(False)
         if not self._pending:  # Esc: the session closes (a barge-in goes on to the next task)
@@ -343,9 +350,6 @@ class Live:
             if self._lanes is not None:
                 self._lanes.stop_all()
             self._end_link()
-        hush = self._hush
-        if hush is not None:
-            hush.set()  # stop the reply mid-sentence
         loop, task = self._loop, self._task
         if loop is not None and task is not None and not task.done():
             loop.call_soon_threadsafe(task.cancel)
@@ -371,8 +375,7 @@ class Live:
                 timer.start()
             except Exception:  # the task opens it, or says why it can't
                 pass
-        self._warming = threading.Thread(target=self._warm, daemon=True)
-        self._warming.start()
+        self._start_warm(self._warm)
         if self.prefetch is not None:
             threading.Thread(target=self._quietly, args=(self.prefetch,), daemon=True).start()
 
@@ -397,10 +400,16 @@ class Live:
                 self._quietly(lambda: __import__("flitli.screen.setup"))
             self._warm()
 
-        t = threading.Thread(target=self._quietly, args=(warm,), daemon=True)
-        self._warming = t
-        t.start()
-        return t
+        return self._start_warm(warm)
+
+    def _start_warm(self, fn: Callable[[], None]) -> threading.Thread:
+        """Share a model warm-up between app startup and the first speech onset."""
+        with self._warm_lock:
+            if self._warming is not None and (self._warming.is_alive() or self._model is not None):
+                return self._warming
+            self._warming = threading.Thread(target=self._quietly, args=(fn,), daemon=True)
+            self._warming.start()
+            return self._warming
 
     def _note_pointer(self) -> None:
         self._pointed = self.pointer()
@@ -439,10 +448,11 @@ class Live:
 
     def _take_model(self):
         """The warmed-up model, unless it is still warming (one model, one user)."""
-        if self._warming is not None and self._warming.is_alive():
-            return None
-        model, self._model = self._model, None
-        return model
+        with self._warm_lock:
+            if self._warming is not None and self._warming.is_alive():
+                return None
+            model, self._model = self._model, None
+            return model
 
     def early_hear(self, pcm: bytes) -> None:
         """A short pause: transcribe the audio so far. It is only used if the
@@ -935,16 +945,27 @@ class Live:
         with self._lines_lock:
             return self._lines > 0
 
-    def _play_line(self, fn: Callable[[], None]) -> None:
+    def _discard_lines(self) -> None:
+        """Cut the current talker line and prevent its queued lines from playing."""
+        with self._lines_lock:
+            self._line_hush.set()
+            self._line_hush = threading.Event()
+
+    def _play_line(self, fn: Callable[[threading.Event], None], on_skip: Callable[[], None] | None = None) -> None:
         """Run `fn` (one spoken line) on its own thread, after any line still
         playing; `speaking` is True from now until it ends."""
         with self._lines_lock:
             self._lines += 1
+            hush = self._line_hush
 
         def run() -> None:
             try:
                 with self._line_lock:
-                    fn()
+                    if hush.is_set() or self._stopped.is_set():
+                        if on_skip is not None:
+                            on_skip()
+                    else:
+                        fn(hush)
             except Exception:
                 pass
             finally:
@@ -961,7 +982,7 @@ class Live:
         if not self.speak_enabled or self._stopped.is_set() or not self._own_voice_for(lang) or not reply.claim():
             return  # not spoken now: _say_line still gets it with the words, and decides then
 
-        self._play_line(lambda: self._speak_own(reply, ""))
+        self._play_line(lambda hush: self._speak_own(reply, "", hush), reply.cancel)
 
     @staticmethod
     def _own_voice_for(language: str) -> bool:
@@ -970,14 +991,14 @@ class Live:
 
         return not language or gemini_live.can_speak(language)
 
-    def _speak_own(self, reply, text: str) -> None:
+    def _speak_own(self, reply, text: str, hush: threading.Event | None = None) -> None:
         """Play the talker's own spoken reply; stop() cuts it off, as it does a spoken line."""
-        if not self.speak_enabled or self._stopped.is_set():
+        if not self.speak_enabled or self._stopped.is_set() or (hush is not None and hush.is_set()):
             reply.cancel()
             return
         from .voice import tts
 
-        hush = self._hush = threading.Event()
+        hush = self._hush = hush if hush is not None else threading.Event()
         try:
             if self._can_overhear():  # speech over it stops it and is the next request (#178)
                 self._next_turn(self._overheard(lambda echo: tts.say_audio(reply, text, stop=hush, echo=echo), hush))
@@ -986,7 +1007,10 @@ class Live:
         except Exception:  # the answer is on screen even if it can't be played
             pass
         finally:
-            self._hush = None
+            if hush.is_set():
+                reply.cancel()
+            if self._hush is hush:
+                self._hush = None
 
     def _switch_lane(self, lane: str, language: str, why: str = "") -> None:
         """Change talker (the person switched language, or the live one heard
@@ -1070,7 +1094,7 @@ class Live:
             if not self._own_voice_for(language or self._task_language or self.language):
                 audio.cancel()  # a language its voice doesn't cover: shown, and read out where flitli can
             elif audio.has_audio and audio.claim():
-                self._play_line(lambda: self._speak_own(audio, text))
+                self._play_line(lambda hush: self._speak_own(audio, text, hush), audio.cancel)
                 return
         lang = language or self._task_language or self.language
         if self.speak_enabled and lang and lang not in self._no_voice:
@@ -1081,7 +1105,7 @@ class Live:
                 self.post(("state", "speaking", text,
                            f"Spoken replies in {languages.name(lang)} aren't available yet, so they show here"))
 
-        self._play_line(lambda: self._speak_plain(text, lang))
+        self._play_line(lambda hush: self._speak_plain(text, lang, hush))
 
     def _ask_yes(self, question: str, language: str, replies, stopped: Callable[[], bool]) -> bool:
         """Ask aloud and on the bar; True only for their own yes (spoken or a click)."""
@@ -1326,13 +1350,13 @@ class Live:
             return ""
         return heard.text
 
-    def _speak_plain(self, text: str, language: str) -> None:
+    def _speak_plain(self, text: str, language: str, hush: threading.Event | None = None) -> None:
         """Say `text` aloud with no listening over it; stop() cuts it off."""
-        if not self.speak_enabled or not text.strip() or self._stopped.is_set():
+        if not self.speak_enabled or not text.strip() or self._stopped.is_set() or (hush is not None and hush.is_set()):
             return
         from .voice import tts
 
-        hush = self._hush = threading.Event()
+        hush = self._hush = hush if hush is not None else threading.Event()
         try:
             if not tts.can_say(language, self.cfg):
                 pass
@@ -1344,7 +1368,8 @@ class Live:
         except Exception:  # the answer is on screen even if it can't be spoken
             self.post(("session", "Speech unavailable · using captions"))
         finally:
-            self._hush = None
+            if self._hush is hush:
+                self._hush = None
 
     def _can_overhear(self) -> bool:
         """Listen over a talker's line: barge-in is on, there is a microphone,
@@ -1380,6 +1405,7 @@ class Live:
         runs, else right after the task that is ending (the worker's _pending)."""
         if not pcm:
             return
+        self._discard_lines()
         if not self.busy:
             self.start_audio(pcm, RATE)
             return
