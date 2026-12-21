@@ -568,7 +568,8 @@ def make_talker(cfg, language: str = "", lane: str | None = None):
         from ..llm import get_model
         from .sarvam_stream import SarvamStreamSTT
 
-        spec = cfg.model_candidates("hi")[0]  # a short task: the vendor's fast model when it has one
+        # An optional cheap first task turn must not replace the conversation model.
+        spec = cfg.model_spec() if getattr(cfg, "task_fast", "") else cfg.model_candidates("hi")[0]
         talker = SarvamTalker(get_model(spec, cfg), SarvamStreamSTT(cfg.api_key("sarvam"), language=language),
                               language=language)
         if cfg.english_brain and languages.normalize(language) in languages.INDIAN:

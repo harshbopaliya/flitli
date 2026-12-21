@@ -139,3 +139,11 @@ def test_cli_do_uses_the_fast_model(monkeypatch, tmp_path, capsys):
                      "--cwd", str(tmp_path), "open notepad"]) == 0
     assert len(fast.seen) == 1 and not main.seen
     assert "finished" in capsys.readouterr().out
+
+
+def test_task_fast_keeps_conversation_on_primary(monkeypatch):
+    from flitli.config import Config
+    from flitli.voice.talker import make_talker
+    monkeypatch.setenv("SARVAM_API_KEY", "test")
+    cfg = Config(provider="ollama:primary", task_fast="ollama:small")
+    assert make_talker(cfg, "gu", "sarvam").model.name == "ollama:primary"

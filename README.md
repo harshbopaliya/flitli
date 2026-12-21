@@ -21,6 +21,8 @@
 
 For microphone input from a local transcription server, see [local speech setup](VOICE.md#local-microphone-and-speech). Language support depends on the installed model.
 
+The [real-time controls](PHASE2.md) check numbered targets again just before a click or drag. Right-click the butterfly and choose **Annotate screen** to [draw and highlight](PHASE3.md). To use a smaller first-turn model for short tasks, see [cost routing](PHASE4.md).
+
 Flitli is an open-source voice agent for your computer. Say what you want in Hindi, Tamil, Bengali, Hinglish or any of the 22 scheduled Indian languages, or in English, and it does the task: makes the file, sorts the photos, converts the document, fills the web form. Then it tells you what it did, in your language.
 
 It is built for people who are not technical. They never see a terminal, a command or a model name. Under the hood Flitli works through the command line and the browser's text wherever it can, because that is faster and far cheaper than reading screenshots.

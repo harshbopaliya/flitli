@@ -3,6 +3,18 @@ from types import SimpleNamespace
 from flitli.ui.annotations import AnnotationBoard
 
 
+def test_drawing_rejects_queued_audio_and_hotkey_only_closes_board():
+    from flitli.overlay import Overlay
+    events = []
+    board = SimpleNamespace(win=SimpleNamespace(winfo_viewable=lambda: True),
+                            close=lambda: events.append("closed"))
+    app = SimpleNamespace(annotation=board, live=SimpleNamespace(busy=False), always_listen=True)
+    stream = SimpleNamespace(cancel=lambda: events.append("cancelled"))
+    Overlay._ear_heard(app, bytes(1600), stream)
+    Overlay._activate(app)
+    assert events == ["cancelled", "closed"]
+
+
 class Canvas:
     def __init__(self):
         self.lines = {}

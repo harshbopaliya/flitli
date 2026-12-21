@@ -240,6 +240,13 @@ class Overlay:  # pragma: no cover - a window
         self.root.after(TICK_MS, self._tick)
 
     def _annotate(self) -> None:
+        if (self.live.busy or self.kind == "asking" or self.answer_rec is not None
+                or self.recorder is not None or any(t.is_alive() for t in
+                                                   list(getattr(self.live, "_background", {}).values()))):
+            self._say("Finish the current task or recording before drawing", for_s=FLASH_S)
+            return
+        if self.entry_win is not None:
+            self.close_entry()
         try:
             if self.annotation is None:
                 from .ui.annotations import AnnotationBoard
@@ -542,6 +549,9 @@ class Overlay:  # pragma: no cover - a window
 
     def _activate(self) -> None:
         """One click or the shortcut: talk, send, say yes, or stop."""
+        if getattr(self, "annotation", None) and self.annotation.win.winfo_viewable():
+            self.annotation.close()
+            return
         if self.entry_win is not None and not self.live.busy:
             self.close_entry()
         if self.kind == "asking" or self.answer_rec is not None:
@@ -620,6 +630,8 @@ class Overlay:  # pragma: no cover - a window
         # a line still playing after its task (the talker's answer) counts as work: the
         # microphone would hear flitli's own voice (#176)
         busy = self.live.busy or bool(getattr(self.live, "speaking", False))
+        if getattr(self, "annotation", None) and self.annotation.win.winfo_viewable():
+            busy = True
         if busy or self.kind not in ("idle", "listening", "done", "error"):
             self.last_work = now
         want = should_listen(self.always_listen and not mic.muted.is_set(), busy, self.recorder is not None,
@@ -664,6 +676,7 @@ class Overlay:  # pragma: no cover - a window
         """A spoken task from the always-on microphone: the same as a click, then a pause."""
         from .voice import mic
         if (mic.muted.is_set() or self.live.busy or getattr(self.live, "speaking", False)
+                or (getattr(self, "annotation", None) and self.annotation.win.winfo_viewable())
                 or self.recorder is not None or not self.always_listen):
             if stream:
                 stream.cancel()
@@ -713,6 +726,9 @@ class Overlay:  # pragma: no cover - a window
 
     def _type(self) -> None:
         from .ui.notes import draggable, note_options
+
+        if getattr(self, "annotation", None) and self.annotation.win.winfo_viewable():
+            self.annotation.close()
 
         if self.entry_win is not None:
             self.entry_win.lift()

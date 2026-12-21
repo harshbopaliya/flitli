@@ -174,6 +174,7 @@ def configure(cfg):
         nonlocal result
         try:
             option = selected()
+            option.task_fast_spec()
             spec = option.model_spec()
             vendor, _ = split_spec(spec)
             get_model(spec, option)

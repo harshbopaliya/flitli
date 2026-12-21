@@ -5,12 +5,14 @@ from unittest.mock import patch
 
 from flitli.config import Config
 from flitli.overlay import Overlay
+from flitli.ui.annotations import AnnotationBoard
 from flitli.ui.notes import Note
 from flitli.ui.setup import configure
 
 
 def check(root):
     root.withdraw()
+    finished = False
     try:
         root.update_idletasks()
         combos = [w for w in root.winfo_children() if w.winfo_class() == "TCombobox"]
@@ -30,11 +32,33 @@ def check(root):
             assert app.entry_win is None
         assert app.note.text == "ગુજરાતી"
         assert tasks == ["/guide ગુજરાતી"]
-        print("Setup, Note and Guide passed")
+        board = AnnotationBoard(root)
+        board.win.geometry("480x300+10+10")
+        board.show()
+        root.update()
+        for mode in ("pen", "arrow", "highlight"):
+            board.select(mode)
+            board.start(SimpleNamespace(x=12, y=15))
+            board.finish(SimpleNamespace(x=130, y=40))
+        assert len(board.canvas.find_all()) == 3
+        board.undo()
+        assert len(board.canvas.find_all()) == 2
+        board.clear()
+        board.win.event_generate("<Escape>")
+        root.update()
+        assert not board.win.winfo_viewable()
+        combos[1].set("Local")
+        launch = next(w for w in root.winfo_children() if w.winfo_class() == "Button"
+                      and w.cget("text") == "Start live session")
+        launch.invoke()
+        finished = True
     finally:
-        root.destroy()
+        if not finished:
+            root.destroy()
 
 
 if __name__ == "__main__":
     with patch.object(tk.Tk, "mainloop", check):
-        configure(Config(language="gu", provider="ollama:qwen3"))
+        chosen = configure(Config(language="gu", provider="ollama:qwen3"))
+        assert chosen and chosen.stt == "local:whisper-1" and not chosen.lanes
+        print("Setup, local speech selection, Note, Guide and annotations passed")
