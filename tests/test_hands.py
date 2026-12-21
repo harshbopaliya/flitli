@@ -429,7 +429,9 @@ def test_app_catalog_lookup(monkeypatch):
     assert apps.lookup("Godot").name == "godot"
     expected = {
         "obs-websocket": ("obs-cmd", "obs-cli", "obsws"),
-        "msoffice": ("microsoft-office", "word", "excel", "powerpoint", "winword", "powerpnt"),
+        "msoffice": ("microsoft-office", "word", "winword"),
+        "excel": ("microsoft-excel",),
+        "powerpoint": ("powerpnt",),
         "tally": ("tallyprime", "tally-erp9"),
         "photoshop": ("ps", "adobe-photoshop"),
         "zoom": ("zoom.us",),
@@ -465,6 +467,17 @@ def test_app_catalog_lookup(monkeypatch):
 
     res = apps.run("nope", [])
     assert res.code == 2
+
+
+def test_excel_launches_the_excel_executable_without_waiting(monkeypatch):
+    from flitli.hands import apps
+
+    launched = []
+    monkeypatch.setattr(apps, "locate", lambda app: f"/{app.commands[0]}.exe")
+    monkeypatch.setattr(apps.subprocess, "Popen", lambda argv, **kwargs: launched.append(argv))
+    result = apps.run("excel", ["report.xlsx"])
+    assert result.code == 0
+    assert launched == [["/excel.exe", "report.xlsx"]]
 
 
 def test_app_risky_commands_require_confirmation(tmp_path, monkeypatch):

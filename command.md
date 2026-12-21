@@ -18,17 +18,18 @@ uv pip install -e ".[voice,screen]"
 uv pip check
 ```
 
-Put your Sarvam key in the project’s ignored `.env` file or in `~/.config/flitli/.env`. Keep existing keys when editing either file.
+Put your Sarvam and OpenAI keys in the project’s ignored `.env` file or in `~/.config/flitli/.env`. Keep existing keys when editing either file.
 
 ```dotenv
 SARVAM_API_KEY=your_key_here
+OPENAI_API_KEY=your_key_here
 ```
 
 No activation is needed for `python main.py`. To use the `flitli` CLI directly, activate the environment with `.\.venv\Scripts\Activate.ps1` in PowerShell, `.venv\Scripts\activate.bat` in Command Prompt, or `source .venv/bin/activate` in bash or zsh.
 
 ## Default behavior
 
-The launcher uses Sarvam for live speech and Sarvam 105B in fast mode for tasks. It streams microphone audio to Sarvam during recording. Hands-free listening is off in a fresh configuration. Desktop tasks use accessibility labels without screenshots because the default model reads text. Cloud calls may incur charges.
+The launcher uses Sarvam for live speech and OpenAI GPT-6 Luna in fast mode for tasks. It streams microphone audio to Sarvam during recording. Hands-free listening is off in a fresh configuration. Desktop tasks can use accessibility labels and screen vision on Windows. Add `--controls-only` to avoid sending screenshots. Cloud calls may incur charges.
 
 ## Other ways to launch
 

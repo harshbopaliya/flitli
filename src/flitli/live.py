@@ -875,17 +875,18 @@ class Live:
             from .config import ConfigError
             from .voice import session as live_session
 
-            try:
-                max_s = live_session.MAX_SESSION_S.get(self.cfg.session_layer())
-            except ConfigError:
-                if (self.make_talker if self.lanes_on else self.make_session) is None:
-                    raise
-                max_s = None
             if self.lanes_on:
-                from .voice.talker import make_talker
-
+                # A Sarvam talker has its own streaming STT and chat lifecycle.
+                # The Gemini/OpenAI realtime session limits only apply to those lanes.
+                max_s = live_session.MAX_SESSION_S.get(self._lane)
                 make = self._new_talker
             else:
+                try:
+                    max_s = live_session.MAX_SESSION_S.get(self.cfg.session_layer())
+                except ConfigError:
+                    if self.make_session is None:
+                        raise
+                    max_s = None
                 make = self.make_session or (lambda: live_session.make_session(self.cfg, self.language))
             self._lock = OnsetLock()
             self._link = live_session.Link(

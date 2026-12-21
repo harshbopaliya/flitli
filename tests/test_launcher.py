@@ -8,9 +8,9 @@ def parse(*args):
 
 def test_default_live_profile():
     args = parse()
-    assert args.provider == "sarvam:sarvam-105b"
+    assert args.provider == "openai:gpt-6-luna"
     assert args.voice_layer == args.talker == "sarvam"
-    assert args.speed == "fast" and args.stream_input and args.controls_only
+    assert args.speed == "fast" and args.stream_input and not args.controls_only
     assert not args.always_listen and not args.setup
 
 

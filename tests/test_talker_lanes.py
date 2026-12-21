@@ -87,6 +87,16 @@ def test_the_talker_override(keys, monkeypatch):
     assert isinstance(make_talker(load(), "ta"), SarvamTalker)
 
 
+def test_real_sarvam_lane_does_not_require_a_realtime_session(keys):
+    keys("SARVAM_API_KEY", "OPENAI_API_KEY")
+    cfg = load(provider="openai:gpt-6-luna", voice_layer="sarvam", talker="sarvam")
+    live = Live(cfg, lambda event: None, speak=False, screen=False, lanes=True)
+    assert live.lanes_on and live._lane == "sarvam"
+    link = live._link_for_task()
+    assert link.max_s is None
+    assert isinstance(live._new_talker(), SarvamTalker)
+
+
 # ------------------------------------------------------------ Sarvam streaming speech-to-text
 class Socket:
     """A Sarvam streaming socket that answers with a transcript as audio arrives."""
