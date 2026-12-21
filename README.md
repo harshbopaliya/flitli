@@ -88,6 +88,17 @@ The experimental agents send the selected model accessibility labels for the for
 
 See [Phase 1 demo coverage](PHASE1.md) for checks and remaining gaps.
 
+## Install from a checkout
+
+On Windows, macOS or Linux, use Python 3.11 or newer with Tk. Linux desktop control needs X11 and the system packages listed above. Run these commands from the project directory.
+
+```sh
+python tools/install_desktop.py --dry-run
+python tools/install_desktop.py
+```
+
+The installer creates a dedicated environment under `~/.local/share/flitli/desktop`, checks desktop and audio imports, and prints the command to launch setup. It preserves existing keys in `~/.config/flitli/.env`. To use pre-downloaded dependencies, pass `--wheelhouse PATH` with the build and runtime wheels for your platform. Installing offline does not make cloud voice services local.
+
 ## Install on Windows
 
 Open PowerShell (no admin needed) and paste this one line:
