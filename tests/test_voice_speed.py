@@ -157,6 +157,29 @@ def test_prepare_does_nothing_during_a_task(tmp_path, monkeypatch):
     assert live._warming is None and called == []
 
 
+def test_prepare_reuses_warmup_during_and_after_startup(tmp_path, monkeypatch):
+    live, _ = _live(tmp_path, monkeypatch)
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def warm():
+        calls.append(1)
+        started.set()
+        release.wait(2)
+        live._model = object()
+
+    monkeypatch.setattr(live, "_warm", warm)
+    live.prepare()
+    assert started.wait(2)
+    startup = live._warming
+    live.prepare()
+    assert live._warming is startup
+    release.set()
+    startup.join(2)
+    live.prepare()
+    assert live._warming is startup and calls == [1]
+
+
 def test_timing_line(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(stt, "make_stt", CountingSTT(["hello"]))
     monkeypatch.setenv("FLITLI_TIMING", "1")

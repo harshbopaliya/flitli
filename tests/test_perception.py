@@ -153,7 +153,7 @@ def test_second_turn_sends_only_the_changes_and_numbers_still_work():
         {"action": "click", "target": 3, "why": "press"},
         {"actions": [{"action": "click", "target": 7, "why": "new"}, {"action": "click", "target": 3, "why": "again"}]},
         {"action": "done", "summary": "ok"},
-    ], Reader(first, second))
+    ], Reader(first, first.copy(), second))
     assert result == "ok"
     assert c.calls == [("click", 340, 55), ("click", 40, 55), ("click", 340, 55)]  # #3 is still B3; #7 is New
     turn2 = model.seen[1]
@@ -191,7 +191,7 @@ def test_timing_shows_cache_and_prompt_size(monkeypatch, capsys):
     assert "(hit)" in turns[1]  # a look changes nothing: the same controls are reused
     assert "(hit)" in turns[2] or "(early)" in turns[2]  # read ahead after the click settled
     assert "prompt full" in turns[2]  # the turn before sent a picture: pictures are not carried along
-    assert r.reads == 3  # one per screen state, never one more
+    assert r.reads == 5  # one per screen state, and a fresh check before each numbered click
 
 
 # ------------------------------------------------------------ no picture, no PNG

@@ -362,12 +362,15 @@ class SarvamTalker:
     bridge = None
     camera = False  # offer camera_frame; make_talker turns it on only for a model that reads pictures
     instructions = ""  # the person's standing instructions (#132)
+    warm_interval = 30.0  # the loop's model connection pool stays warm across short voice pauses
 
     def __init__(self, model, stt, language: str = "", on_partial=None) -> None:
         self.model, self.stt, self.language = model, stt, language
         self.on_partial = on_partial or (lambda text: None)
         self.seconds, self.expired = 0.0, False
         self.history: list = []
+        self._model_loop = None
+        self._model_used_at = 0.0
 
     def _system(self):
         from ..lanes import instruction, tools
@@ -418,6 +421,8 @@ class SarvamTalker:
                 if early:
                     pending = asyncio.create_task(asyncio.to_thread(self.bridge.text, early))
         add_talker_call(self.model)
+        self._model_loop = asyncio.get_running_loop()
+        self._model_used_at = time.monotonic()
         self._remember(Message("assistant", answer))
         reply, calls = parse_reply(answer)
         lang = language or languages.normalize(self.language) or languages.guess(said)
@@ -446,13 +451,19 @@ class SarvamTalker:
         # Open TLS on the same event loop as the model request, while
         # listening. A client opened on the recorder thread can't be reused.
         warm = getattr(self.model, "warm", None)
-        job = asyncio.create_task(warm()) if asyncio.iscoroutinefunction(warm) else None
+        loop = asyncio.get_running_loop()
+        needs_warm = self._model_loop is not loop or time.monotonic() - self._model_used_at >= self.warm_interval
+        job = asyncio.create_task(warm()) if needs_warm and asyncio.iscoroutinefunction(warm) else None
         try:
             heard = await self.stt.realtime(blocks, on_partial=self.on_partial)
         finally:
             if job:
-                job.cancel()
-                await asyncio.gather(job, return_exceptions=True)
+                if not job.done():
+                    job.cancel()
+                result, = await asyncio.gather(job, return_exceptions=True)
+                if not isinstance(result, BaseException):
+                    self._model_loop = loop
+                    self._model_used_at = time.monotonic()
         self.seconds += blocks.sent / (RATE * 2)
         return await self._transcribed(heard, foreground=True)
 
@@ -491,6 +502,7 @@ class SarvamTalker:
 
     async def close(self) -> None:
         self.history = []
+        self._model_loop = None
         if hasattr(self.stt, "wait_closed"):
             await self.stt.wait_closed()
 

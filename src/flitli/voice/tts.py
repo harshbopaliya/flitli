@@ -197,6 +197,8 @@ class _Ahead:
 
     def result(self, stop: threading.Event | None = None) -> bytes | None:
         """The audio, or None if `stop` is set first."""
+        if stop is not None and stop.is_set():
+            return None
         while not self._done.wait(0.02 if stop is not None else None):
             if stop.is_set():
                 return None
@@ -219,6 +221,8 @@ def say(text: str, language: str, config, stop: threading.Event | None = None, e
     heard: list[str] = []
     if not parts:
         return Spoken(text, "")
+    if stop is not None and stop.is_set():
+        return Spoken(text, "", cut=True)
     one = _voice(language, config)
     ahead = _Ahead(one, parts[0])
     for i, part in enumerate(parts):
@@ -259,7 +263,14 @@ def play_reply(reply, stop: threading.Event | None = None, echo=None) -> int:  #
     try:
         import sounddevice
     except ImportError:
-        reply.wait(60.0)
+        if stop is None:
+            reply.wait(60.0)
+        else:
+            import time
+
+            deadline = time.monotonic() + 60.0
+            while not stop.is_set() and time.monotonic() < deadline and not reply.wait(0.02):
+                pass
         if reply.cancelled or (stop is not None and stop.is_set()):
             return 0
         from .audio import to_wav
