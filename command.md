@@ -6,7 +6,7 @@ From the project folder, start the desktop app with one command.
 python main.py
 ```
 
-The launcher uses the project's `.venv` automatically. Click **Voice** or the butterfly to speak. You can also type a task and press Enter. Right-click the butterfly and choose **Quit** to exit.
+The launcher uses the project's `.venv` automatically. Click the butterfly or hold **Ctrl+P+K** together on Windows to start listening. Flitli resumes listening after each reply. Press the shortcut again to turn listening off. Right-click the butterfly and choose **Type a task** to write instead. Replies appear briefly as text and are spoken when a voice is available. Right-click the butterfly and choose **Quit** to exit.
 
 ## First installation
 

@@ -469,6 +469,17 @@ def test_app_catalog_lookup(monkeypatch):
     assert res.code == 2
 
 
+def test_notepad_voice_action_starts_without_waiting(tmp_path, monkeypatch):
+    from flitli.hands import apps
+
+    launched = []
+    agent, *_ = _agent(tmp_path, ["app notepad", 'done "Opened"'])
+    monkeypatch.setattr(apps, "locate", lambda app: app.commands[0])
+    monkeypatch.setattr(apps.subprocess, "Popen", lambda argv, **kwargs: launched.append(argv))
+    assert asyncio.run(agent.run("Open Notepad.")).done
+    assert launched == [["notepad.exe"]]
+
+
 def test_excel_launches_the_excel_executable_without_waiting(monkeypatch):
     from flitli.hands import apps
 

@@ -126,8 +126,11 @@ class SarvamStreamSTT:
             self.retried = True
             buffered = SarvamSTT(self.api_key, "https://api.sarvam.ai", self.model,
                                  self.language, self.mode)
-            async with asyncio.timeout(10):
-                return await buffered.transcribe(bytes(recording))
+            try:
+                async with asyncio.timeout(20):
+                    return await buffered.transcribe(bytes(recording))
+            except TimeoutError as exc:
+                raise STTError("Sarvam timed out on streaming and recorded audio. Please repeat the request.") from exc
 
     async def _realtime(self, blocks, on_partial):
         """Manual endpointing. Partial hypotheses are display-only, never commands."""

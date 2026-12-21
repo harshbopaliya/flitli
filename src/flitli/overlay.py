@@ -1,8 +1,8 @@
 """The floating Flitli butterfly: `flitli live`.
 
 Only the Flitli butterfly floats above every app, in the bottom-right corner.
-Click it, or press Ctrl+Alt+O from any app, and speak; it stops listening
-when you pause and answers aloud. Its wings beat while it listens, works and
+Click it or press Ctrl+P+K on Windows to toggle continuous listening.
+After each reply it listens again. Its wings beat while it listens, works and
 speaks, and a thin ring shows the state. When Flitli works on the screen, a
 full-screen click-through stage (ui/stage.py) shows an agent pointer that
 glides to each spot, clicks with a ripple and types visibly, a caption saying
@@ -96,14 +96,11 @@ def key_down(code: int) -> bool:  # pragma: no cover - Windows only
 
 
 def shortcut_down() -> bool:  # pragma: no cover - Windows only
-    """Ctrl+Alt+O held right now, whatever app is in front. Polled from Tk's
+    """Ctrl+P+K held right now, whatever app is in front. Polled from Tk's
     thread, so no extra thread or global hook is needed."""
     if sys.platform != "win32":
         return False
-    import ctypes
-
-    state = ctypes.windll.user32.GetAsyncKeyState
-    return all(state(key) & 0x8000 for key in (0x11, 0x12, 0x4F))  # Ctrl, Alt, O
+    return key_down(0x11) and key_down(0x50) and key_down(0x4B)
 
 
 def foreground_rect() -> tuple[int, int, int, int] | None:  # pragma: no cover - Windows only
@@ -165,6 +162,7 @@ class Overlay:  # pragma: no cover - a window
         self.phase = 0.0
         self.last_esc = 0.0
         self.shortcut_was_down = False
+        self.reply_text = ""
         self.press = (0, 0)
         self.dragged = False
         self.entry_win: tk.Toplevel | None = None
@@ -235,8 +233,6 @@ class Overlay:  # pragma: no cover - a window
         self.last_park = 0.0
         self.park_rect: tuple[int, int, int, int] | None = None
         ghost(self.root, click_through=False, exclude_from_capture=not self._show_in_recordings)
-        if not self.always_listen and hasattr(self.live, "correct_text"):
-            self.root.after_idle(self._type)
         self.root.after(TICK_MS, self._tick)
 
     def _annotate(self) -> None:
@@ -468,12 +464,17 @@ class Overlay:  # pragma: no cover - a window
                 self._ui_pill(self.pill.hide)
         elif kind in ("thinking", "acting", "speaking", "asking"):
             self._update_pill()
+        if kind == "done" and not title and detail == "talker":
+            title, detail = self.reply_text, ""
         if kind in ("idle", "done", "error"):
+            self.reply_text = ""
             self.park_rect = None
             if self.compact:
                 self.compact.hide()
             self._land()
-            if kind != "idle" and (title or detail):
+            if kind == "done" and title:
+                self._reply(title)
+            elif kind != "idle" and (title or detail):
                 self._say(title or detail, detail if title else "", "#2fb344" if kind == "done" else "#e5484d", FLASH_S)
         elif kind == "asking":
             if title:
@@ -488,7 +489,18 @@ class Overlay:  # pragma: no cover - a window
         elif kind == "speaking":
             self._park()
             if title:
-                self._say(title, accent=PINK)
+                self.reply_text = title
+                self._reply(title)
+
+    def _reply(self, text: str) -> None:
+        duration = min(30, max(4, len(text) / 14))
+        if self.stage is None:
+            self._say(text, for_s=duration)
+            return
+        self._stage_on()
+        self.docked = True
+        self._ui(self.caption.reply, text)
+        self.caption_until = time.monotonic() + duration
 
     def _show_audit(self) -> None:
         """The last task's screen steps (#56), in the caption; flitli audit --undo reverses them."""
@@ -563,7 +575,19 @@ class Overlay:  # pragma: no cover - a window
         elif self.live.busy:
             self._stop()
         else:
-            self._listen()
+            self._toggle_session()
+
+    def _toggle_session(self) -> None:
+        if self.annotation and self.annotation.win.winfo_viewable():
+            self.annotation.close()
+            return
+        if self.entry_win is not None:
+            self.close_entry()
+        if not self.always_listen and self.mute_var.get():
+            self._say("Microphone muted", "Right-click to unmute", for_s=FLASH_S)
+            return
+        self.listen_var.set(not self.always_listen)
+        self._toggle_listen()
 
     def _on_escape(self, event=None) -> None:
         now = time.monotonic()
@@ -618,7 +642,9 @@ class Overlay:  # pragma: no cover - a window
 
     def _toggle_listen(self) -> None:
         self.always_listen = bool(self.listen_var.get())
-        self._say("Always listening: just speak" if self.always_listen else "Click me or press Ctrl+Alt+O to speak",
+        if self.always_listen and not self.live.busy and not getattr(self.live, "speaking", False):
+            self.last_work = 0.0
+        self._say("Listening between tasks" if self.always_listen else "Listening off",
                   accent=PINK, for_s=FLASH_S)
 
     def _ear_tick(self) -> None:
@@ -632,6 +658,8 @@ class Overlay:  # pragma: no cover - a window
         busy = self.live.busy or bool(getattr(self.live, "speaking", False))
         if getattr(self, "annotation", None) and self.annotation.win.winfo_viewable():
             busy = True
+        if not busy and self.kind == "speaking":
+            self._set("idle")
         if busy or self.kind not in ("idle", "listening", "done", "error"):
             self.last_work = now
         want = should_listen(self.always_listen and not mic.muted.is_set(), busy, self.recorder is not None,
@@ -653,6 +681,7 @@ class Overlay:  # pragma: no cover - a window
                 self.ear_stream = mic.EarStream(self.ear, heard)
             except Exception as exc:
                 print(f"flitli: always listening is off, the microphone didn't start: {exc}", file=sys.stderr)
+                self._say("Microphone unavailable", str(exc), for_s=FLASH_S)
                 self.always_listen = False
                 self.listen_var.set(False)
                 return
@@ -807,7 +836,8 @@ class Overlay:  # pragma: no cover - a window
             if self.mute_var.get():
                 self.mute_var.set(False)
                 self._mute_input()
-            self._listen()
+            self.listen_var.set(True)
+            self._toggle_listen()
             return "break"
 
         def button(parent, text, fn, color=dark, fg="white"):
@@ -859,7 +889,7 @@ class Overlay:  # pragma: no cover - a window
 
     def _draw(self) -> None:
         c, kind = self.canvas, self.kind
-        if self.answer_rec is not None:
+        if self.answer_rec is not None or (kind == "idle" and self.ear_stream is not None):
             kind = "listening"
         if kind == "idle" and self.frame == 0 and getattr(self, "_drawn_idle", False):
             return
@@ -913,10 +943,10 @@ class Overlay:  # pragma: no cover - a window
                         self._on_show(event[1])
                     elif event[0] == "ear":  # always listening: a spoken task (#125)
                         self._ear_heard(*event[1:])
-                    elif event[0] == "partial" and self.kind == "listening":
-                        self._say("Listening…", event[1], PINK, HEARD_S, dock=True)
-                    elif event[0] == "heard":
-                        self._say("You said", event[1], PINK, HEARD_S, dock=True)
+                    elif event[0] == "heard" or (event[0] == "partial" and self.kind == "listening"):
+                        if event[1]:
+                            self._reply(event[1])
+                            self.caption_until = time.monotonic() + HEARD_S
                     elif event[0] == "session":  # the live voice session's status (#48)
                         if self.stage is not None:
                             self._ui(self.caption.set_badge, event[1])
@@ -948,7 +978,7 @@ class Overlay:  # pragma: no cover - a window
                 print(f"flitli: always listening: {exc}", file=sys.stderr)
         down = shortcut_down()
         if down and not self.shortcut_was_down:
-            self._activate()
+            self._toggle_session()
         self.shortcut_was_down = down
         esc = key_down(0x1B)  # Esc twice in any app stops a running task, like Skydive
         if esc and not self.esc_was_down and (self.live.busy or self.recorder is not None):

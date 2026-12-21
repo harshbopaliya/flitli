@@ -100,9 +100,25 @@ class Caption:  # pragma: no cover - drawn on a canvas
         self.title = c.create_text(0, 0, anchor="nw", text="", fill=WHITE, font=self.font_t, state="hidden")
         self.detail = c.create_text(0, 0, anchor="nw", text="", fill=CREAM, font=self.font_d, state="hidden")
         self.items = (self.bg, self.dot, self.title, self.detail)
+        # Outline the text so the reply needs no panel behind it.
+        self.subtitle = tuple(c.create_text(0, 0, anchor="n", justify="center", state="hidden",
+                                            font=(self.font_t[0], 15, "bold"), fill=color)
+                              for color in (DARK, DARK, DARK, DARK, WHITE))
+
+    def reply(self, text: str) -> None:
+        self.hide()
+        c = self.stage.canvas
+        width = min(780, max(100, self.stage.width - 60))
+        left, top = dock_spot(self.stage, width, self.last_point)
+        offsets = ((-1, 0), (1, 0), (0, -1), (0, 1), (0, 0))
+        for item, (dx, dy) in zip(self.subtitle, offsets):
+            c.itemconfigure(item, text=text, width=width, state="normal")
+            c.coords(item, left + width / 2 + dx, top + dy)
+            c.tag_raise(item)
 
     def say(self, title: str, detail: str = "", accent: str = "#ffb62b", *, keep_newlines: bool = False) -> None:
         c = self.stage.canvas
+        self.hide()
         self.accent = accent
         # shown before it is measured: Tk has no bbox for a hidden item
         c.itemconfigure(self.title, text=truncate(title, TITLE_MAX), state="normal")
@@ -163,7 +179,7 @@ class Caption:  # pragma: no cover - drawn on a canvas
 
     def hide(self) -> None:
         self.shown = False
-        for i in self.items:
+        for i in self.items + self.subtitle:
             self.stage.canvas.itemconfigure(i, state="hidden")
 
     def tick(self, now: float) -> None:
