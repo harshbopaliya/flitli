@@ -160,6 +160,7 @@ def check_url(vendor: str, url: str) -> str:
 
 SHORT_TASK_CHARS = 60
 _LONG_TASK_HINTS = (" and then ", " then ", " convert ", " script ", " build ", " create ", " write ", " game ", " website ")
+_SEQUENCE_HINTS = ("और फिर", "उसके बाद", "ફરી પછી", "અને પછી", "তারপর", "பிறகு", "తర్వాత", "ನಂತರ", "പിന്നെ", "پھر", " phir ")
 
 
 def is_short_task(task: str) -> bool:
@@ -169,6 +170,8 @@ def is_short_task(task: str) -> bool:
         return False
     low = f" {text.lower()} "
     if any(hint in low for hint in _LONG_TASK_HINTS):
+        return False
+    if any(hint in low for hint in _SEQUENCE_HINTS):
         return False
     return len(text.split()) <= 10
 
@@ -214,6 +217,7 @@ class Config:
     speed: str = field(default_factory=lambda: constants.SPEED)  # fast, balanced or smart (#130): see SPEED_TABLE
     prompt_cache: bool = True  # ask providers to reuse the repeated start of each prompt; off to measure the gain
     hand_set: frozenset = field(default_factory=frozenset, repr=False, compare=False)  # set by hand: wins over speed
+    task_fast: str = ""  # optional same-provider model for the first turn of a short task
 
     def standing(self):
         """Your standing instructions (instructions.Standing), read now."""
@@ -296,6 +300,10 @@ class Config:
 
         When the user explicitly chose `--provider` / `FLITLI_PROVIDER` / config
         `provider` / `constants.BRAIN`, never silently fall back to a different vendor."""
+        if self.task_fast:
+            fast = self.task_fast_spec()
+            if is_short_task(task) and self.reasoning in ("off", "low"):
+                return list(dict.fromkeys([fast, self.model_spec()]))
         if self.provider:
             return [self.provider]
         specs: list[str] = []
@@ -312,6 +320,21 @@ class Config:
         if not specs:
             return [self.model_spec()]
         return specs
+
+    def task_fast_spec(self) -> str:
+        """Validate the optional task model against the explicitly chosen provider."""
+        if not self.task_fast:
+            return ""
+        if not self.provider:
+            raise ConfigError("task_fast requires an explicit provider")
+        vendor, model = split_spec(self.task_fast)
+        main_vendor, main_model = split_spec(self.provider)
+        if not model or vendor != main_vendor:
+            raise ConfigError("task_fast must be vendor:model using the same provider as provider")
+        default_model = self.vendor(main_vendor).default_model
+        if model == (main_model or default_model):
+            return self.provider
+        return f"{vendor}:{model}"
 
     def screen_spec(self) -> str:
         """The model that looks at the screen: configured, else Claude or
@@ -377,7 +400,7 @@ class Config:
 
 
 FIELDS = (
-    "provider", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
+    "provider", "task_fast", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
     "private_apps", "screen_debug", "screenshot_format", "barge_in", "stay_connected", "session_idle_s", "lanes", "talker", "talker_voice", "speed", "prompt_cache",
     "show_in_recordings", "always_listen", "camera", "drag_pause_ms", "instructions", "instructions_file", "status_pill", "audit_log", "voice_layer", "language", "data_dir", "max_turns", "reasoning", "translate",
 )
@@ -480,6 +503,8 @@ def load(path: str | Path | None = None, **overrides) -> Config:
             setattr(cfg, key, value)
             hand.add(key)
     cfg.hand_set = frozenset(hand)
+    cfg.task_fast = str(cfg.task_fast or "").strip()
+    cfg.task_fast_spec()
     cfg.talker = str(cfg.talker or "").strip().lower()
     if cfg.talker in ("auto", "default"):
         cfg.talker = ""
