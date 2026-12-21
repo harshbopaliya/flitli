@@ -142,6 +142,39 @@ def test_the_microphone_opens_once_flitli_is_quiet(monkeypatch):
     assert tick(ui, monkeypatch) and ui.ear_stream == "stream"
 
 
+def test_session_reopens_after_speech_and_stops_with_shortcut(monkeypatch):
+    pytest.importorskip("tkinter")
+    from flitli import overlay
+    from unittest.mock import Mock
+
+    ui = bar(speaking=False)
+    ui.kind = "speaking"
+    ui._set = lambda kind: setattr(ui, "kind", kind)
+    assert tick(ui, monkeypatch) and ui.kind == "idle"
+    stream = ui.ear_stream = Mock()
+    ui.annotation = None
+    ui.listen_var = Mock()
+    ui.listen_var.get.return_value = False
+    ui._say = Mock()
+    ui._toggle_listen = lambda: overlay.Overlay._toggle_listen(ui)
+    overlay.Overlay._toggle_session(ui)
+    ui.listen_var.set.assert_called_once_with(False)
+    assert not tick(ui, monkeypatch) and ui.ear_stream is None
+    stream.close.assert_called_once()
+
+
+def test_shortcut_requires_all_three_keys(monkeypatch):
+    pytest.importorskip("tkinter")
+    from flitli import overlay
+
+    pressed = {0x11, ord("P")}
+    monkeypatch.setattr(overlay, "key_down", pressed.__contains__)
+    monkeypatch.setattr(overlay.sys, "platform", "win32")
+    assert not overlay.shortcut_down()
+    pressed.add(ord("K"))
+    assert overlay.shortcut_down()
+
+
 def test_a_sound_caught_while_flitli_speaks_is_dropped(monkeypatch):
     pytest.importorskip("tkinter")
     from flitli import overlay

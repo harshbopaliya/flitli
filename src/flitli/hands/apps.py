@@ -51,6 +51,12 @@ APPDATA = os.environ.get("APPDATA", "")
 
 CATALOG: tuple[AppCLI, ...] = (
     AppCLI(
+        "notepad", "Windows Notepad: launch without arguments or open a text file",
+        '"notes.txt"', ("notepad.exe",),
+        windows=(str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "notepad.exe"),),
+        aliases=("notepad.exe", "notpad"),
+    ),
+    AppCLI(
         "libreoffice", "Writer/Calc/Impress documents: convert (docx, xlsx, pptx, odt, pdf, csv, html), print, headless edits with macros",
         '--headless --convert-to pdf --outdir "C:/Users/me/Documents" "report.docx"',
         ("soffice", "libreoffice"),
@@ -354,8 +360,8 @@ def run(name: str, args: list[str], cwd: str | None = None, timeout_s: float = 3
     if path.lower().endswith((".cmd", ".bat")):
         argv = ["cmd", "/c", *argv]
     try:
-        if app.name in {"msoffice", "excel", "powerpoint"}:
-            # Desktop Office apps remain open after launching. Waiting for
+        if app.name in {"notepad", "msoffice", "excel", "powerpoint"}:
+            # Desktop apps remain open after launching. Waiting for
             # their exit would block the task and could time out on success.
             subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
