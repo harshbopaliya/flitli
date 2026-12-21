@@ -7,6 +7,19 @@ from threading import Thread
 
 from .. import languages
 from ..config import ConfigError, SPEEDS, VENDORS, VOICE_LAYERS, split_spec
+from ..voice.stt import local_input
+
+
+def configure_local_input(cfg):
+    """An explicit local recognizer must win over saved live voice credentials."""
+    if not local_input(cfg):
+        return
+    from ..voice.stt import make_stt
+    make_stt(cfg.stt, cfg)
+    if cfg.stream_input or cfg.english_brain:
+        raise ConfigError("Local speech uses buffered input. Turn off streaming and English translation mode.")
+    cfg.lanes = cfg.stay_connected = False
+    cfg.talker = ""
 
 
 def validate_bridge(cfg):
@@ -74,7 +87,8 @@ def configure(cfg):
     lang = choice("Conversation language", ["Auto", *labels, "English"],
                   next((label for label, code in labels.items() if code == current),
                        languages.name(current) or "Auto"))
-    voice = choice("Voice service", ["Auto", *VOICE_LAYERS], cfg.talker or cfg.voice_layer or "Auto")
+    voice = choice("Voice service", ["Auto", *VOICE_LAYERS, "Local"],
+                   "Local" if local_input(cfg) else cfg.talker or cfg.voice_layer or "Auto")
     models = [f"{name}:{cfg.speed_model(name)}" for name in VENDORS if name != "fake"]
     brain = choice("Task model   /   type vendor:model", ["Auto", *models], cfg.provider or "Auto", True)
     lookup = tk.Button(root, text="Find models for selected provider", bg="#313449", fg=accent,
@@ -91,10 +105,15 @@ def configure(cfg):
     status.pack_configure(pady=5)
 
     def selected():
-        layer = "" if voice.get() == "Auto" else voice.get()
+        layer = "" if voice.get() in ("Auto", "Local") else voice.get()
+        stt = cfg.stt
+        if voice.get() == "Local":
+            stt = cfg.stt if local_input(cfg) else "local:whisper-1"
+        elif local_input(cfg):
+            stt = ""
         spec = brain.get().strip()
         return replace(cfg.with_speed(speed.get()), language=languages.normalize(labels.get(lang.get(), lang.get())),
-                       voice_layer=layer, talker=layer, always_listen=listen.get(), action_speed=actions.get(),
+                       stt=stt, voice_layer=layer, talker=layer, always_listen=listen.get(), action_speed=actions.get(),
                        provider="" if spec == "Auto" else spec, english_brain=bridge.get(), stream_input=stream.get(),
                        controls_only=controls.get() if controls is not None else True)
 
@@ -103,6 +122,8 @@ def configure(cfg):
         from ..voice import indic
         caption = option.language and not can_say(option.language, option)
         note = "Audio goes to the selected cloud service."
+        if local_input(option):
+            note = "Local audio · the task model receives the transcript."
         if option.controls_only:
             note += "\nThe desktop model can read control labels."
         if caption:
@@ -158,7 +179,8 @@ def configure(cfg):
             get_model(spec, option)
             if vendor != "bedrock" and option.vendor(vendor).needs_key and not option.api_key(vendor):
                 raise ConfigError(f"Set {option.vendor(vendor).key_envs[0]} for this model.")
-            if not lane_ready(option, option.voice()):
+            configure_local_input(option)
+            if not local_input(option) and not lane_ready(option, option.voice()):
                 raise ConfigError("Set the API key for your voice service first.")
             validate_bridge(option)
         except ValueError as exc:

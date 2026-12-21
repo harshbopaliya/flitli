@@ -254,7 +254,7 @@ def cmd_live(args) -> int:
                translate=_translate(args), camera=getattr(args, "camera", None),
                always_listen=getattr(args, "always_listen", None),
                instructions_file=getattr(args, "instructions_file", None))
-    from .ui.setup import configure, validate_bridge
+    from .ui.setup import configure, configure_local_input, validate_bridge
 
     cfg.english_brain = args.english_brain
     cfg.action_speed = args.action_speed
@@ -267,6 +267,7 @@ def cmd_live(args) -> int:
         cfg = configure(cfg)
         if cfg is None:
             return 0
+    configure_local_input(cfg)
     validate_bridge(cfg)
     if cfg.stream_input:
         from .voice.talker import pick_lane

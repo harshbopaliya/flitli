@@ -29,6 +29,7 @@ from ..config import TRANSLATE_VENDORS, split_spec
 from ..constants import SARVAM_TRANSLATE_MODEL, TRANSLATE_MODELS, TRANSLATE_REPLIES
 from ..llm.base import Message, error_message
 from . import usage
+from .stt import local_input
 
 MAX_CHARS = 2000
 TIMEOUT_S = 10.0
@@ -129,6 +130,8 @@ def pick_translator(config: Config, language: str, client: httpx.Client | None =
     """A function (English text, language) -> translated text, or None when
     the model should write in `language` itself."""
     choice = config.translate
+    if not choice and local_input(config):
+        return None  # keep the default reply path on the selected task model
     if choice == "no":
         return None
     vendor, model = split_spec(model_spec(choice)) if choice else ("sarvam", SARVAM_TRANSLATE_MODEL)

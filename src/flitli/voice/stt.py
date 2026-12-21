@@ -4,6 +4,7 @@
                               English and mixed speech such as Hinglish
     openai:<model>            OpenAI /audio/transcriptions
     groq:<model>              Groq's OpenAI-style /audio/transcriptions
+    local:<model>             Loopback-only /v1/audio/transcriptions
     gemini-live[:<model>]     Gemini Live (gemini-transcribe-live-1)
     openai-live[:<model>]     OpenAI Realtime transcription (gpt-4o-transcribe)
     fake:<text>               returns <text> (tests and demos)
@@ -34,6 +35,10 @@ KEEPALIVE = {"ping_interval": 20, "ping_timeout": None}
 
 class STTError(RuntimeError):
     pass
+
+
+def local_input(config):
+    return split_spec(getattr(config, "stt", "") or "")[0] == "local"
 
 
 @dataclass
@@ -105,17 +110,19 @@ class OpenAISTT:
         return f"{self.vendor}:{self.model}"
 
     async def transcribe(self, pcm: bytes, rate: int = RATE) -> Transcript:
-        if not self.api_key:
+        local = self.vendor == "local"
+        if not local and not self.api_key:
             raise STTError(f"no {self.vendor} key for speech-to-text")
         form = {"model": self.model, "response_format": "json"}
         iso = languages.normalize(self.language)
         if iso:
             form["language"] = iso
-        client = self.client or httpx.AsyncClient(headers={"user-agent": USER_AGENT})
+        client = self.client or httpx.AsyncClient(headers={"user-agent": USER_AGENT}, trust_env=not local)
         try:
             resp = await client.post(
                 f"{self.base_url}/audio/transcriptions",
-                headers={"authorization": f"Bearer {self.api_key}"},
+                headers={} if local else {"authorization": f"Bearer {self.api_key}"},
+                follow_redirects=False,
                 data=form,
                 files={"file": ("speech.wav", to_wav(pcm, rate), "audio/wav")},
                 timeout=60.0,
@@ -123,10 +130,17 @@ class OpenAISTT:
         finally:
             if self.client is None:
                 await client.aclose()
-        if resp.status_code >= 400:
+        if not resp.is_success:
             raise STTError(error_message(resp.status_code, resp.content))
         usage.add_stt_seconds(seconds(pcm, rate), self.vendor)
-        return Transcript((resp.json().get("text") or "").strip(), iso)
+        body = resp.json()
+        detected = body.get("language")
+        if not iso and isinstance(detected, str):
+            try:
+                iso = languages.normalize(detected)
+            except languages.LanguageError:
+                pass
+        return Transcript((body.get("text") or "").strip(), iso)
 
 
 @dataclass
@@ -163,8 +177,14 @@ def make_stt(spec: str, config: Config, client: httpx.AsyncClient | None = None)
         from .openai_live import STT_MODEL as OPENAI_LIVE_MODEL, OpenAILiveSTT
 
         return OpenAILiveSTT(config.api_key("openai"), model or OPENAI_LIVE_MODEL, config.language)
+    if vendor == "local":
+        raw = os.getenv("FLITLI_LOCAL_STT_PORT", "8767")
+        if not raw.isascii() or not raw.isdecimal() or len(raw) > 5 or not 1 <= int(raw) <= 65535:
+            raise ConfigError("FLITLI_LOCAL_STT_PORT must be a port number between 1 and 65535")
+        return OpenAISTT("local", model or "whisper-1", None, f"http://127.0.0.1:{int(raw)}/v1",
+                         config.language, client)
     if vendor in ("openai", "groq"):
         if not model:
             raise ConfigError(f"{spec!r} needs a model, e.g. openai:gpt-4o-mini-transcribe")
         return OpenAISTT(vendor, model, config.api_key(vendor), config.base_url(vendor), config.language, client)
-    raise ConfigError(f"unknown speech-to-text {spec!r}; use sarvam, gemini-live, openai-live, openai:<model>, groq:<model> or fake:<text>")
+    raise ConfigError(f"unknown speech-to-text {spec!r}; use sarvam, gemini-live, openai-live, local:<model>, openai:<model>, groq:<model> or fake:<text>")

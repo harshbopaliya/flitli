@@ -27,6 +27,18 @@ Try “ગુજરાતની રાજધાની કઈ છે?” first. C
 
 ## Models
 
+### Local microphone and speech
+
+Choose **Local** in the voice picker or pass `--stt local:whisper-1`. Flitli expects an already running transcription server at `http://127.0.0.1:8767/v1/audio/transcriptions` that accepts multipart WAV uploads and returns JSON with a `text` field. Set `FLITLI_LOCAL_STT_PORT` to change the port. Replace `whisper-1` with the model ID served on your machine. Confirm the server itself runs locally and supports your language.
+
+```sh
+flitli live --stt local:whisper-1 --provider ollama:qwen3 --language gu --controls-only
+```
+
+This mode takes buffered utterances and disables cloud talker sessions, including when cloud keys are saved. Leave the English translation and streaming toggles off. Replies use local Indic-Speak if configured, otherwise captions. Explicit translator settings still apply. For local operation use a local task model, local screen and guard settings, no cloud translator, and local tasks. These settings do not restrict network use by browser tasks, tools, or the selected servers.
+
+### Choosing a task model
+
 Use `--provider ollama:<installed-model>` or `--provider local:<model-id>` for a local chat server. Replace the placeholders with actual IDs. For an authenticated chat-completions gateway use a dedicated credential.
 
 ```dotenv

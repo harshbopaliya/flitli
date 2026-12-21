@@ -29,6 +29,7 @@ from .. import languages
 from ..constants import SARVAM_TTS_MODEL
 from ..llm.base import USER_AGENT, error_message
 from . import usage
+from .stt import local_input
 
 VOICES = ("bn", "en", "gu", "hi", "kn", "ml", "mr", "or", "pa", "ta", "te")
 MAX_CHARS = 2500
@@ -93,6 +94,8 @@ def can_say(language: str, config) -> bool:
 
     if indic.enabled(language):
         return True
+    if local_input(config):
+        return False
     return cloud_voice(language, config)
 
 
@@ -150,6 +153,10 @@ def _voice(language: str, config) -> Callable[[str], bytes]:
     """A function that turns one sentence into WAV bytes with the chosen voice layer."""
     from . import indic
 
+    if local_input(config):
+        if not indic.enabled(language):
+            raise TTSError("Set FLITLI_INDIC_PORT for local speech output")
+        return lambda text: indic.speak(text, language)
     if indic.enabled(language) and (not cloud_voice(language, config) or os.getenv("FLITLI_INDIC_ALL") == "1"):
         return lambda text: indic.speak(text, language)
     if config.voice() == "gemini-live":
