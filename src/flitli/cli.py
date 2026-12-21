@@ -32,6 +32,7 @@ CAMERA_HELP = ("let Flitli take one webcam picture when you ask it to look at yo
 INSTRUCTIONS_HELP = ("a file with your standing instructions for every task, e.g. \"save to D:\\Work\" "
                      "(default: ~/.config/flitli/instructions.md when it exists)")
 NO_TRANSLATE_HELP = "you speak English: nothing is translated, speech goes straight to the model and it answers in English"
+TASK_FAST_HELP = "optional cheaper vendor:model for the first turn of short tasks (same vendor as --provider)"
 
 
 def _translate(args) -> str | None:
@@ -77,7 +78,7 @@ def _hear(args, cfg: Config) -> tuple[str, str]:
 
 
 def cmd_do(args) -> int:
-    cfg = load(args.config, provider=args.provider, stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
+    cfg = load(args.config, provider=args.provider, task_fast=getattr(args, "task_fast", None), stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
                screen=args.screen, reasoning=args.reasoning, translate=_translate(args), speed=args.speed,
                camera=getattr(args, "camera", None), instructions_file=getattr(args, "instructions_file", None))
     task = " ".join(args.task).strip()
@@ -246,7 +247,7 @@ def cmd_live(args) -> int:
         return overlay.run(lambda post, listen: DemoLive(post, listen))
     from .live import Live
 
-    cfg = load(args.config, provider=args.provider, stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
+    cfg = load(args.config, provider=args.provider, task_fast=getattr(args, "task_fast", None), stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
                screen=args.screen, barge_in=getattr(args, "barge_in", None),
                stay_connected=getattr(args, "stay_connected", None), lanes=getattr(args, "lanes", None),
                talker=getattr(args, "talker", None), talker_voice=getattr(args, "talker_voice", None),
@@ -273,6 +274,7 @@ def cmd_live(args) -> int:
         if not cfg.lanes or not pick_lane(cfg, cfg.language):
             raise ConfigError("Streaming input needs a configured live talker.")
     cfg.model_spec()  # a missing key is reported here, before the window opens
+    cfg.task_fast_spec()  # setup may have changed the explicitly chosen provider
     warning = cfg.standing().warning()
     if warning:
         print(warning, file=sys.stderr)
@@ -498,6 +500,7 @@ def cmd_doctor(args) -> int:
           f"small screen model {fast or 'off'}, settle {pace.settle_s:g} s, quiet {pace.quiet_s:g} s, "
           f"pointer x{pace.flight:g}; change it with --speed fast|balanced|smart)")
     print(f"Prompt cache: {'on' if cfg.prompt_cache else 'off'}")
+    print(f"First-turn task model: {cfg.task_fast_spec() or 'off'}")
     try:
         print(f"Your instructions: {cfg.standing().summary()}")
     except ConfigError as exc:
@@ -619,6 +622,7 @@ def build_parser() -> argparse.ArgumentParser:
     d = sub.add_parser("do", help="do a task (type it, or speak it with --voice)")
     d.add_argument("task", nargs="*", help='what to do, e.g. "Downloads ke PDF ek folder mein daal do"')
     d.add_argument("--provider", help="vendor:model, e.g. gemini:gemini-3.5-flash, sarvam:sarvam-105b, ollama:qwen3")
+    d.add_argument("--task-fast", help=TASK_FAST_HELP)
     d.add_argument("--voice", action="store_true", help="speak the task into the microphone")
     d.add_argument("--voice-file", help="read the spoken task from a 16-bit WAV file")
     d.add_argument("--stt", help="speech-to-text, e.g. sarvam:saaras:v4 (default when SARVAM_API_KEY is set)")
@@ -650,6 +654,7 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--english-brain", action="store_true",
                     help="use English task briefs and translate replies back (select an Indian --language)")
     lv.add_argument("--provider", help="vendor:model, e.g. anthropic:claude-haiku-5-5")
+    lv.add_argument("--task-fast", help=TASK_FAST_HELP)
     lv.add_argument("--reasoning", choices=REASONING_LEVELS, help=REASONING_HELP)
     lv.add_argument("--speed", choices=SPEEDS, help=SPEED_HELP)
     lv.add_argument("--action-speed", choices=("auto", "careful", "normal", "quick"), default="auto",

@@ -31,7 +31,7 @@ from typing import Callable
 
 from .. import languages
 from ..llm.base import Message
-from ..llm.pricing import cost_inr, stt_cost_inr, translate_cost_inr, tts_cost_inr
+from ..llm.pricing import cost_inr, reported_cost_inr, stt_cost_inr, translate_cost_inr, tts_cost_inr
 from . import apps, browser, shell
 from .filetree import FileTree, user_folders
 
@@ -223,7 +223,7 @@ class Outcome:
         but have no price) from the per-part costs. A part counts only when it
         actually ran, so a task with no voice or screen use still totals to the
         model cost alone, and an unknown price is listed, never shown as zero."""
-        model_ran = bool(self.input_tokens or self.output_tokens or self.model_cost_inr is not None)
+        model_ran = bool(self.model_calls or self.input_tokens or self.output_tokens or self.model_cost_inr is not None)
         parts = {
             "model": (self.model_cost_inr, model_ran),
             "screen": (self.screen_cost_inr, self.screen_input_tokens or self.screen_output_tokens),
@@ -728,7 +728,8 @@ class DoAgent:
                 out.output_tokens += turn_out
                 out.cached_tokens += turn_cached
                 active = getattr(self.provider, "last", None) or self.provider
-                turn_cost = cost_inr(getattr(active, "name", ""), turn_in, turn_out, turn_cached)
+                turn_cost = getattr(self.provider, "turn_cost_inr", reported_cost_inr(
+                    getattr(active, "name", ""), turn_in, turn_out, turn_cached))
                 if turn_cost is None:
                     cost_known = False
                 else:

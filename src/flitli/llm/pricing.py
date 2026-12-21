@@ -136,6 +136,14 @@ def cost_inr(spec: str, input_tokens: int, output_tokens: int, cached_tokens: in
     return total if price.currency == "INR" else total * inr_per_usd()
 
 
+def reported_cost_inr(spec: str, input_tokens: int, output_tokens: int, cached_tokens: int = 0) -> float | None:
+    """Price reported usage; a paid model with missing usage has an unknown cost."""
+    price = lookup_price(spec)
+    if price is None or (not input_tokens and not output_tokens and (price.input_per_m or price.output_per_m)):
+        return None
+    return cost_inr(spec, input_tokens, output_tokens, cached_tokens)
+
+
 def speech_price(vendor: str) -> SpeechPrice | None:
     """SpeechPrice for a speech vendor (e.g. 'sarvam'), a free price for free
     vendors, or None when the vendor's price is not known."""

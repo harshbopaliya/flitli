@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import AsyncIterator, Callable
 
 from .base import ChatModel, Message, ModelError, Usage
+from .pricing import reported_cost_inr
 
 # The screen agent's note after an answer it could not use.
 FAILURE_MARKER = "answer was not valid"
@@ -109,6 +110,8 @@ class FallbackModel:
     usage: Usage = field(default_factory=Usage)
     last: ChatModel | None = None
     _start_index: int = 0
+    first_task: str | None = None  # optional fast model is only for this initial request
+    turn_cost_inr: float | None = None
 
     @property
     def name(self) -> str:
@@ -119,7 +122,15 @@ class FallbackModel:
         await _warm(self.models[self._start_index])
 
     async def stream(self, messages: list[Message], max_tokens: int = 1500) -> AsyncIterator[str]:
+        if self.first_task is not None and (
+            self.last is not None
+            or [m.content for m in messages if m.role == "user"] != [self.first_task]
+            or any(m.role == "assistant" or m.images for m in messages)
+        ):
+            self._start_index = 1
         last_err: ModelError | None = None
+        self.usage = Usage()
+        self.turn_cost_inr = 0.0
         for idx in range(self._start_index, len(self.models)):
             model = self.models[idx]
             if idx > self._start_index:
@@ -133,20 +144,32 @@ class FallbackModel:
                 if hasattr(model.usage, "cached_tokens"):
                     model.usage.cached_tokens = 0
             started = False
+            rejected = False
             try:
                 async with contextlib.aclosing(model.stream(messages, max_tokens=max_tokens)) as chunks:
                     async for chunk in chunks:
                         started = True
                         yield chunk
                 self._start_index = idx
-                self.last = model
-                self.usage.input_tokens = model.usage.input_tokens
-                self.usage.output_tokens = model.usage.output_tokens
-                self.usage.cached_tokens = getattr(model.usage, "cached_tokens", 0)
                 return
             except ModelError as exc:
+                # A refused request with no reported usage can be priced at zero.
+                # Transport errors and provider failures leave its cost unknown.
+                rejected = str(exc).startswith(("HTTP 400", "HTTP 401", "HTTP 403", "HTTP 404", "HTTP 422", "HTTP 429")) and not started
                 if started:
                     raise
                 last_err = exc
+            finally:
+                self.last = model
+                inp, out = model.usage.input_tokens, model.usage.output_tokens
+                cached = getattr(model.usage, "cached_tokens", 0)
+                self.usage.input_tokens += inp
+                self.usage.output_tokens += out
+                self.usage.cached_tokens += cached
+                attempt_cost = 0.0 if rejected and not inp and not out else reported_cost_inr(model.name, inp, out, cached)
+                if attempt_cost is None or self.turn_cost_inr is None:
+                    self.turn_cost_inr = None
+                else:
+                    self.turn_cost_inr += attempt_cost
         assert last_err is not None
         raise last_err
