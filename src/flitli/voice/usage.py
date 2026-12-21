@@ -28,6 +28,8 @@ class VoiceUsage:
     # audio sent to each voice session that stayed open (stay_connected), by session
     sessions: dict[int, float] = field(default_factory=dict)
     session_vendor: str = ""
+    # Model calls that decide what to say or delegate, separate from the task model.
+    talker_calls: list[tuple[str, int, int, int]] = field(default_factory=list)
 
 
 _usage = VoiceUsage()
@@ -42,6 +44,12 @@ def reset() -> None:
 def read() -> VoiceUsage:
     """The tally so far."""
     return _usage
+
+
+def add_talker_call(model) -> None:
+    tokens = getattr(model, "usage", None)
+    _usage.talker_calls.append((getattr(model, "name", ""), getattr(tokens, "input_tokens", 0),
+                                getattr(tokens, "output_tokens", 0), getattr(tokens, "cached_tokens", 0)))
 
 
 def add_stt_seconds(seconds: float, vendor: str) -> None:

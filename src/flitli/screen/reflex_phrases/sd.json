@@ -1,0 +1,16 @@
+{
+  "language": "sd",
+  "name": "Sindhi",
+  "reviewed": false,
+  "actions": {
+    "zoom_in": [
+      "زوم ان"
+    ],
+    "zoom_out": [
+      "زوم آئوٽ"
+    ],
+    "maximize": [
+      "فل اسڪرين"
+    ]
+  }
+}

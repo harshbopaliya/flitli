@@ -2,7 +2,8 @@
 
 Sarvam's voices cover 11 languages: Bengali, English, Gujarati, Hindi,
 Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil and Telugu. For other
-languages `can_speak` is False and Flitli only prints the reply.
+languages `can_speak` is False. The optional Indic-Speak service can
+provide additional voices, otherwise the reply appears as text.
 
 A reply is spoken sentence by sentence: while one sentence plays, the next
 is already being made, so a long reply starts as soon as its first sentence
@@ -12,6 +13,7 @@ stops mid-sentence once it is set, and reports how much was heard."""
 from __future__ import annotations
 
 import base64
+import atexit
 import os
 import re
 import subprocess
@@ -27,9 +29,23 @@ from .. import languages
 from ..constants import SARVAM_TTS_MODEL
 from ..llm.base import USER_AGENT, error_message
 from . import usage
+from .stt import local_input
 
 VOICES = ("bn", "en", "gu", "hi", "kn", "ml", "mr", "or", "pa", "ta", "te")
 MAX_CHARS = 2500
+_pool = None
+_pool_lock = threading.Lock()
+
+
+def _speech_client():
+    """Share TLS connections across the sentence workers. No API key on the pool."""
+    global _pool
+    with _pool_lock:
+        if _pool is None:
+            _pool = httpx.Client(headers={"user-agent": USER_AGENT}, timeout=60.0,
+                                 limits=httpx.Limits(max_keepalive_connections=2, keepalive_expiry=30))
+            atexit.register(_pool.close)
+        return _pool
 
 
 class TTSError(RuntimeError):
@@ -58,17 +74,12 @@ def synthesize(text: str, language: str, api_key: str | None, base_url: str, cli
         raise TTSError("no Sarvam key (set SARVAM_API_KEY)")
     if not can_speak(language):
         raise TTSError(f"Sarvam has no voice for {languages.name(language)}")
-    own = client is None
-    client = client or httpx.Client(headers={"user-agent": USER_AGENT}, timeout=60.0)
-    try:
-        resp = client.post(
-            f"{base_url}/text-to-speech",
-            headers={"api-subscription-key": api_key, "content-type": "application/json"},
-            json=request(text, language),
-        )
-    finally:
-        if own:
-            client.close()
+    client = client or _speech_client()
+    resp = client.post(
+        f"{base_url}/text-to-speech",
+        headers={"api-subscription-key": api_key, "content-type": "application/json"},
+        json=request(text, language),
+    )
     if resp.status_code >= 400:
         raise TTSError(error_message(resp.status_code, resp.content))
     audios = resp.json().get("audios") or []
@@ -79,6 +90,16 @@ def synthesize(text: str, language: str, api_key: str | None, base_url: str, cli
 
 def can_say(language: str, config) -> bool:
     """Whether the chosen voice layer can speak `language`."""
+    from . import indic
+
+    if indic.enabled(language):
+        return True
+    if local_input(config):
+        return False
+    return cloud_voice(language, config)
+
+
+def cloud_voice(language: str, config) -> bool:
     if config.voice() == "gemini-live":
         from . import gemini_live
 
@@ -130,6 +151,14 @@ class Spoken:
 
 def _voice(language: str, config) -> Callable[[str], bytes]:
     """A function that turns one sentence into WAV bytes with the chosen voice layer."""
+    from . import indic
+
+    if local_input(config):
+        if not indic.enabled(language):
+            raise TTSError("Set FLITLI_INDIC_PORT for local speech output")
+        return lambda text: indic.speak(text, language)
+    if indic.enabled(language) and (not cloud_voice(language, config) or os.getenv("FLITLI_INDIC_ALL") == "1"):
+        return lambda text: indic.speak(text, language)
     if config.voice() == "gemini-live":
         from . import gemini_live
 
@@ -168,6 +197,8 @@ class _Ahead:
 
     def result(self, stop: threading.Event | None = None) -> bytes | None:
         """The audio, or None if `stop` is set first."""
+        if stop is not None and stop.is_set():
+            return None
         while not self._done.wait(0.02 if stop is not None else None):
             if stop.is_set():
                 return None
@@ -190,6 +221,8 @@ def say(text: str, language: str, config, stop: threading.Event | None = None, e
     heard: list[str] = []
     if not parts:
         return Spoken(text, "")
+    if stop is not None and stop.is_set():
+        return Spoken(text, "", cut=True)
     one = _voice(language, config)
     ahead = _Ahead(one, parts[0])
     for i, part in enumerate(parts):
@@ -230,7 +263,14 @@ def play_reply(reply, stop: threading.Event | None = None, echo=None) -> int:  #
     try:
         import sounddevice
     except ImportError:
-        reply.wait(60.0)
+        if stop is None:
+            reply.wait(60.0)
+        else:
+            import time
+
+            deadline = time.monotonic() + 60.0
+            while not stop.is_set() and time.monotonic() < deadline and not reply.wait(0.02):
+                pass
         if reply.cancelled or (stop is not None and stop.is_set()):
             return 0
         from .audio import to_wav

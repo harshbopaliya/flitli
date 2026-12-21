@@ -76,9 +76,9 @@ class SpeechPrice:
     currency: str = "INR"
 
 
-# Sarvam AI pay-as-you-go. An estimate. Checked 2026-12-19 from https://www.sarvam.ai/api-pricing
+# Sarvam AI pay-as-you-go, default Bulbul v3. Checked 2026-12-20 at https://www.sarvam.ai/api-pricing
 SPEECH_PRICES: dict[str, SpeechPrice] = {
-    "sarvam": SpeechPrice(stt_per_min=0.49, tts_per_k_chars=2.00, translate_per_k_chars=2.00),
+    "sarvam": SpeechPrice(stt_per_min=0.49, tts_per_k_chars=3.00, translate_per_k_chars=2.00),
 }
 
 
@@ -134,6 +134,14 @@ def cost_inr(spec: str, input_tokens: int, output_tokens: int, cached_tokens: in
         + out * price.output_per_m
     ) / 1_000_000.0
     return total if price.currency == "INR" else total * inr_per_usd()
+
+
+def reported_cost_inr(spec: str, input_tokens: int, output_tokens: int, cached_tokens: int = 0) -> float | None:
+    """Price reported usage; a paid model with missing usage has an unknown cost."""
+    price = lookup_price(spec)
+    if price is None or (not input_tokens and not output_tokens and (price.input_per_m or price.output_per_m)):
+        return None
+    return cost_inr(spec, input_tokens, output_tokens, cached_tokens)
 
 
 def speech_price(vendor: str) -> SpeechPrice | None:
@@ -194,6 +202,7 @@ def cost_breakdown(outcome) -> str:
         ("translating", outcome.translate_cost_inr),
         ("screen", outcome.screen_cost_inr),
         ("voice session", getattr(outcome, "session_cost_inr", None)),
+        ("talker", getattr(outcome, "talker_cost_inr", None)),
     ]
     missing = set(getattr(outcome, "cost_missing", []))
     parts = [f"{name} {format_inr(cost)}" for name, cost in labels if name not in missing and cost]

@@ -175,6 +175,7 @@ def test_filetree_find_date_and_type_filters(tmp_path):
     last = _dated(root / "b.pdf", monday - timedelta(days=1))
     _dated(root / "c.pdf", monday)
     _dated(root / "d.pdf", monday - timedelta(days=8))
+    _tick(root)  # make the second batch visible even within one Windows timestamp tick
     assert tree.find("PDFs from last week") == [first, last]
     assert ft._date_bounds("last-week", date(2026, 1, 1)) == (date(2025, 12, 22), date(2025, 12, 29))
 

@@ -1,0 +1,16 @@
+{
+  "language": "mni",
+  "name": "Manipuri",
+  "reviewed": false,
+  "actions": {
+    "zoom_in": [
+      "ꯖꯨꯝ ꯏꯟ"
+    ],
+    "zoom_out": [
+      "ꯖꯨꯝ ꯑꯥꯎꯠ"
+    ],
+    "maximize": [
+      "ꯐꯨꯜ ꯁ꯭ꯀ꯭ꯔꯤꯟ"
+    ]
+  }
+}

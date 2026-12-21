@@ -173,6 +173,13 @@ class Overlay:  # pragma: no cover - a window
         self.root.geometry(f"{SIZE}x{SIZE}+{self.x}+{self.y}")
         self.menu = tk.Menu(self.root, tearoff=0)
         self.menu.add_command(label="Type a task", command=self._type)
+        self.mute_var = tk.BooleanVar(value=False)
+        self.menu.add_checkbutton(label="Mute microphone", variable=self.mute_var, command=self._mute_input)
+        self.mute_dot = self.canvas.create_oval(SIZE-22, 5, SIZE-6, 21, fill="#FC5068",
+                                                outline="white", width=2, state="hidden")
+        self.menu.add_command(label="Annotate screen…", command=self._annotate)
+        self.menu.add_command(label="Clear diagram", command=lambda: self.diagram.hide())
+        self.menu.add_command(label="Clear writing and highlights", command=self._clear_marks)
         self.listen_var = tk.BooleanVar(value=self.always_listen)
         self.menu.add_checkbutton(label="Always listen", variable=self.listen_var, command=self._toggle_listen)
         self.menu.add_command(label="Last task's screen steps", command=self._show_audit)
@@ -185,11 +192,24 @@ class Overlay:  # pragma: no cover - a window
         self._show_in_recordings = bool(getattr(getattr(self.live, "cfg", None), "show_in_recordings", False))
         self._stage_shown_before = False  # was the stage visible before we hid it for a screenshot
         self.stage = self.pointer = self.caption = self.glow = None
+        from .ui.cards import Card
+
+        self.diagram = Card(self.root, not self._show_in_recordings, diagram=True)
+        from .ui.notes import Note
+        self.note = Note(self.root, not self._show_in_recordings)
+        self.guide = None
+        self.annotation = None
+        self.draft = ""
+        self.bar_position = None
+        self.compact = None
         try:
-            self.stage = Stage(self.root, exclude_from_capture=not self._show_in_recordings)  # hidden until needed
-            self.pointer = AgentPointer(self.stage, self.fly_frames)
-            self.caption = Caption(self.stage)
-            self.glow = EdgeGlow(self.stage)
+            if sys.platform == "win32":
+                self.stage = Stage(self.root, exclude_from_capture=not self._show_in_recordings)
+                self.pointer = AgentPointer(self.stage, self.fly_frames)
+                self.caption = Caption(self.stage)
+                self.glow = EdgeGlow(self.stage)
+            else:
+                self.compact = Card(self.root, not self._show_in_recordings)
         except Exception as exc:
             print(f"flitli: the on-screen pointer is unavailable: {exc}", file=sys.stderr)
             self.stage = None
@@ -215,7 +235,27 @@ class Overlay:  # pragma: no cover - a window
         self.last_park = 0.0
         self.park_rect: tuple[int, int, int, int] | None = None
         ghost(self.root, click_through=False, exclude_from_capture=not self._show_in_recordings)
+        if not self.always_listen and hasattr(self.live, "correct_text"):
+            self.root.after_idle(self._type)
         self.root.after(TICK_MS, self._tick)
+
+    def _annotate(self) -> None:
+        if (self.live.busy or self.kind == "asking" or self.answer_rec is not None
+                or self.recorder is not None or any(t.is_alive() for t in
+                                                   list(getattr(self.live, "_background", {}).values()))):
+            self._say("Finish the current task or recording before drawing", for_s=FLASH_S)
+            return
+        if self.entry_win is not None:
+            self.close_entry()
+        try:
+            if self.annotation is None:
+                from .ui.annotations import AnnotationBoard
+                self.annotation = AnnotationBoard(self.root, not self._show_in_recordings)
+            self.annotation.show()
+        except Exception as exc:
+            print(f"flitli: annotations unavailable: {exc}", file=sys.stderr)
+            if self.annotation is not None:
+                self.annotation.close()
 
     # ------------------------------------------------------------ the on-screen stage
     def _ui(self, fn, *args) -> None:
@@ -237,7 +277,8 @@ class Overlay:  # pragma: no cover - a window
             self.root.after(FAST_MS, self._fast)
 
     def _fast(self) -> None:
-        if self.stage is None or not self.stage.visible:
+        if self.stage is None or not self.stage.visible or (
+                self.guide and self.kind == "idle" and not self.caption_until and not self.pointer.busy):
             self.fast_on = False
             return
         now = time.monotonic()
@@ -252,6 +293,9 @@ class Overlay:  # pragma: no cover - a window
 
     def _say(self, title: str, detail: str = "", accent: str = "#ffb62b", for_s: float = 0.0, dock: bool = False) -> None:
         if self.stage is None:
+            if self.compact:
+                self.compact.show(title, [detail] if detail else [])
+                self.caption_until = time.monotonic() + for_s if for_s else 0.0
             return
         self._stage_on()
         self.docked = dock
@@ -292,7 +336,7 @@ class Overlay:  # pragma: no cover - a window
         """Hide the stage once nothing is moving, showing or glowing."""
         if self.stage is None or not self.stage.visible:
             return
-        if self.kind in ("idle", "done", "error") and not self.caption_until and not self.pointer.busy:
+        if self.kind in ("idle", "done", "error") and not self.caption_until and not self.pointer.busy and not self.guide:
             self._ui(self.caption.hide)
             self._ui(self.glow.set_mode, "off")
             self._ui(self.stage.hide)
@@ -315,6 +359,11 @@ class Overlay:  # pragma: no cover - a window
         try:
             if hidden:
                 self._stage_shown_before = self.stage is not None and self.stage.visible
+                panels = (self.note.win, self.diagram.win, self.entry_win,
+                          self.annotation.win if self.annotation else None)
+                self._restore_panels = [win for win in panels if win and win.winfo_viewable()]
+                for win in self._restore_panels:
+                    win.withdraw()
                 self.root.withdraw()
                 if self.pill is not None:
                     self.pill.win.withdraw()
@@ -322,6 +371,10 @@ class Overlay:  # pragma: no cover - a window
                     self.stage.hide()
             else:
                 self.root.deiconify()
+                for win in getattr(self, "_restore_panels", ()):
+                    if win.winfo_exists():
+                        win.deiconify()
+                self._restore_panels = []
                 if self.pill is not None and self.pill.shown:
                     self.pill.win.deiconify()
                 if self.stage is not None and self._stage_shown_before:
@@ -345,6 +398,15 @@ class Overlay:  # pragma: no cover - a window
             self._say(why)
 
     def _on_show(self, d: dict) -> None:
+        if d.get("kind") == "guide":
+            self._clear_marks(clear_note=False)
+            if self.stage:
+                self._stage_on()
+                x, y, w, h = d["box"]
+                x, y = self.stage.to_canvas(x, y)
+                self.guide = self.stage.canvas.create_oval(x-8, y-8, x+w+8, y+h+8, outline="#FF517F", width=4)
+            self._say(d["why"], for_s=6, dock=True)
+            return
         if self.stage is None:
             return
         self._stage_on()
@@ -368,8 +430,10 @@ class Overlay:  # pragma: no cover - a window
             self._say("Double-clicking" if times == 2 else "Right-clicking" if button == "right" else "Clicking")
         elif kind == "type":
             text = d.get("text", "")
-            self._ui(self.pointer.typing, text)
-            self._say(f"Typing “{text[:24]}{'…' if len(text) > 24 else ''}”")
+            if "shown" in d:
+                self._ui(self.pointer.typed, text, d["shown"])
+            else:
+                self._ui(self.pointer.typing, text)
         elif kind == "key":
             keys = str(d.get("keys", ""))
             self._ui(self.pointer.key, keys)
@@ -406,6 +470,8 @@ class Overlay:  # pragma: no cover - a window
             self._update_pill()
         if kind in ("idle", "done", "error"):
             self.park_rect = None
+            if self.compact:
+                self.compact.hide()
             self._land()
             if kind != "idle" and (title or detail):
                 self._say(title or detail, detail if title else "", "#2fb344" if kind == "done" else "#e5484d", FLASH_S)
@@ -433,7 +499,7 @@ class Overlay:  # pragma: no cover - a window
         steps = audit.last_task(cfg.data_dir) if cfg is not None else []
         lines = [f"{i}. {audit.describe(e)}" for i, e in enumerate(steps, 1)] or ["No screen steps logged yet"]
         if self.stage is None:
-            print("\n".join(lines))
+            self._say("Last task's screen steps", format_step_list(lines, max_lines=6), for_s=8)
             return
         self._stage_on()
         self.docked = True
@@ -483,6 +549,11 @@ class Overlay:  # pragma: no cover - a window
 
     def _activate(self) -> None:
         """One click or the shortcut: talk, send, say yes, or stop."""
+        if getattr(self, "annotation", None) and self.annotation.win.winfo_viewable():
+            self.annotation.close()
+            return
+        if self.entry_win is not None and not self.live.busy:
+            self.close_entry()
         if self.kind == "asking" or self.answer_rec is not None:
             self.answer_rec = None  # ends the spoken-answer recording
             self.live.answer(True)
@@ -496,16 +567,37 @@ class Overlay:  # pragma: no cover - a window
 
     def _on_escape(self, event=None) -> None:
         now = time.monotonic()
-        if now - self.last_esc < 0.7:
+        if now - self.last_esc < 1.0:
             self._stop()
         self.last_esc = now
 
     # ------------------------------------------------------------ voice
-    def _listen(self) -> None:
-        from .voice.mic import Recorder
+    def _mute_input(self) -> None:
+        from .voice import mic
 
+        muted = self.mute_var.get()
+        if muted:
+            mic.muted.set()
+            if self.recorder is not None:
+                self.recorder.stop()
+                self.recorder = None
+                self._set("idle")
+            self.answer_rec = None
+        else:
+            mic.muted.clear()
+        self.canvas.itemconfigure(self.mute_dot, state="normal" if muted else "hidden")
+        if self.kind != "asking":
+            self._say("Microphone muted" if muted else "Microphone on", for_s=FLASH_S)
+
+    def _listen(self) -> None:
+        from .voice import mic
+
+        if self.mute_var.get():
+            self._say("Microphone muted", "Right-click to unmute", for_s=FLASH_S)
+            return
         try:
-            self.recorder = Recorder()
+            self.recorder = mic.Recorder(stream_factory=getattr(self.live, "new_stream", None),
+                                        silence=mic.turn_silence(getattr(self.live, "cfg", None)))
         except Exception as exc:
             print(f"flitli: the microphone didn't start: {exc}", file=sys.stderr)
             self._set("error")
@@ -514,9 +606,12 @@ class Overlay:  # pragma: no cover - a window
 
     def _send(self) -> None:
         rec, self.recorder = self.recorder, None
-        pcm = rec.stop() if rec else b""
+        pcm = rec.stop(submit=True) if rec else b""
         if pcm:
-            self.live.start_audio(pcm, RATE)
+            if rec.uplink:
+                self.live.start_audio(pcm, RATE, stream=rec.uplink)
+            else:
+                self.live.start_audio(pcm, RATE)
             self._set("hearing")
         else:
             self._set("idle")
@@ -529,24 +624,33 @@ class Overlay:  # pragma: no cover - a window
     def _ear_tick(self) -> None:
         """Open the always-on microphone while nothing runs, close it otherwise (#125)."""
         from .voice.ear import should_listen
+        from .voice import mic
 
         now = time.monotonic()
         # a line still playing after its task (the talker's answer) counts as work: the
         # microphone would hear flitli's own voice (#176)
         busy = self.live.busy or bool(getattr(self.live, "speaking", False))
+        if getattr(self, "annotation", None) and self.annotation.win.winfo_viewable():
+            busy = True
         if busy or self.kind not in ("idle", "listening", "done", "error"):
             self.last_work = now
-        want = should_listen(self.always_listen, busy, self.recorder is not None,
+        want = should_listen(self.always_listen and not mic.muted.is_set(), busy, self.recorder is not None,
                              self.answer_rec is not None, self.entry_win is not None, self.kind,
                              now - self.last_work)
         if want and self.ear_stream is None:
-            from .voice import mic
             from .voice.ear import Ear
 
             if self.ear is None:
-                self.ear = Ear(silence_s=mic.silence_s(), on_speech=lambda: mic._fire(mic.hooks.speech))
+                self.ear = Ear(silence_s=mic.turn_silence(getattr(self.live, "cfg", None)),
+                               stream_factory=getattr(self.live, "new_stream", None),
+                               on_speech=lambda: mic._fire(mic.hooks.speech))
+
+            def heard(pcm):
+                stream, self.ear.completed = self.ear.completed, None
+                self.events.put(("ear", pcm, stream))
+
             try:
-                self.ear_stream = mic.EarStream(self.ear, lambda pcm: self.events.put(("ear", pcm)))
+                self.ear_stream = mic.EarStream(self.ear, heard)
             except Exception as exc:
                 print(f"flitli: always listening is off, the microphone didn't start: {exc}", file=sys.stderr)
                 self.always_listen = False
@@ -568,11 +672,19 @@ class Overlay:  # pragma: no cover - a window
             elif not hearing and self.kind == "listening":
                 self._set("idle")
 
-    def _ear_heard(self, pcm: bytes) -> None:
+    def _ear_heard(self, pcm: bytes, stream=None) -> None:
         """A spoken task from the always-on microphone: the same as a click, then a pause."""
-        if self.live.busy or getattr(self.live, "speaking", False) or self.recorder is not None or not self.always_listen:
+        from .voice import mic
+        if (mic.muted.is_set() or self.live.busy or getattr(self.live, "speaking", False)
+                or (getattr(self, "annotation", None) and self.annotation.win.winfo_viewable())
+                or self.recorder is not None or not self.always_listen):
+            if stream:
+                stream.cancel()
             return  # something else started meanwhile, or flitli is speaking (#176)
-        self.live.start_audio(pcm, RATE, by_ear=True)
+        if stream:
+            self.live.start_audio(pcm, RATE, by_ear=True, stream=stream)
+        else:
+            self.live.start_audio(pcm, RATE, by_ear=True)
         self.last_work = time.monotonic()
         self._set("hearing")
 
@@ -581,6 +693,9 @@ class Overlay:  # pragma: no cover - a window
         only reads its loudness to draw the ring."""
         from .voice.mic import Recorder
 
+        from .voice.mic import muted
+        if muted.is_set():
+            return b""
         rec = Recorder(max_seconds=8, wait_seconds=6)
         self.answer_rec = rec
         try:
@@ -589,7 +704,7 @@ class Overlay:  # pragma: no cover - a window
         finally:
             self.answer_rec = None
             pcm = rec.stop()
-        return pcm
+        return b"" if muted.is_set() else pcm
 
     def _stop(self) -> None:
         if self.recorder is not None:
@@ -602,35 +717,125 @@ class Overlay:  # pragma: no cover - a window
         self._set("idle")
 
     # ------------------------------------------------------------ typing
+    def _clear_marks(self, clear_note=True):
+        if clear_note:
+            self.note.hide()
+        if self.guide:
+            self.stage.canvas.delete(self.guide)
+            self.guide = None
+
     def _type(self) -> None:
-        if self.entry_win is not None or self.live.busy:
+        from .ui.notes import draggable, note_options
+
+        if getattr(self, "annotation", None) and self.annotation.win.winfo_viewable():
+            self.annotation.close()
+
+        if self.entry_win is not None:
+            self.entry_win.lift()
             return
-        win = tk.Toplevel(self.root)
+        if self.kind == "asking" or self.recorder is not None:
+            return
+        editing = self.live.busy
+        paused_here = editing and self.live.pause()
+        win = self.entry_win = tk.Toplevel(self.root)
+        win.withdraw()
         win.overrideredirect(True)
         win.attributes("-topmost", True)
-        win.configure(bg="#3a0620")
-        entry = tk.Entry(win, width=34, font=("Nirmala UI" if sys.platform == "win32" else "Noto Sans", 11),
-                         bg="#5a1838", fg="#ffffff", insertbackground="#ffffff", relief="flat")
-        entry.pack(padx=8, pady=8)
-        win.update_idletasks()
-        win.geometry(f"+{self.x - win.winfo_reqwidth() - 6}+{self.y + (SIZE - win.winfo_reqheight()) // 2}")
+        dark, mint = "#151621", "#91F1D1"
+        face = "Nirmala UI" if sys.platform == "win32" else "Noto Sans"
+        win.configure(bg=dark, padx=10, pady=8, highlightbackground="#48495D", highlightthickness=1)
+        row = tk.Frame(win, bg=dark)
+        row.pack(fill="x")
+        grip = tk.Label(row, text="⠿  Flitli", font=(face, 10, "bold"), bg=dark, fg=mint)
+        grip.pack(side="left")
+        draggable(grip, win)
+        hint = tk.Label(row, text="Correct the running task" if editing else "Speak or type a task",
+                        font=(face, 9), bg=dark, fg="#C6C9E0")
+        hint.pack(side="left", padx=12)
+        field = tk.Text(win, width=44, height=2, wrap="word", font=(face, 12), bg="#252738",
+                        fg="white", insertbackground=mint, relief="flat", padx=10, pady=6, undo=True)
+        field.pack(pady=7, fill="x")
+        field.insert("1.0", self.draft)
+        tools = tk.Frame(win, bg=dark)
+        tools.pack(fill="x")
 
-        def close(event=None) -> None:
+        def close(event=None, discard=False):
+            self.draft = "" if discard else field.get("1.0", "end-1c")
+            self.bar_position = (win.winfo_x(), win.winfo_y())
             self.entry_win = None
             win.destroy()
+            if paused_here:
+                self.live.resume()
+            return "break"
 
-        def submit(event=None) -> None:
-            text = entry.get().strip()
-            close()
-            if text and not self.live.busy:
+        def submit(event=None, mode=""):
+            text = field.get("1.0", "end-1c").strip()
+            if not text:
+                hint.configure(text={"note": "Type text to pin as a local note",
+                                     "guide": "Describe what to point out"}.get(mode, "Type a task first"))
+                field.focus_set()
+                return "break"
+            if mode:
+                text = f"/{mode} {text}"
+            if text == "/clear":
+                self._clear_marks()
+                self.diagram.hide()
+            elif text.startswith("/note "):
+                try:
+                    self.note.update(note_options({"text": text[6:]}))
+                except ValueError as exc:
+                    hint.configure(text=str(exc))
+                    return "break"
+            elif editing:
+                if not self.live.correct_text(text):
+                    hint.configure(text="No active task. Minimize to keep draft.")
+                    return "break"
+            elif self.live.busy or self.kind == "asking":
+                hint.configure(text="Wait for the current task")
+                return "break"
+            else:
+                close(discard=True)
                 self.live.start_text(text)
                 self._set("thinking")
+                return "break"
+            return close(discard=True)
 
-        entry.bind("<Return>", submit)
-        entry.bind("<Escape>", close)
-        self.entry_win = win
-        win.focus_force()
-        entry.focus_set()
+        def talk(event=None):
+            if self.live.busy:
+                return "break"
+            close()
+            if self.mute_var.get():
+                self.mute_var.set(False)
+                self._mute_input()
+            self._listen()
+            return "break"
+
+        def button(parent, text, fn, color=dark, fg="white"):
+            tk.Button(parent, text=text, command=fn, bg=color, fg=fg, relief="flat", bd=0,
+                      cursor="hand2", padx=10, pady=4, font=(face, 10, "bold")).pack(side="right")
+
+        self.close_entry = close
+        button(row, "−", close)
+        button(tools, "Correct" if editing else "Send  ↵", submit, mint, dark)
+        if editing:
+            button(tools, "Stop", lambda: (self._stop(), close()), fg="#FFACB9")
+        else:
+            button(tools, "Voice", talk)
+            button(tools, "Guide", lambda: submit(mode="guide"), fg=mint)
+            button(tools, "Note", lambda: submit(mode="note"), fg=mint)
+        tk.Checkbutton(tools, text="Mute mic", variable=self.mute_var, command=self._mute_input,
+                       bg=dark, fg="#C6C9E0", selectcolor="#30324A", activebackground=dark,
+                       activeforeground=mint).pack(side="left")
+        field.bind("<Return>", submit)
+        field.bind("<Shift-Return>", lambda e: (field.insert("insert", "\n"), "break")[1])
+        field.bind("<Escape>", close)
+        field.bind("<Command-d>" if sys.platform == "darwin" else "<Control-d>", talk)
+        win.update_idletasks()
+        x, y = self.bar_position or (max(0, (win.winfo_screenwidth()-win.winfo_reqwidth())//2), 20)
+        win.geometry(f"+{x}+{y}")
+        ghost(win, False, not self._show_in_recordings)
+        win.deiconify()
+        field.focus_force()
 
     # ------------------------------------------------------------ drawing
     def _set(self, kind: str) -> None:
@@ -656,6 +861,9 @@ class Overlay:  # pragma: no cover - a window
         c, kind = self.canvas, self.kind
         if self.answer_rec is not None:
             kind = "listening"
+        if kind == "idle" and self.frame == 0 and getattr(self, "_drawn_idle", False):
+            return
+        self._drawn_idle = kind == "idle" and self.frame == 0
         color = COLORS.get(kind, "")
         self.phase += 0.25
         self._wings(kind)
@@ -687,6 +895,16 @@ class Overlay:  # pragma: no cover - a window
                 try:
                     if event[0] == "state":
                         self._on_state(event)
+                    elif event[0] == "diagram":
+                        if event[2]:
+                            self.diagram.show(event[1], event[2])
+                        else:
+                            self.diagram.hide()
+                    elif event[0] == "note":
+                        if event[1].get("text") == "":
+                            self._clear_marks()
+                        else:
+                            self.note.update(event[1])
                     elif event[0] == "point":
                         self._on_point(event)
                     elif event[0] == "hide_overlay":
@@ -694,7 +912,9 @@ class Overlay:  # pragma: no cover - a window
                     elif event[0] == "show":
                         self._on_show(event[1])
                     elif event[0] == "ear":  # always listening: a spoken task (#125)
-                        self._ear_heard(event[1])
+                        self._ear_heard(*event[1:])
+                    elif event[0] == "partial" and self.kind == "listening":
+                        self._say("Listening…", event[1], PINK, HEARD_S, dock=True)
                     elif event[0] == "heard":
                         self._say("You said", event[1], PINK, HEARD_S, dock=True)
                     elif event[0] == "session":  # the live voice session's status (#48)
@@ -737,7 +957,10 @@ class Overlay:  # pragma: no cover - a window
         if self.caption_until and time.monotonic() > self.caption_until:
             self.caption_until = 0.0
             self.docked = False
-            self._ui(self.caption.hide)
+            if self.compact:
+                self.compact.hide()
+            elif self.caption:
+                self._ui(self.caption.hide)
         if self.kind in WORKING and self.live.busy and time.monotonic() - self.last_park > PARK_EVERY_S:
             self._park()
         self._quiet()
@@ -747,7 +970,16 @@ class Overlay:  # pragma: no cover - a window
         self.root.after(TICK_MS, self._tick)
 
     def run(self) -> None:
-        self.root.mainloop()
+        from .voice.mic import muted
+
+        try:
+            self.root.mainloop()
+        finally:
+            if self.recorder:
+                self.recorder.stop()
+            if self.ear_stream:
+                self.ear_stream.close()
+            muted.clear()
 
 
 def run(live_factory) -> int:  # pragma: no cover - a window

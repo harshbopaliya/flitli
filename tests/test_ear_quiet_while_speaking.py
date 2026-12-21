@@ -17,7 +17,7 @@ def test_speaking_while_a_line_plays_in_the_background(tmp_path, monkeypatch):
     live, _ = _live(tmp_path, monkeypatch)
     release, started = threading.Event(), threading.Event()
 
-    def slow(text, language):
+    def slow(text, language, hush):
         started.set()
         release.wait(5)
 
@@ -39,7 +39,7 @@ def test_two_lines_keep_it_speaking_until_both_end(tmp_path, monkeypatch):
     release = threading.Event()
     played = []
 
-    def slow(text, language):
+    def slow(text, language, hush):
         played.append(text)
         release.wait(5)
 
@@ -58,7 +58,7 @@ def test_two_lines_keep_it_speaking_until_both_end(tmp_path, monkeypatch):
 def test_a_line_that_fails_still_ends(tmp_path, monkeypatch):
     live, _ = _live(tmp_path, monkeypatch)
 
-    def broken(text, language):
+    def broken(text, language, hush):
         raise OSError("no speaker")
 
     monkeypatch.setattr(live, "_speak_plain", broken)
@@ -69,13 +69,38 @@ def test_a_line_that_fails_still_ends(tmp_path, monkeypatch):
     assert not live.speaking
 
 
+def test_interruption_invalidates_waiting_lines(tmp_path, monkeypatch):
+    live, _ = _live(tmp_path, monkeypatch)
+    started, interrupted = threading.Event(), threading.Event()
+    played = []
+
+    def speak(text, language, hush):
+        played.append(text)
+        if text == "first":
+            started.set()
+            if hush.wait(2):
+                interrupted.set()
+
+    monkeypatch.setattr(live, "_speak_plain", speak)
+    live._say_line("first", "hi")
+    assert started.wait(2)
+    live._say_line("old queued reply", "hi")
+    live._discard_lines()
+    assert interrupted.wait(2)
+    live._say_line("new reply", "hi")
+    deadline = time.monotonic() + 3
+    while live.speaking and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert played == ["first", "new reply"] and not live.speaking
+
+
 def test_the_talkers_own_voice_counts_too(tmp_path, monkeypatch):
     from flitli.voice.reply_audio import ReplyAudio
 
     live, _ = _live(tmp_path, monkeypatch)
     live.speak_enabled = True
     release = threading.Event()
-    monkeypatch.setattr(live, "_speak_own", lambda reply, text: release.wait(5))
+    monkeypatch.setattr(live, "_speak_own", lambda reply, text, hush: release.wait(5))
     reply = ReplyAudio(24000)
     reply.add(b"\0\0" * 2400)
     live._reply_started(reply)

@@ -1,0 +1,16 @@
+{
+  "language": "pa",
+  "name": "Punjabi",
+  "reviewed": false,
+  "actions": {
+    "zoom_in": [
+      "ਜ਼ੂਮ ਇਨ"
+    ],
+    "zoom_out": [
+      "ਜ਼ੂਮ ਆਊਟ"
+    ],
+    "maximize": [
+      "ਫੁੱਲ ਸਕਰੀਨ"
+    ]
+  }
+}

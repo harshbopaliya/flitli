@@ -139,6 +139,19 @@ async def _sse_once(client: httpx.AsyncClient, url: str, headers: dict, payload:
             if resp.status_code in RETRY_STATUS:
                 raise _Retryable(message, resp.headers.get("retry-after"))
             raise ModelError(message)
+        # Some compatible gateways ignore stream=true and return a single
+        # chat completion. Accept it without submitting a second request.
+        if resp.headers.get("content-type", "").split(";")[0].strip() == "application/json":
+            raw = await resp.aread()
+            if not raw.lstrip().startswith(b"data:"):
+                try:
+                    event = json.loads(raw)
+                except ValueError:
+                    raise ModelError("Invalid JSON response from model") from None
+                if not isinstance(event, dict):
+                    raise ModelError("Expected a model response object")
+                yield event
+                return
         async for line in resp.aiter_lines():
             if not line.startswith("data:"):
                 continue
@@ -168,6 +181,24 @@ def shared_client() -> httpx.AsyncClient:
         client = httpx.AsyncClient(headers={"user-agent": USER_AGENT}, limits=LIMITS, http2=HTTP2)
         _clients[loop] = client
     return client
+
+
+async def close_shared_client() -> None:
+    """Release the connection pool before its owning event loop shuts down."""
+    client = _clients.pop(asyncio.get_running_loop(), None)
+    if client is not None:
+        try:
+            await client.aclose()
+        except (RuntimeError, httpx.TransportError):
+            pass  # the remote already disconnected during shutdown
+
+
+async def with_client_cleanup(work):
+    """Run work on a short-lived loop, releasing only that loop's own HTTP pool."""
+    try:
+        return await work
+    finally:
+        await close_shared_client()
 
 
 def origin(url: str) -> str:

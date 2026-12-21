@@ -108,4 +108,4 @@ def get_task_model(
             models.append(get_model(spec, config) if client is None else get_model(spec, config, client=client))
     if len(models) == 1:
         return models[0]
-    return FallbackModel(models, on_fallback=on_fallback)
+    return FallbackModel(models, on_fallback=on_fallback, first_task=task if config.task_fast else None)

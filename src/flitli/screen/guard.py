@@ -38,7 +38,7 @@ _ASK_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 _RISKY_KEYS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"^(alt\+f4|ctrl\+w|ctrl\+shift\+del(ete)?)$", re.I), "closes or clears data"),
+    (re.compile(r"^(alt\+f4|ctrl\+w|ctrl\+shift\+del(ete)?|(?:cmd|command|win|windows)\+(?:shift\+)?(?:q|w|delete|backspace))$", re.I), "closes or clears data"),
     (re.compile(r"^(del|delete)$", re.I), "presses Delete"),
 )
 

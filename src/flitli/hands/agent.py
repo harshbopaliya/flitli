@@ -31,7 +31,7 @@ from typing import Callable
 
 from .. import languages
 from ..llm.base import Message
-from ..llm.pricing import cost_inr, stt_cost_inr, translate_cost_inr, tts_cost_inr
+from ..llm.pricing import cost_inr, reported_cost_inr, stt_cost_inr, translate_cost_inr, tts_cost_inr
 from . import apps, browser, shell
 from .filetree import FileTree, user_folders
 
@@ -206,6 +206,8 @@ class Outcome:
     speak_cost_inr: float | None = None
     translate_cost_inr: float | None = None
     session_cost_inr: float | None = None
+    talker_cost_inr: float | None = None
+    talker_calls: int = 0
     cost_missing: list[str] = field(default_factory=list)  # parts that ran but have no price
     cost_inr: float | None = None  # total of the known parts, None when none is known
     # where the time went (#170), in milliseconds: the model's replies (and the first
@@ -221,7 +223,7 @@ class Outcome:
         but have no price) from the per-part costs. A part counts only when it
         actually ran, so a task with no voice or screen use still totals to the
         model cost alone, and an unknown price is listed, never shown as zero."""
-        model_ran = bool(self.input_tokens or self.output_tokens or self.model_cost_inr is not None)
+        model_ran = bool(self.model_calls or self.input_tokens or self.output_tokens or self.model_cost_inr is not None)
         parts = {
             "model": (self.model_cost_inr, model_ran),
             "screen": (self.screen_cost_inr, self.screen_input_tokens or self.screen_output_tokens),
@@ -229,6 +231,7 @@ class Outcome:
             "speaking": (self.speak_cost_inr, self.tts_chars),
             "translating": (self.translate_cost_inr, self.translate_chars),
             "voice session": (self.session_cost_inr, sum(self.session_seconds)),
+            "talker": (self.talker_cost_inr, self.talker_calls),
         }
         known = [cost for cost, used in parts.values() if used and cost is not None]
         self.cost_missing = [name for name, (cost, used) in parts.items() if used and cost is None]
@@ -249,6 +252,12 @@ class Outcome:
         self.session_seconds = [s for s in getattr(usage, "sessions", {}).values() if s > 0]
         if self.session_seconds:
             self.session_cost_inr = stt_cost_inr(usage.session_vendor, sum(self.session_seconds))
+        calls = getattr(usage, "talker_calls", [])
+        self.talker_calls = len(calls)
+        if calls:
+            costs = [cost_inr(name, inp, out, cached) if inp or out else None
+                     for name, inp, out, cached in calls]
+            self.talker_cost_inr = sum(costs) if None not in costs else None
         self.recompute_cost()
 
 
@@ -719,7 +728,8 @@ class DoAgent:
                 out.output_tokens += turn_out
                 out.cached_tokens += turn_cached
                 active = getattr(self.provider, "last", None) or self.provider
-                turn_cost = cost_inr(getattr(active, "name", ""), turn_in, turn_out, turn_cached)
+                turn_cost = getattr(self.provider, "turn_cost_inr", reported_cost_inr(
+                    getattr(active, "name", ""), turn_in, turn_out, turn_cached))
                 if turn_cost is None:
                     cost_known = False
                 else:
@@ -744,8 +754,12 @@ class DoAgent:
                     out.summary = "Stopped by the user."
                     self._finalize(out)
                     return out
-                said = self.hooks.interject()  # the onset lock: wait while they talk
                 if self.hooks.stopped() or not self.hooks.gate():  # Pause waits here; Stop ends here
+                    out.summary = "Stopped by the user."
+                    self._finalize(out)
+                    return out
+                said = self.hooks.interject()  # include corrections typed during a pause
+                if self.hooks.stopped():
                     out.summary = "Stopped by the user."
                     self._finalize(out)
                     return out

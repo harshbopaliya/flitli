@@ -1,0 +1,16 @@
+{
+  "language": "or",
+  "name": "Odia",
+  "reviewed": false,
+  "actions": {
+    "zoom_in": [
+      "ଜୁମ୍ ଇନ୍"
+    ],
+    "zoom_out": [
+      "ଜୁମ୍ ଆଉଟ୍"
+    ],
+    "maximize": [
+      "ଫୁଲ୍ ସ୍କ୍ରିନ୍"
+    ]
+  }
+}

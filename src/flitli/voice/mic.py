@@ -16,6 +16,7 @@ from .audio import RATE
 from .vad import SpeechGate, analyse
 
 MAX_SECONDS = 29.5  # Sarvam's limit per request is 30 s
+muted = threading.Event()  # live input gate, independent of speech playback
 SILENCE_MS = 1000  # a pause this long ends the task (was 1.3 s); FLITLI_SILENCE_MS changes it
 EARLY_S = 0.35  # a pause this long sends the audio so far to hooks.pause
 EARLY_MAX = 3  # most early looks per recording (each one may cost a speech-to-text call)
@@ -29,6 +30,12 @@ def silence_s() -> float:
     except ValueError:
         ms = SILENCE_MS
     return min(5000, max(300, ms)) / 1000
+
+
+def turn_silence(cfg):
+    if os.getenv("FLITLI_SILENCE_MS") or not getattr(cfg, "stream_input", False):
+        return silence_s()
+    return 0.5 if cfg.speed == "fast" else 0.75
 
 
 def level(raw: bytes) -> float:
@@ -169,14 +176,16 @@ class Recorder:  # pragma: no cover - needs a microphone
 
     WAIT_S = 8.0
 
-    def __init__(self, max_seconds: float = MAX_SECONDS, wait_seconds: float = WAIT_S) -> None:
+    def __init__(self, max_seconds: float = MAX_SECONDS, wait_seconds: float = WAIT_S,
+                 stream_factory=None, silence=None) -> None:
         try:
             import sounddevice
         except ImportError:
             raise RuntimeError('the microphone needs the voice extra: pip install -e ".[voice]"') from None
         self.level = 0.0
         self.max_seconds, self.wait_seconds = max_seconds, wait_seconds
-        self.silence_s = silence_s()
+        self.silence_s = silence_s() if silence is None else silence
+        self.stream_factory, self.uplink = stream_factory, None
         self._vad = Vad(early_s=min(EARLY_S, self.silence_s / 2))
         self._chunks: list[bytes] = []
         self._started = time.monotonic()
@@ -185,12 +194,20 @@ class Recorder:  # pragma: no cover - needs a microphone
         self._stream.start()
 
     def _on_audio(self, data, frames, when, status) -> None:
+        if muted.is_set():
+            return
         raw = bytes(data)
         self._chunks.append(raw)
         self.level = level(raw)
         event = self._vad.feed(raw)
         if event == "start":
-            _fire(hooks.speech)
+            self.uplink = self.stream_factory() if self.stream_factory else None
+            if self.uplink:
+                self.uplink.push(self._vad.audio(b"".join(self._chunks)))
+            else:
+                _fire(hooks.speech)
+        elif self.uplink:
+            self.uplink.push(raw)
         elif event == "pause":
             _fire(hooks.pause, self._vad.audio(b"".join(self._chunks)))
 
@@ -203,10 +220,12 @@ class Recorder:  # pragma: no cover - needs a microphone
             return "silent"
         return ""
 
-    def stop(self) -> bytes:
+    def stop(self, submit=False) -> bytes:
         """The recording so far, from just before the speech (empty when nobody spoke)."""
         self._stream.stop()
         self._stream.close()
+        if self.uplink and not submit:
+            self.uplink.cancel()
         return self._vad.audio(b"".join(self._chunks))
 
 
@@ -218,7 +237,8 @@ def overhear(cut, until: threading.Event) -> None:  # pragma: no cover - needs a
 
     blocks: queue.Queue[bytes] = queue.Queue()
     with sounddevice.RawInputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=RATE // 20,
-                                    callback=lambda data, frames, when, status: blocks.put(bytes(data))):
+                                    callback=lambda data, frames, when, status: blocks.put(
+                                        bytes(len(data)) if muted.is_set() else bytes(data))):
         while True:
             try:
                 cut.feed(blocks.get(timeout=0.1))
@@ -238,7 +258,8 @@ def follow(feed: Callable[[bytes], None], until: threading.Event) -> None:  # pr
 
     blocks: queue.Queue[bytes] = queue.Queue()
     with sounddevice.RawInputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=RATE // 20,
-                                    callback=lambda data, frames, when, status: blocks.put(bytes(data))):
+                                    callback=lambda data, frames, when, status: blocks.put(
+                                        b"" if muted.is_set() else bytes(data))):
         while not until.is_set():
             try:
                 feed(blocks.get(timeout=0.1))
@@ -262,6 +283,8 @@ class EarStream:  # pragma: no cover - needs a microphone
         self._stream.start()
 
     def _on_audio(self, data, frames, when, status) -> None:
+        if muted.is_set():
+            return
         raw = bytes(data)
         self.level = level(raw)
         task = self.ear.feed(raw)

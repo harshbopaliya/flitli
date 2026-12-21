@@ -372,6 +372,54 @@ def test_click_by_number_without_a_screenshot():
     assert first.images == [] and '#3 Button "Button 3"' in first.content
 
 
+def test_numbered_target_changed_during_confirmation_gets_a_fresh_plan():
+    original = Snapshot("Inbox", pick([raw("Button", "Send", (100, 40, 80, 30))]))
+    changed = Snapshot("Inbox", pick([raw("Button", "Delete", (100, 40, 80, 30))]))
+    reader = FakeReader(original)
+    c, asked = FakeControl(), []
+
+    def confirm(question):
+        asked.append(question)
+        reader.snap = changed
+        return True
+
+    a, model, _, _ = agent([
+        {"actions": [{"action": "click", "target": 1, "why": "Send"}, {"action": "key", "keys": "enter"}]},
+        {"action": "fail", "summary": "Send unavailable"},
+    ], c, confirm=confirm)
+    a.reader_factory = lambda: reader
+    assert "Send unavailable" in a.run("send it")
+    assert asked == ["Send"] and c.calls == []
+    assert "proposed step did not run" in model.seen[1][1].content
+    assert 'Button "Delete"' in model.seen[1][1].content
+
+
+def test_numbered_target_change_replans_at_most_twice():
+    original = Snapshot("App", pick([raw("Button", "Next", (100, 40, 80, 30))]))
+    changed = Snapshot("App", pick([raw("Button", "Next", (200, 40, 80, 30))]))
+    reader = FakeReader(original)
+
+    def move_target(x, y, why):
+        reader.snap = changed if reader.snap is original else original
+
+    model = Fake(replies=[json.dumps({"action": "click", "target": 1})] * 4)
+    c = FakeControl()
+    a = ScreenAgent(model, shot, c, ScreenHooks(point=move_target), settle_s=0, reader_factory=lambda: reader)
+    assert "could not continue" in a.run("next")
+    assert len(model.seen) == 3 and c.calls == []
+
+
+def test_uncertain_risky_click_is_not_repeated():
+    c = FakeControl()
+    model = Fake(replies=[json.dumps({"actions": [{"action": "click", "x": 1, "y": 1, "risky": True},
+                                                  {"action": "click", "x": 1, "y": 1, "risky": True}]})])
+    w = Watcher(frames("black"), fps=50)
+    a = ScreenAgent(model, shot, c, ScreenHooks(confirm=lambda _: True), watcher=w)
+    w.settle = lambda: True
+    assert "outcome could not be verified" in a.run("send it")
+    assert len(c.calls) == 1
+
+
 def test_look_gets_a_screenshot_next_turn():
     items = pick([raw("Button", f"B{i}", (100 * i, 40, 80, 30)) for i in range(1, 7)])
     model = Fake(replies=[json.dumps({"action": "look"}), json.dumps({"action": "done", "summary": "ok"})])

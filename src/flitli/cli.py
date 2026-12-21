@@ -32,6 +32,7 @@ CAMERA_HELP = ("let Flitli take one webcam picture when you ask it to look at yo
 INSTRUCTIONS_HELP = ("a file with your standing instructions for every task, e.g. \"save to D:\\Work\" "
                      "(default: ~/.config/flitli/instructions.md when it exists)")
 NO_TRANSLATE_HELP = "you speak English: nothing is translated, speech goes straight to the model and it answers in English"
+TASK_FAST_HELP = "optional cheaper vendor:model for the first turn of short tasks (same vendor as --provider)"
 
 
 def _translate(args) -> str | None:
@@ -77,7 +78,7 @@ def _hear(args, cfg: Config) -> tuple[str, str]:
 
 
 def cmd_do(args) -> int:
-    cfg = load(args.config, provider=args.provider, stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
+    cfg = load(args.config, provider=args.provider, task_fast=getattr(args, "task_fast", None), stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
                screen=args.screen, reasoning=args.reasoning, translate=_translate(args), speed=args.speed,
                camera=getattr(args, "camera", None), instructions_file=getattr(args, "instructions_file", None))
     task = " ".join(args.task).strip()
@@ -246,7 +247,7 @@ def cmd_live(args) -> int:
         return overlay.run(lambda post, listen: DemoLive(post, listen))
     from .live import Live
 
-    cfg = load(args.config, provider=args.provider, stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
+    cfg = load(args.config, provider=args.provider, task_fast=getattr(args, "task_fast", None), stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
                screen=args.screen, barge_in=getattr(args, "barge_in", None),
                stay_connected=getattr(args, "stay_connected", None), lanes=getattr(args, "lanes", None),
                talker=getattr(args, "talker", None), talker_voice=getattr(args, "talker_voice", None),
@@ -254,7 +255,27 @@ def cmd_live(args) -> int:
                translate=_translate(args), camera=getattr(args, "camera", None),
                always_listen=getattr(args, "always_listen", None),
                instructions_file=getattr(args, "instructions_file", None))
+    from .ui.setup import configure, configure_local_input, validate_bridge
+
+    cfg.english_brain = args.english_brain
+    cfg.action_speed = args.action_speed
+    cfg.stream_input = args.stream_input
+    cfg.controls_only = args.controls_only
+    if args.setup:
+        from .screen.control import dpi_aware
+
+        dpi_aware()
+        cfg = configure(cfg)
+        if cfg is None:
+            return 0
+    configure_local_input(cfg)
+    validate_bridge(cfg)
+    if cfg.stream_input:
+        from .voice.talker import pick_lane
+        if not cfg.lanes or not pick_lane(cfg, cfg.language):
+            raise ConfigError("Streaming input needs a configured live talker.")
     cfg.model_spec()  # a missing key is reported here, before the window opens
+    cfg.task_fast_spec()  # setup may have changed the explicitly chosen provider
     warning = cfg.standing().warning()
     if warning:
         print(warning, file=sys.stderr)
@@ -263,7 +284,8 @@ def cmd_live(args) -> int:
     from .screen.control import dpi_aware
     from .ui import effects
 
-    effects.FLIGHT_SCALE = cfg.speed_settings().flight  # the pointer's pace at this speed
+    effects.FLIGHT_SCALE = {"careful": 1.6, "normal": 1.0, "quick": 0.18}.get(
+        cfg.action_speed, cfg.speed_settings().flight)
     dpi_aware()  # before any window: Flitli's windows, screenshots and clicks then share one pixel grid
     from .hands.filetree import user_folders
 
@@ -479,6 +501,7 @@ def cmd_doctor(args) -> int:
           f"small screen model {fast or 'off'}, settle {pace.settle_s:g} s, quiet {pace.quiet_s:g} s, "
           f"pointer x{pace.flight:g}; change it with --speed fast|balanced|smart)")
     print(f"Prompt cache: {'on' if cfg.prompt_cache else 'off'}")
+    print(f"First-turn task model: {cfg.task_fast_spec() or 'off'}")
     try:
         print(f"Your instructions: {cfg.standing().summary()}")
     except ConfigError as exc:
@@ -600,6 +623,7 @@ def build_parser() -> argparse.ArgumentParser:
     d = sub.add_parser("do", help="do a task (type it, or speak it with --voice)")
     d.add_argument("task", nargs="*", help='what to do, e.g. "Downloads ke PDF ek folder mein daal do"')
     d.add_argument("--provider", help="vendor:model, e.g. gemini:gemini-3.5-flash, sarvam:sarvam-105b, ollama:qwen3")
+    d.add_argument("--task-fast", help=TASK_FAST_HELP)
     d.add_argument("--voice", action="store_true", help="speak the task into the microphone")
     d.add_argument("--voice-file", help="read the spoken task from a 16-bit WAV file")
     d.add_argument("--stt", help="speech-to-text, e.g. sarvam:saaras:v4 (default when SARVAM_API_KEY is set)")
@@ -625,9 +649,17 @@ def build_parser() -> argparse.ArgumentParser:
     d.set_defaults(func=cmd_do)
 
     lv = sub.add_parser("live", help="the Flitli icon floats above every app: click it, speak, it does the task")
+    lv.add_argument("--setup", action="store_true", help="choose language, voice and task model in a window")
+    lv.add_argument("--controls-only", action="store_true",
+                    help="give the desktop model accessibility labels without screenshots (default on macOS and X11)")
+    lv.add_argument("--english-brain", action="store_true",
+                    help="use English task briefs and translate replies back (select an Indian --language)")
     lv.add_argument("--provider", help="vendor:model, e.g. anthropic:claude-haiku-5-5")
+    lv.add_argument("--task-fast", help=TASK_FAST_HELP)
     lv.add_argument("--reasoning", choices=REASONING_LEVELS, help=REASONING_HELP)
     lv.add_argument("--speed", choices=SPEEDS, help=SPEED_HELP)
+    lv.add_argument("--action-speed", choices=("auto", "careful", "normal", "quick"), default="auto",
+                    help="adjust pointer and typing pace separately from the model")
     lv_tr = lv.add_mutually_exclusive_group()
     lv_tr.add_argument("--translate", help=TRANSLATE_HELP)
     lv_tr.add_argument("--no-translate", action="store_true", help=NO_TRANSLATE_HELP)
@@ -654,7 +686,9 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--camera", action="store_true", default=None, help=CAMERA_HELP)
     lv.add_argument("--always-listen", action="store_true", default=None,
                     help="keep the microphone open between tasks, so you just speak instead of clicking first; "
-                         "nothing is sent until a whole spoken task is heard (right-click the butterfly to turn it off)")
+                         "audio stays local until the task ends unless --stream-input is enabled")
+    lv.add_argument("--stream-input", action="store_true",
+                    help="send microphone audio to the talker during speech, before the end of a request")
     lv.add_argument("--instructions-file", help=INSTRUCTIONS_HELP)
     lv.add_argument("--show-in-recordings", action="store_true", default=None, help="let the Flitli overlay appear in screen recordings; it stays out of the model's own screenshots")
     lv.add_argument("--dry-run", action="store_true", help="plan and highlight screen steps without clicking or typing")

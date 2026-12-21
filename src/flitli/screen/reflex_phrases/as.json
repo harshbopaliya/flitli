@@ -1,0 +1,16 @@
+{
+  "language": "as",
+  "name": "Assamese",
+  "reviewed": false,
+  "actions": {
+    "zoom_in": [
+      "জুম ইন"
+    ],
+    "zoom_out": [
+      "জুম আউট"
+    ],
+    "maximize": [
+      "ফুল স্ক্ৰীণ"
+    ]
+  }
+}

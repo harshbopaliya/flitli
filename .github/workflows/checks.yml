@@ -30,6 +30,17 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install Flitli and test dependencies
-        run: python -m pip install -e ".[dev,screen]"
+        run: python -m pip install -e ".[dev,screen,voice]"
+      - name: Compile desktop, voice and optional tools
+        run: python -m compileall -q src tools
+      - name: Check desktop installer plan
+        run: python tools/install_desktop.py --dry-run
+      - name: Build wheel and verify packaged languages and code
+        run: |
+          python -m pip wheel --no-deps --wheel-dir dist .
+          python -c "from pathlib import Path; from tools.check_release import verify; verify(next(Path('dist').glob('flitli-*.whl')))"
+      - name: Exercise live controls with an isolated X display
+        if: runner.os == 'Linux'
+        run: xvfb-run -a python tools/check_live_ui.py
       - name: Run pytest
         run: python -m pytest tests

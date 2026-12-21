@@ -1,0 +1,44 @@
+# Run Flitli
+
+From the project folder, start the desktop app with one command.
+
+```powershell
+python main.py
+```
+
+The launcher uses the project's `.venv` automatically. Click **Voice** or the butterfly to speak. You can also type a task and press Enter. Right-click the butterfly and choose **Quit** to exit.
+
+## First installation
+
+Use Python 3.11 or newer with Tk and uv. This checkout already has a configured environment. For a fresh checkout run the following commands.
+
+```powershell
+uv venv
+uv pip install -e ".[voice,screen]"
+uv pip check
+```
+
+Put your Sarvam key in the project’s ignored `.env` file or in `~/.config/flitli/.env`. Keep existing keys when editing either file.
+
+```dotenv
+SARVAM_API_KEY=your_key_here
+```
+
+No activation is needed for `python main.py`. To use the `flitli` CLI directly, activate the environment with `.\.venv\Scripts\Activate.ps1` in PowerShell, `.venv\Scripts\activate.bat` in Command Prompt, or `source .venv/bin/activate` in bash or zsh.
+
+## Default behavior
+
+The launcher uses Sarvam for live speech and Sarvam 105B in fast mode for tasks. It streams microphone audio to Sarvam during recording. Hands-free listening is off in a fresh configuration. Desktop tasks use accessibility labels without screenshots because the default model reads text. Cloud calls may incur charges.
+
+## Other ways to launch
+
+| Goal | Command |
+|---|---|
+| Open the settings window first | `python main.py --setup` |
+| Speak Gujarati and translate through English | `python main.py --language gu --english-brain` |
+| Keep listening between tasks | `python main.py --always-listen` |
+| Use an installed Ollama model with Sarvam speech | `python main.py --provider ollama:qwen3` |
+| Use a separate vision model on Windows with a Gemini key | `python main.py --screen gemini:gemini-3.5-flash` |
+| Show all live options | `python main.py --help` |
+
+See [voice setup](VOICE.md) for local transcription servers and [desktop requirements](README.md#desktop-controls-and-live-explanations) for macOS and Linux.

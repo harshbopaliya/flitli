@@ -23,6 +23,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import re
+import time
 
 from .. import languages
 from .audio import RATE, resample, seconds
@@ -156,16 +158,19 @@ class GeminiLiveTalker(_OwnVoice, GeminiLiveSession):
         return Heard(said, language, "".join(reply).strip(), calls, audio)
 
     async def hear(self, pcm: bytes, rate: int = RATE):
-        ws = self._socket()
         if rate != RATE:
             pcm = resample(pcm, rate, RATE)
+        return await self.hear_stream(_blocks(pcm, GEMINI_CHUNK))
+
+    async def hear_stream(self, blocks):
+        ws = self._socket()
         self.expired = await drain(ws) or self.expired  # a late transcription of an earlier turn
         await ws.send(json.dumps({"realtimeInput": {"activityStart": {}}}))
-        for i in range(0, len(pcm), GEMINI_CHUNK):
-            audio = {"data": base64.b64encode(pcm[i:i + GEMINI_CHUNK]).decode(), "mimeType": f"audio/pcm;rate={RATE}"}
+        async for block in blocks:
+            audio = {"data": base64.b64encode(block).decode(), "mimeType": f"audio/pcm;rate={RATE}"}
             await ws.send(json.dumps({"realtimeInput": {"audio": audio}}))
+            self.seconds += seconds(block, RATE)
         await ws.send(json.dumps({"realtimeInput": {"activityEnd": {}}}))
-        self.seconds += seconds(pcm, RATE)
         return await self._collect()
 
     async def say(self, text: str):
@@ -259,15 +264,19 @@ class OpenAIRealtimeTalker(_OwnVoice, OpenAIRealtimeSession):
         return Heard(said, language, "".join(reply).strip(), calls, audio)
 
     async def hear(self, pcm: bytes, rate: int = RATE):
-        ws = self._socket()
         if rate != LIVE_RATE:
             pcm = resample(pcm, rate, LIVE_RATE)
-        for i in range(0, len(pcm), OPENAI_CHUNK):
-            chunk = base64.b64encode(pcm[i:i + OPENAI_CHUNK]).decode()
+        return await self.hear_stream(_blocks(pcm, OPENAI_CHUNK), LIVE_RATE)
+
+    async def hear_stream(self, blocks, rate=RATE):
+        ws = self._socket()
+        async for block in blocks:
+            block = resample(block, rate, LIVE_RATE)
+            chunk = base64.b64encode(block).decode()
             await ws.send(json.dumps({"type": "input_audio_buffer.append", "audio": chunk}))
+            self.seconds += seconds(block, LIVE_RATE)
         await ws.send(json.dumps({"type": "input_audio_buffer.commit"}))
         await ws.send(json.dumps({"type": "response.create"}))
-        self.seconds += seconds(pcm, LIVE_RATE)
         return await self._collect()
 
     async def say(self, text: str):
@@ -294,12 +303,32 @@ class OpenAIRealtimeTalker(_OwnVoice, OpenAIRealtimeSession):
         return await self._collect("")
 
 
+async def _blocks(pcm, size):
+    for index in range(0, len(pcm), size):
+        yield pcm[index:index + size]
+
+
 PROTOCOL = (
     "\n\nAnswer every message with one JSON object and nothing else:\n"
     '{{"say": "<what to say aloud: one short sentence in the user\'s language, or empty>", '
     '"calls": [{{"name": "<tool>", "args": {{...}}}}]}}\n'
     "Use an empty list when no tool is needed. Tools you can call:\n{tools}"
 )
+
+
+_SAY_FIRST = re.compile(r'^\s*\{\s*"say"\s*:\s*(?=")')
+
+
+def _first_line(text: str) -> str:
+    """Only a complete, leading JSON string is eligible for early translation."""
+    match = _SAY_FIRST.match(text)
+    if not match:
+        return ""
+    try:
+        line, end = json.JSONDecoder().raw_decode(text, match.end())
+    except json.JSONDecodeError:
+        return ""
+    return line.strip() if text[end:].lstrip().startswith((",", "}")) else ""
 
 
 def parse_reply(text: str) -> tuple[str, list]:
@@ -329,21 +358,38 @@ class SarvamTalker:
     languages; set `on_partial` to show what is heard while it is spoken."""
 
     vendor = "sarvam"
+    history_limit = 24
+    bridge = None
     camera = False  # offer camera_frame; make_talker turns it on only for a model that reads pictures
     instructions = ""  # the person's standing instructions (#132)
+    warm_interval = 30.0  # the loop's model connection pool stays warm across short voice pauses
 
     def __init__(self, model, stt, language: str = "", on_partial=None) -> None:
         self.model, self.stt, self.language = model, stt, language
         self.on_partial = on_partial or (lambda text: None)
         self.seconds, self.expired = 0.0, False
         self.history: list = []
+        self._model_loop = None
+        self._model_used_at = 0.0
 
     def _system(self):
         from ..lanes import instruction, tools
         from ..llm.base import Message
 
-        return Message("system", instruction(self.language, self.camera, self.instructions)
-                       + PROTOCOL.format(tools=json.dumps(tools(self.camera), ensure_ascii=False)))
+        protocol = PROTOCOL.format(tools=json.dumps(tools(self.camera), ensure_ascii=False, separators=(",", ":")))
+        if self.bridge:
+            protocol = protocol.replace("the user's language", "English")
+            protocol += (f" Write visible screen_note text and diagram labels in {languages.name(self.language)}. "
+                         "Only the spoken say field will be translated automatically.")
+        return Message("system", instruction("en" if self.bridge else self.language, self.camera, self.instructions)
+                       + protocol)
+
+    def _remember(self, message):
+        self.history.append(message)
+        if len(self.history) > self.history_limit + 1:
+            del self.history[1:-self.history_limit]
+            while len(self.history) > 1 and self.history[1].role == "assistant":
+                del self.history[1]
 
     async def open(self, notes=()) -> None:
         self.history = [self._system()]
@@ -353,43 +399,101 @@ class SarvamTalker:
     async def note(self, step: str) -> None:
         from ..llm.base import Message
 
-        self.history.append(Message("user", _note(step)))
+        self._remember(Message("user", _note(step)))
 
     async def _ask(self, said: str, language: str = ""):
         from ..llm.base import Message
         from .session import Heard
+        from .usage import add_talker_call
 
         if hasattr(self.model, "client"):
             self.model.client = None  # a connection belongs to one event loop
-        answer = "".join([chunk async for chunk in self.model.stream(self.history, max_tokens=400)])
-        self.history.append(Message("assistant", answer))
+        answer, early, pending = "", "", None
+        first_token_at = 0.0
+        async for chunk in self.model.stream(self.history, max_tokens=400):
+            if chunk and not first_token_at:
+                first_token_at = time.perf_counter()
+            answer += chunk
+            # Overlap translation with the remaining tool arguments. No action
+            # or speech is dispatched until the full response is parsed.
+            if self.bridge and pending is None and ("," in chunk or "}" in chunk):
+                early = _first_line(answer)
+                if early:
+                    pending = asyncio.create_task(asyncio.to_thread(self.bridge.text, early))
+        add_talker_call(self.model)
+        self._model_loop = asyncio.get_running_loop()
+        self._model_used_at = time.monotonic()
+        self._remember(Message("assistant", answer))
         reply, calls = parse_reply(answer)
         lang = language or languages.normalize(self.language) or languages.guess(said)
-        return Heard(said, lang, reply, calls)
+        if self.bridge and reply:
+            if pending is not None and reply == early:
+                reply = await pending
+            else:
+                reply = await asyncio.to_thread(self.bridge.text, reply)
+        return Heard(said, lang, reply, calls, first_token_at=first_token_at)
 
     async def say(self, text: str):
         from ..llm.base import Message
 
-        self.history.append(Message("user", text))
+        self._remember(Message("user", text))
         return await self._ask(text)
 
-    async def hear(self, pcm: bytes, rate: int = RATE):
-        from .session import Heard
+    async def hear_foreground(self, pcm: bytes, rate: int = RATE):
+        return await self.hear(pcm, rate, foreground=True)
 
+    async def hear(self, pcm: bytes, rate: int = RATE, foreground=False):
         heard = await self.stt.stream(pcm, rate, on_partial=self.on_partial)
         self.seconds += seconds(pcm, rate)
+        return await self._transcribed(heard, foreground)
+
+    async def hear_stream(self, blocks):
+        # Open TLS on the same event loop as the model request, while
+        # listening. A client opened on the recorder thread can't be reused.
+        warm = getattr(self.model, "warm", None)
+        loop = asyncio.get_running_loop()
+        needs_warm = self._model_loop is not loop or time.monotonic() - self._model_used_at >= self.warm_interval
+        job = asyncio.create_task(warm()) if needs_warm and asyncio.iscoroutinefunction(warm) else None
+        try:
+            heard = await self.stt.realtime(blocks, on_partial=self.on_partial)
+        finally:
+            if job:
+                if not job.done():
+                    job.cancel()
+                result, = await asyncio.gather(job, return_exceptions=True)
+                if not isinstance(result, BaseException):
+                    self._model_loop = loop
+                    self._model_used_at = time.monotonic()
+        self.seconds += blocks.sent / (RATE * 2)
+        return await self._transcribed(heard, foreground=True)
+
+    async def _transcribed(self, heard, foreground=False):
+        from .session import Heard, is_stop
+
         if not heard.text:  # nothing understood: nothing for the model
             return Heard("", heard.language or self.language, "")
         from ..llm.base import Message
 
-        self.history.append(Message("user", heard.text))
-        return await self._ask(heard.text, heard.language)
+        transcript_at = time.perf_counter()
+        if not foreground and is_stop(heard.text):
+            return Heard(heard.text, heard.language or self.language, transcript_at=transcript_at)
+        if foreground:
+            from ..screen.reflex import match
+            if match(heard.text) is not None:
+                # Only the foreground handler knows whether screen input is
+                # enabled and supported. It can still ask the talker on failure.
+                return Heard(heard.text, heard.language or self.language,
+                             transcript_at=transcript_at, deferred=True)
+        self._remember(Message("user", heard.text))
+        result = await self._ask(heard.text, heard.language)
+        result.transcript_at = transcript_at
+        return result
 
     async def results(self, pairs, images=()):
         from ..llm.base import Message
 
         out = [{"tool": c.name, "result": r} for c, r in pairs]
-        self.history.append(Message("user", "[results] " + json.dumps(out, ensure_ascii=False), images=list(images)))
+        self._remember(Message("user", "[results] " + json.dumps(out, ensure_ascii=False), images=list(images)))
         try:
             return await self._ask("")
         finally:
@@ -398,6 +502,9 @@ class SarvamTalker:
 
     async def close(self) -> None:
         self.history = []
+        self._model_loop = None
+        if hasattr(self.stt, "wait_closed"):
+            await self.stt.wait_closed()
 
 
 def lane_ready(cfg, lane: str) -> bool:
@@ -461,9 +568,15 @@ def make_talker(cfg, language: str = "", lane: str | None = None):
         from ..llm import get_model
         from .sarvam_stream import SarvamStreamSTT
 
-        spec = cfg.model_candidates("hi")[0]  # a short task: the vendor's fast model when it has one
+        # An optional cheap first task turn must not replace the conversation model.
+        spec = cfg.model_spec() if getattr(cfg, "task_fast", "") else cfg.model_candidates("hi")[0]
         talker = SarvamTalker(get_model(spec, cfg), SarvamStreamSTT(cfg.api_key("sarvam"), language=language),
                               language=language)
+        if cfg.english_brain and languages.normalize(language) in languages.INDIAN:
+            from .translate import Replies
+
+            talker.stt.mode = "translate"
+            talker.bridge = Replies(languages.normalize(language), cfg)
         camera = camera and not blind(talker.model)
     talker.camera = camera
     if hasattr(talker, "own_voice"):  # its own voice, or flitli's text-to-speech (#168)
