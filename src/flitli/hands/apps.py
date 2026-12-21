@@ -119,15 +119,39 @@ CATALOG: tuple[AppCLI, ...] = (
         aliases=("obs-cmd", "obs-cli", "obsws"),
     ),
     AppCLI(
-        "msoffice", "Microsoft Office (Word/Excel/PowerPoint): open files or automate via PowerShell COM (New-Object -ComObject Word.Application)",
-        '/t "C:/Users/me/Documents/report.docx"', ("winword", "excel", "powerpnt"),
+        "msoffice", "Microsoft Word: open documents or automate with the Word.Application COM object",
+        '"C:/Users/me/Documents/report.docx"', ("winword",),
         windows=(
             rf"{PF}\Microsoft Office\root\Office*\WINWORD.EXE",
             rf"{PF86}\Microsoft Office\root\Office*\WINWORD.EXE",
             rf"{PF}\Microsoft Office\Office*\WINWORD.EXE",
         ),
         mac=("/Applications/Microsoft Word.app/Contents/MacOS/Microsoft Word",),
-        aliases=("microsoft-office", "word", "excel", "powerpoint", "winword", "powerpnt"),
+        aliases=("microsoft-office", "word", "winword"),
+    ),
+    AppCLI(
+        "excel", "Microsoft Excel: open spreadsheets or launch Excel; automate with the Excel.Application COM object",
+        '"C:/Users/me/Documents/report.xlsx"', ("excel",),
+        windows=(
+            rf"{PF}\Microsoft Office\root\Office*\EXCEL.EXE",
+            rf"{PF86}\Microsoft Office\root\Office*\EXCEL.EXE",
+            rf"{PF}\Microsoft Office\Office*\EXCEL.EXE",
+            rf"{PF86}\Microsoft Office\Office*\EXCEL.EXE",
+        ),
+        mac=("/Applications/Microsoft Excel.app/Contents/MacOS/Microsoft Excel",),
+        aliases=("microsoft-excel",),
+    ),
+    AppCLI(
+        "powerpoint", "Microsoft PowerPoint: open presentations",
+        '"C:/Users/me/Documents/slides.pptx"', ("powerpnt",),
+        windows=(
+            rf"{PF}\Microsoft Office\root\Office*\POWERPNT.EXE",
+            rf"{PF86}\Microsoft Office\root\Office*\POWERPNT.EXE",
+            rf"{PF}\Microsoft Office\Office*\POWERPNT.EXE",
+            rf"{PF86}\Microsoft Office\Office*\POWERPNT.EXE",
+        ),
+        mac=("/Applications/Microsoft PowerPoint.app/Contents/MacOS/Microsoft PowerPoint",),
+        aliases=("powerpnt",),
     ),
     AppCLI(
         "tally", "TallyPrime accounting: launch company data or integrate XML/HTTP vouchers on port 9000",
@@ -330,6 +354,12 @@ def run(name: str, args: list[str], cwd: str | None = None, timeout_s: float = 3
     if path.lower().endswith((".cmd", ".bat")):
         argv = ["cmd", "/c", *argv]
     try:
+        if app.name in {"msoffice", "excel", "powerpoint"}:
+            # Desktop Office apps remain open after launching. Waiting for
+            # their exit would block the task and could time out on success.
+            subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return ShellResult(line, 0, f"Started {app.name}")
         proc = subprocess.run(
             argv, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=timeout_s, stdin=subprocess.DEVNULL,

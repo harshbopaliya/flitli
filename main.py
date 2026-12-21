@@ -12,13 +12,11 @@ ROOT = Path(__file__).resolve().parent
 def live_args(args):
     """Apply launcher defaults while leaving the normal Flitli CLI unchanged."""
     flags = {arg.partition("=")[0] for arg in args}
-    defaults = ["live", "--provider", "sarvam:sarvam-105b", "--speed", "fast"]
+    defaults = ["live", "--provider", "openai:gpt-6-luna", "--speed", "fast"]
     if not flags.intersection({"--talker", "--voice-layer", "--stt"}):
         defaults.extend(["--voice-layer", "sarvam", "--talker", "sarvam"])
     if not flags.intersection({"--stt", "--no-lanes"}):
         defaults.append("--stream-input")
-    if not flags.intersection({"--screen", "--no-screen"}):
-        defaults.append("--controls-only")
     return [*defaults, *args]
 
 
