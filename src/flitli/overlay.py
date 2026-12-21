@@ -177,6 +177,7 @@ class Overlay:  # pragma: no cover - a window
         self.menu.add_checkbutton(label="Mute microphone", variable=self.mute_var, command=self._mute_input)
         self.mute_dot = self.canvas.create_oval(SIZE-22, 5, SIZE-6, 21, fill="#FC5068",
                                                 outline="white", width=2, state="hidden")
+        self.menu.add_command(label="Annotate screen…", command=self._annotate)
         self.menu.add_command(label="Clear diagram", command=lambda: self.diagram.hide())
         self.menu.add_command(label="Clear writing and highlights", command=self._clear_marks)
         self.listen_var = tk.BooleanVar(value=self.always_listen)
@@ -197,6 +198,7 @@ class Overlay:  # pragma: no cover - a window
         from .ui.notes import Note
         self.note = Note(self.root, not self._show_in_recordings)
         self.guide = None
+        self.annotation = None
         self.draft = ""
         self.bar_position = None
         self.compact = None
@@ -236,6 +238,17 @@ class Overlay:  # pragma: no cover - a window
         if not self.always_listen and hasattr(self.live, "correct_text"):
             self.root.after_idle(self._type)
         self.root.after(TICK_MS, self._tick)
+
+    def _annotate(self) -> None:
+        try:
+            if self.annotation is None:
+                from .ui.annotations import AnnotationBoard
+                self.annotation = AnnotationBoard(self.root, not self._show_in_recordings)
+            self.annotation.show()
+        except Exception as exc:
+            print(f"flitli: annotations unavailable: {exc}", file=sys.stderr)
+            if self.annotation is not None:
+                self.annotation.close()
 
     # ------------------------------------------------------------ the on-screen stage
     def _ui(self, fn, *args) -> None:
@@ -339,7 +352,8 @@ class Overlay:  # pragma: no cover - a window
         try:
             if hidden:
                 self._stage_shown_before = self.stage is not None and self.stage.visible
-                panels = (self.note.win, self.diagram.win, self.entry_win)
+                panels = (self.note.win, self.diagram.win, self.entry_win,
+                          self.annotation.win if self.annotation else None)
                 self._restore_panels = [win for win in panels if win and win.winfo_viewable()]
                 for win in self._restore_panels:
                     win.withdraw()
