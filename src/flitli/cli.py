@@ -402,6 +402,40 @@ def cmd_audit(args) -> int:
     return 0
 
 
+def cmd_screen(args) -> int:
+    """The front window as the JSON the models read; --watch prints each change."""
+    if sys.platform != "win32":
+        print("The live screen JSON works on Windows.")
+        return 1
+    from .screen.elements import Reader
+    from .screen.screen_json import LiveScreen, encode, win_events
+
+    def show(snap, ms: float) -> None:
+        text = encode(snap)
+        print(f"{time.strftime('%H:%M:%S')}  read in {ms:.0f} ms, {len(text)} characters", file=sys.stderr, flush=True)
+        print(text, flush=True)
+
+    if not args.watch and args.wait:
+        print(f"Reading the front window in {args.wait:g} s. Switch to it now.", file=sys.stderr, flush=True)
+        time.sleep(args.wait)
+    live = LiveScreen(Reader, events=win_events, on_change=show if args.watch else None).start()
+    try:
+        if args.watch:
+            while live.alive:
+                time.sleep(0.5)
+            return 1
+        snap, _ = live.read()
+        if snap is None:
+            print("The front window gives no list of its controls.", file=sys.stderr)
+            return 1
+        show(snap, live.read_ms)
+        return 0
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        live.close()
+
+
 def cmd_report(args) -> int:
     """What the last requests took: time, tokens and rupees, stage by stage."""
     from . import report
@@ -756,6 +790,11 @@ def build_parser() -> argparse.ArgumentParser:
     aud.add_argument("--undo", action="store_true", help="reverse the reversible steps, newest first, and say what stayed")
     aud.add_argument("--config")
     aud.set_defaults(func=cmd_audit)
+
+    scr = sub.add_parser("screen", help="show the front window as the JSON the models read (Windows)")
+    scr.add_argument("--watch", action="store_true", help="keep printing it whenever the screen changes")
+    scr.add_argument("--wait", type=float, default=3, help="seconds to switch to the window you want (default 3)")
+    scr.set_defaults(func=cmd_screen)
 
     rep = sub.add_parser("report", help="what the last requests took: time, tokens and rupees")
     rep.add_argument("--last", type=int, default=10, help="how many requests (default 10)")

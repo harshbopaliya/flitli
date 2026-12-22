@@ -242,6 +242,7 @@ class Live:
         self.language = languages.normalize(cfg.language)
         # read while the person talks, to have it ready: by default the front window's controls
         self.prefetch = prefetch or (self._read_screen if screen and sys.platform == "win32" else None)
+        self._screen_json = None  # screen_json.LiveScreen, from warm_start on
         self._early: Early | None = None
         self._model = None  # warmed up while the person talked
         self._warming: threading.Thread | None = None
@@ -425,8 +426,19 @@ class Live:
             from .screen import open_app
 
             self._quietly(open_app.warm_up)
+            self._quietly(self._keep_screen_json)
 
         return self._start_warm(warm)
+
+    def _keep_screen_json(self) -> None:
+        """Start the screen's JSON (screen_json.py): from now on it is kept up
+        to date in the background, so a screen task reads it at once."""
+        if sys.platform != "win32" or (self._screen_json is not None and self._screen_json.alive):
+            return
+        from .screen.elements import Reader
+        from .screen.screen_json import LiveScreen, win_events
+
+        self._screen_json = LiveScreen(Reader, events=win_events).start()
 
     def _start_warm(self, fn: Callable[[], None]) -> threading.Thread:
         """Share a model warm-up between app startup and the first speech onset."""
@@ -468,6 +480,8 @@ class Live:
         """Read the front window's controls once, so the libraries are loaded
         and Windows has them cached when the screen agent asks."""
         from .screen import control, reflex  # noqa: F401  (loaded now, not after the person stops)
+        if self._screen_json is not None and self._screen_json.alive:
+            return  # already read, and kept up to date
         from .screen.elements import Reader
 
         Reader().snapshot()
@@ -775,7 +789,7 @@ class Live:
 
         self.post(("state", "thinking", "Looking for the control…", goal))
         if self.screen:
-            gui = make_gui(self.cfg, language, lambda _: False, guide_only=True,
+            gui = make_gui(self.cfg, language, lambda _: False, guide_only=True, live_screen=self._screen_json,
                            stopped=self._stopped.is_set, show=lambda e: self.post(("show", e)),
                            hide_overlay=self._hide_overlay if self.cfg.show_in_recordings else None)
             result = gui(goal)
@@ -878,7 +892,7 @@ class Live:
                            stopped=stopped, show=lambda e: self.post(("show", e)),
                            dry_run=self.dry_run, hold=self._hold if not background else (lambda: False),
                            hide_overlay=self._hide_overlay if self.cfg.show_in_recordings else None,
-                           gate=lambda: self.run_state.gate(stopped))
+                           gate=lambda: self.run_state.gate(stopped), live_screen=self._screen_json)
             if lanes is not None:  # one mouse and keyboard: one task's screen step at a time (#131)
                 gui = self._screen.wrap(task_id or "1", gui, stopped)
         hooks = Hooks(confirm=confirm, say=say, log=log, gui=gui, stopped=stopped,

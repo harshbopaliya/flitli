@@ -160,7 +160,7 @@ def test_second_turn_sends_only_the_changes_and_numbers_still_work():
     assert [m.role for m in turn2] == ["system", "user", "assistant", "user"]
     assert json.loads(turn2[2].content)["target"] == 3
     delta = turn2[3].content
-    assert '+ #7 Button "New"' in delta and '~ #5 Button "B5x"' in delta and "- gone: #6" in delta
+    assert '"new":{"button":{"7":"New"}}' in delta and '"changed":{"button":{"5":"B5x"}}' in delta and '"gone":[6]' in delta
     assert '"B1"' not in delta and "click #3" in delta and turn2[3].images == []
     assert len(model.seen[2]) == 6  # still the same running prompt on turn 3
 
@@ -171,7 +171,7 @@ def test_new_window_or_big_change_sends_the_full_list():
                    buttons(["C1", "C2", "C3", "C4", "C5", "C6"], y=300)):
         _, model, _ = run([{"action": "click", "target": 1}, {"action": "done", "summary": "ok"}],
                           Reader(first, second))
-        assert len(model.seen[1]) == 2 and "Controls:\n" in model.seen[1][1].content
+        assert len(model.seen[1]) == 2 and "Screen:\n" in model.seen[1][1].content
 
 
 def test_delta_can_be_turned_off():

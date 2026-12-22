@@ -37,8 +37,11 @@ TYPES = {
 }
 ACTIONABLE = {"Button", "CheckBox", "ComboBox", "Edit", "Link", "ListItem", "MenuItem", "RadioButton",
               "Slider", "TabItem", "TreeItem", "Document", "SplitButton", "HeaderItem", "DataItem"}
-P_RECT, P_FOCUS, P_TYPE, P_NAME, P_ENABLED, P_OFFSCREEN, P_PASSWORD, P_VALUE = (
-    30001, 30008, 30003, 30005, 30010, 30022, 30019, 30045)
+P_RECT, P_FOCUS, P_TYPE, P_NAME, P_ENABLED, P_OFFSCREEN, P_PASSWORD, P_VALUE, P_AUTO_ID = (
+    30001, 30008, 30003, 30005, 30010, 30022, 30019, 30045, 30011)
+FRAME_IDS = {"Minimize", "Maximize", "Restore", "Close", "Minimize-Restore", "Maximize-Restore"}  # never translated
+POPUPS = {"#32768", "ComboLBox", "Xaml_WindowedPopupClass", "Microsoft.UI.Content.PopupWindowSiteBridge",
+          "Net UI Tool Window"}  # open menus and lists: windows of their own, not part of the front window
 
 
 @dataclass
@@ -51,6 +54,7 @@ class Element:
     enabled: bool = True
     value: str = ""
     password: bool = False
+    frame: bool = False  # minimise, maximise or close, on the window's own frame
 
     @property
     def centre(self) -> tuple[int, int]:
@@ -72,6 +76,16 @@ class Snapshot:
     def useful(self) -> bool:
         """Enough named controls to act without a picture."""
         return sum(1 for e in self.items if e.kind in ACTIONABLE and e.name) >= 5
+
+    @property
+    def usable(self) -> bool:
+        """Enough to work from the screen JSON without a picture. A small dialog
+        with one real button is; a page or canvas that lists nothing is not."""
+        named = [e for e in self.items if e.kind in ACTIONABLE and e.name and not e.frame]
+        if sum(e.kind == "MenuItem" for e in named) == 1:  # the frame's own System menu
+            named = [e for e in named if e.kind != "MenuItem"]
+        page = any(e.kind == "Document" for e in self.items)
+        return len(named) >= (5 if page else 1)
 
     def to_text(self, to_picture=None) -> str:
         """One line per element. `to_picture(x, y)` maps screen pixels to the
@@ -216,7 +230,7 @@ def pick(raw: list[dict], most: int = MAX_ITEMS) -> list[Element]:
         value = "" if r.get("password") else clip(r.get("value", ""), 40)
         out.append(Element(i, r["kind"], clip(r.get("name", "")), tuple(int(v) for v in r["box"]),
                            bool(r.get("focused")), r.get("enabled", True) is not False, value,
-                           bool(r.get("password"))))
+                           bool(r.get("password")), bool(r.get("frame"))))
     out.sort(key=lambda e: (e.box[1] // 20, e.box[0]))
     for i, e in enumerate(out, 1):  # numbers follow reading order: top to bottom, left to right
         e.id = i
@@ -240,10 +254,11 @@ class Reader:  # pragma: no cover - needs Windows
         self.uia_mod = comtypes.client.GetModule("UIAutomationCore.dll")
         self.uia = comtypes.client.CreateObject(self.uia_mod.CUIAutomation, interface=self.uia_mod.IUIAutomation)
         cache = self.uia.CreateCacheRequest()
-        for prop in (P_RECT, P_FOCUS, P_TYPE, P_NAME, P_ENABLED, P_OFFSCREEN, P_PASSWORD, P_VALUE):
+        for prop in (P_RECT, P_FOCUS, P_TYPE, P_NAME, P_ENABLED, P_OFFSCREEN, P_PASSWORD, P_VALUE, P_AUTO_ID):
             cache.AddProperty(prop)
         self.cache = cache
         self.condition = self.uia.ControlViewCondition
+        self.walker = self.uia.ControlViewWalker
 
     def snapshot(self, most: int = MAX_ITEMS) -> Snapshot:
         import ctypes
@@ -255,28 +270,82 @@ class Reader:  # pragma: no cover - needs Windows
         title = ctypes.create_unicode_buffer(256)
         ctypes.windll.user32.GetWindowTextW(hwnd, title, 256)
         try:
-            root = self.uia.ElementFromHandle(hwnd)
-            found = root.FindAllBuildCache(4, self.condition, self.cache)  # 4 = descendants
+            raw = self._controls(hwnd)
         except Exception:
             return Snapshot(title.value, [], others)
+        for popup in open_popups(hwnd):  # an open menu or drop-down list
+            try:
+                raw.extend(self._controls(popup))
+            except Exception:
+                continue
+        return Snapshot(clip(title.value, 80), pick(raw, most), others, int(hwnd))
+
+
+    def _controls(self, hwnd: int) -> list[dict]:
+        root = self.uia.ElementFromHandle(hwnd)
+        found = root.FindAllBuildCache(4, self.condition, self.cache)  # 4 = descendants
         raw = []
         for i in range(min(found.Length, 2000)):
             el = found.GetElement(i)
             try:
-                kind = TYPES.get(el.GetCachedPropertyValue(P_TYPE), "")
-                rect = el.GetCachedPropertyValue(P_RECT)  # (left, top, width, height)
-                raw.append({
-                    "kind": kind, "name": el.GetCachedPropertyValue(P_NAME) or "",
-                    "box": tuple(rect) if rect else (0, 0, 0, 0),
-                    "focused": el.GetCachedPropertyValue(P_FOCUS),
-                    "enabled": el.GetCachedPropertyValue(P_ENABLED),
-                    "offscreen": el.GetCachedPropertyValue(P_OFFSCREEN),
-                    "password": el.GetCachedPropertyValue(P_PASSWORD),
-                    "value": el.GetCachedPropertyValue(P_VALUE) or "",
-                })
+                raw.append(self._raw(el))
             except Exception:
                 continue
-        return Snapshot(clip(title.value, 80), pick(raw, most), others, int(hwnd))
+        return raw
+
+    @staticmethod
+    def _raw(el) -> dict:
+        kind = TYPES.get(el.GetCachedPropertyValue(P_TYPE), "")
+        rect = el.GetCachedPropertyValue(P_RECT)  # (left, top, width, height)
+        return {
+            "kind": kind, "name": el.GetCachedPropertyValue(P_NAME) or "",
+            "box": tuple(rect) if rect else (0, 0, 0, 0),
+            "focused": el.GetCachedPropertyValue(P_FOCUS),
+            "enabled": el.GetCachedPropertyValue(P_ENABLED),
+            "offscreen": el.GetCachedPropertyValue(P_OFFSCREEN),
+            "password": el.GetCachedPropertyValue(P_PASSWORD),
+            "value": el.GetCachedPropertyValue(P_VALUE) or "",
+            "frame": kind == "Button" and el.GetCachedPropertyValue(P_AUTO_ID) in FRAME_IDS,
+        }
+
+    def at(self, x: int, y: int, up: int = 6) -> list[Element]:
+        """The control at a place on the screen and those around it, innermost
+        first: a few milliseconds, where a whole window can take a second."""
+        from ctypes import wintypes
+
+        el = self.uia.ElementFromPointBuildCache(wintypes.POINT(int(x), int(y)), self.cache)
+        found = []
+        while el and len(found) < up:
+            found.extend(pick([self._raw(el)], 1))
+            el = self.walker.GetParentElementBuildCache(el, self.cache)
+        return found
+
+
+def open_popups(hwnd: int) -> list[int]:  # pragma: no cover - needs Windows
+    """Open menus and drop-down lists of the program that owns `hwnd`."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+
+    def pid(h) -> int:
+        out = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(wintypes.HWND(h), ctypes.byref(out))
+        return out.value
+
+    mine, found = pid(hwnd), []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(h, _):
+        if user32.IsWindowVisible(h):
+            name = ctypes.create_unicode_buffer(64)
+            user32.GetClassNameW(h, name, 64)
+            if name.value in POPUPS and h != hwnd and pid(h) == mine:
+                found.append(h)
+        return True
+
+    user32.EnumWindows(each, 0)
+    return found
 
 
 def foreground() -> int:

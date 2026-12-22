@@ -36,9 +36,10 @@ from typing import Callable
 from ..llm.base import Message
 from . import control as control_mod
 from .capture import Shot
-from .elements import Numbering, Perception, changes
+from .elements import Numbering, Perception
 from .guard import RiskGuard, combine
 from .redact import DEFAULT_PRIVATE_APPS, is_private_app, match_window_title, password_boxes, redact_shot
+from .screen_json import encode, encode_changes
 from .stream import front_note
 from .watch import changed
 
@@ -60,12 +61,13 @@ STALE_TARGET = "the numbered control changed before input was sent; the proposed
 PROMPT = """You operate a Windows computer for a person who is not technical, using the mouse and
 keyboard like a person. Goal: {goal}
 
-Each turn you get the controls of the front window as a numbered list, for example
-  #12 Button "Save" @(840,64)
-and, when needed, a screenshot of the screen; @ positions are in the screenshot's pixels.
-Prefer the list: name a control by its number with "target". Use x, y only for things the list lacks.
-Later turns may list only what changed (+ new, ~ changed, - gone); every other #number stays as it was.
-If the list does not show what you need, answer {{"action": "look"}} and you get a screenshot next turn.
+Each turn you get the front window as JSON, for example
+  {{"window":"Report - Word","open":["Excel"],"focus":7,"button":{{"12":"Save"}},"edit":{{"7":["Search","hello"]}}}}
+Controls are grouped by kind; each has a number, in reading order, and its name, or [name, current value].
+Name a control by its number with "target".
+Later turns may hold only what changed ("new", "changed", "gone"); every other number stays as it was.
+A screenshot is slow and costly. Only when what you need is a drawing or picture that the JSON cannot hold,
+answer {{"action": "look"}} and you get one next turn; x, y are then its pixels.
 Answer with JSON and nothing else: one step,
   {{"action": "click", "target": 12, "why": "save the file"}}
 or, when you are sure of the next few steps without seeing the screen in between
@@ -74,17 +76,17 @@ or, when you are sure of the next few steps without seeing the screen in between
 Each step runs as soon as you finish writing it. A step marked "(the screen did not change)"
 has an uncertain outcome: check the result before doing any further input, especially risky steps.
 Actions:
-  click / double_click / right_click   "target": N from the list, or x, y in screenshot pixels
-  drag     "from" and "to", each N from the list or [x, y]: press at "from", move, release at "to"
+  click / double_click / right_click   "target": N, or x, y in screenshot pixels
+  drag     "from" and "to", each N or [x, y]: press at "from", move, release at "to"
            (a file into a folder, a slider, reordering items, a clip on a timeline)
   press    hold the left button down at "target" (N or x, y); release lets it go, with an optional
            "target" to move to first. Use these only when one drag can't do it, e.g. a game's held button.
   type     "text": what to type; with "target": N it clicks that field first
-  look     get a screenshot next turn
-  focus    "window": part of a title from "Open windows", to bring that window to the front
+  look     get a screenshot next turn (last resort)
+  focus    "window": part of a title from "open", to bring that window to the front
   open     "app": a program name such as "notepad" or "calc", only when it is not open yet
 Be careful with the person's things, like a thoughtful helper:
-  - If the app is already in "Open windows", focus it; never open a second copy.
+  - If the app is already in "open", focus it; never open a second copy.
   - Opening an app asks the person first; open it once.
   - Never change or delete what is already in an open document. For new text, first make a new
     file or tab (Ctrl+N; in Notepad Ctrl+N opens a new tab) and type there, unless the goal says to edit that document.
@@ -272,6 +274,7 @@ class ScreenAgent:
     settle_s: float = SETTLE_S
     watcher: object = None  # a watch.Watcher: live view, settle and change checks
     reader_factory: Callable | None = None  # () -> elements.Reader, made on the controls thread
+    live_screen: object = None  # a screen_json.LiveScreen kept up to date between tasks; else one reader per task
     delta: bool = DELTA  # same window as last turn: send only the changed controls
     dry_run: bool = False  # plan and highlight steps without moving the mouse or typing
     printer: Callable[[str], None] = print  # where the dry-run plan is printed
@@ -380,7 +383,9 @@ class ScreenAgent:
                 self.model.client = None  # a connection belongs to one event loop
             self._perception = None
             try:
-                if self.reader_factory:  # no control list when it fails: screenshots only
+                if self.live_screen is not None and self.live_screen.alive:  # already up to date
+                    self._perception = self.live_screen.view()
+                elif self.reader_factory:  # no control list when it fails: screenshots only
                     self._perception = Perception(self.reader_factory)
                     self._perception.start()
                 if self.watcher:
@@ -408,7 +413,8 @@ class ScreenAgent:
         problems = 0
         stale_attempts = 0
         self._left_at = None  # where the agent last put the pointer
-        self._want_look = False  # True: send a screenshot next turn (asked for, or a step missed)
+        self._want_look = False  # True: send a screenshot next turn (asked for, or steps keep missing)
+        self._misses = 0  # steps in a row that changed nothing
         self._asked_open: set[str] = set()  # apps the person was already asked about
         self._gen = 0  # steps done; any step means the controls must be read again
         self._numbers = Numbering()  # #numbers that stay the same while the window does
@@ -440,7 +446,7 @@ class ScreenAgent:
             # A picture only when the list is not enough, and never when a private app is in front or controls failed.
             if self.controls_only and (private_match or snap is None):
                 return "Desktop control stopped: private window or accessibility access unavailable."
-            picture = not self.controls_only and (snap is None or not snap.useful or self._want_look) and private_match is None
+            picture = not self.controls_only and (snap is None or not snap.usable or self._want_look) and private_match is None
             self._want_look = False
             boxes = password_boxes(snap) if picture and snap is not None else []
             shot = self._look(picture, boxes)
@@ -621,15 +627,12 @@ class ScreenAgent:
         the same window, only the changed controls and new steps are added to
         the running prompt (its start stays the same, so providers can cache
         it); a new window, a picture, a bad answer or a too-long prompt starts afresh."""
-        def to_picture(x, y):
-            return (x - shot.left) / shot.scale, (y - shot.top) / shot.scale
-
         if hidden_reason:
-            seen = f"Screenshot hidden (private app: {hidden_reason}); use the control list only."
+            seen = f"Screenshot hidden (private app: {hidden_reason}); use the JSON only."
         elif picture:
             seen = f"Screenshot attached ({shot.width}x{shot.height} pixels)."
         else:
-            seen = 'No screenshot this turn; answer {"action": "look"} if you need one.'
+            seen = "No screenshot."
         front, total = where
         if front is not None and total > 1:
             seen += f" The front window is on monitor {front} of {total} (numbered left to right)."
@@ -639,7 +642,7 @@ class ScreenAgent:
                      "screenshot): " + ", ".join(f"monitor {m}" for m, _ in extras) + ", changed since you last saw them.")
         if hidden:
             seen += " Not shown: " + ", ".join(f"monitor {m}" for m in hidden) + " (a private app is open there)."
-        controls = snap.to_text(to_picture) if snap else "(no control list for this window)"
+        controls = encode(snap, unnamed=picture) if snap else "(no control list for this window)"
         from ..instructions import block
 
         template = PROMPT
@@ -655,16 +658,16 @@ class ScreenAgent:
             seen = "Only accessibility labels are available. Do not ask for a screenshot."
             template = template.replace("a Windows computer", f"a {desktop} computer") + (
                 "\nAccessibility only. Use numbered targets, never pixels, look, open or focus. "
-                "Use native shortcuts (cmd on macOS). If the list is insufficient, return fail."
+                "Use native shortcuts (cmd on macOS). If the JSON is insufficient, return fail."
             )
         system = Message("system", template.format(goal=goal, language=self.language, batch=MAX_BATCH)
                          + block(self.instructions))
         convo, told = self._convo, self._told
         self._told = len(self.done_steps)
         if self.delta and convo and before is not None and not picture:
-            diff = changes(before, snap, to_picture)
+            diff = encode_changes(before, snap)
             ran = "\n".join(f"{i}. {s}" for i, s in enumerate(self.done_steps[told:], told + 1)) or "none"
-            text = (f"Controls changed since your last answer (all others and their #numbers are as before):\n{diff}\n\n"
+            text = (f"Changed since your last answer (all else and its numbers are as before):\n{diff}\n\n"
                     f"{seen}\n\nSteps since then:\n{ran}\n\nWhat next?")
             history = "\n".join(f"{i}. {s}" for i, s in enumerate(self.done_steps, 1)) or "none yet"
             fresh = len(system.content) + len(controls) + len(seen) + len(history) + 40
@@ -672,7 +675,7 @@ class ScreenAgent:
                 convo.append(Message("user", text))
                 return list(convo), "delta"
         history = "\n".join(f"{i}. {s}" for i, s in enumerate(self.done_steps, 1)) or "none yet"
-        convo = [system, Message("user", f"Controls:\n{controls}\n\n{seen}\n\nSteps so far:\n{history}\n\nWhat next?",
+        convo = [system, Message("user", f"Screen:\n{controls}\n\n{seen}\n\nSteps so far:\n{history}\n\nWhat next?",
                                  images=([shot.image] + [s.image for _, s in extras]) if picture else [])]
         self._convo = None if picture else convo  # a picture is never carried into later turns
         return list(convo), "full"
@@ -699,8 +702,8 @@ class ScreenAgent:
         if act.target is not None:
             el = snap.find(act.target) if snap else None
             if el is None:
-                self._want_look = True
-                return f"there is no control #{act.target} in the list"
+                self._convo = None  # send the whole window again
+                return f"there is no control #{act.target} in the JSON"
             act.sx, act.sy = el.centre
             act.target_box = el.box
             act.control_label = f"{el.kind} {el.name}".strip()
@@ -711,8 +714,8 @@ class ScreenAgent:
             if act.to_target is not None:
                 el = snap.find(act.to_target) if snap else None
                 if el is None:
-                    self._want_look = True
-                    return f"there is no control #{act.to_target} in the list"
+                    self._convo = None
+                    return f"there is no control #{act.to_target} in the JSON"
                 act.ex, act.ey = el.centre
                 act.to_box = el.box
                 act.to_label = f"{el.kind} {el.name}".strip()
@@ -729,6 +732,11 @@ class ScreenAgent:
         ids = [n for n in (act.target, act.to_target) if n is not None]
         if not ids:
             return True
+        quick = getattr(self._perception, "still_there", None)
+        if quick is not None and snap is not None and snap.hwnd and snap.hwnd == self._perception.window():
+            targets = [snap.find(n) for n in ids]
+            if all(e is not None and e.enabled and quick(e) for e in targets):
+                return True  # looked up in place: no need to read the whole window
         self._gen += 1  # bypass any prior cached or in-flight perception read
         latest, _ = self._read()
         if latest is None or snap is None or latest.hwnd != snap.hwnd or latest.title != snap.title:
@@ -816,7 +824,10 @@ class ScreenAgent:
         note = ""
         if before is not None and act.action != "wait" and changed(before, self._signature()) == 0:
             note = " (the screen did not change)"
-            self._want_look = True  # a miss: show the model the screen next turn
+            self._misses += 1
+            self._want_look = self._want_look or self._misses >= 2  # the JSON is not enough here
+        else:
+            self._misses = 0
         self.done_steps.append(_describe(act) + note)
         self.steps += 1
         if note and verdict.decision == "ask":

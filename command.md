@@ -43,3 +43,19 @@ The launcher uses Sarvam for live speech and OpenAI GPT-6 Luna in fast mode for 
 | Show all live options | `python main.py --help` |
 
 See [voice setup](VOICE.md) for local transcription servers and [desktop requirements](README.md#desktop-controls-and-live-explanations) for macOS and Linux.
+
+## See the screen JSON (Windows)
+
+Flitli keeps the front window as one small JSON in the background, and the model reads that instead of a screenshot. To see it:
+
+```powershell
+flitli screen
+```
+
+This prints it once, after 3 seconds to switch to the window you want. To print it on every change, use:
+
+```powershell
+flitli screen --watch
+```
+
+The output is the text on your screen, so do not share it without reading it.
