@@ -7,6 +7,8 @@ import json
 
 import pytest
 
+from conftest import last_state
+
 from flitli.config import ConfigError, load
 from flitli.hands.agent import GUI_ON, system_prompt
 from flitli.llm.anthropic import Anthropic
@@ -578,7 +580,7 @@ def test_dry_run_plans_reflex_without_running(monkeypatch, tmp_path):
     monkeypatch.setattr(live, "sys", Mock(wraps=sys, platform="win32"))
     lv.work(text="scroll down")
     assert any(e[0] == "show" and e[1].get("kind") == "plan" for e in events)
-    assert events[-1][:2] == ("state", "done") and "Dry run:" in events[-1][2]
+    assert last_state(events)[:2] == ("state", "done") and "Dry run:" in last_state(events)[2]
 
 
 def test_guard_can_only_make_steps_stricter(monkeypatch):

@@ -219,6 +219,8 @@ class Outcome:
     model_calls: int = 0
     act_ms: float = 0.0
     screen_ms: float = 0.0
+    model_name: str = ""
+    models: list | None = None  # llm.tiers.ModelStats per model, when model tiers are on
 
     def recompute_cost(self) -> None:
         """Set cost_inr (sum of known parts) and cost_missing (parts that ran

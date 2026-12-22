@@ -57,3 +57,8 @@ def clean_env(monkeypatch, tmp_path):
     from flitli.voice.gemini_live import forget_handles
 
     forget_handles()  # and Gemini Live's resumption handles (#180)
+
+
+def last_state(events):
+    """The last state the app showed; the request's report comes after it."""
+    return [e for e in events if e[0] == "state"][-1]

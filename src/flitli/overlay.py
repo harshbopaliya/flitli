@@ -163,6 +163,7 @@ class Overlay:  # pragma: no cover - a window
         self.last_esc = 0.0
         self.shortcut_was_down = False
         self.reply_text = ""
+        self.last_reply = ""  # the finished request's reply, shown again with its report
         self.press = (0, 0)
         self.dragged = False
         self.entry_win: tk.Toplevel | None = None
@@ -472,6 +473,7 @@ class Overlay:  # pragma: no cover - a window
             if self.compact:
                 self.compact.hide()
             self._land()
+            self.last_reply = title if kind == "done" else ""
             if kind == "done" and title:
                 self._reply(title)
             elif kind != "idle" and (title or detail):
@@ -950,6 +952,9 @@ class Overlay:  # pragma: no cover - a window
                     elif event[0] == "session":  # the live voice session's status (#48)
                         if self.stage is not None:
                             self._ui(self.caption.set_badge, event[1])
+                    elif event[0] == "report":  # what the request took, under its reply
+                        shown = self.last_reply if self.kind == "done" else ""
+                        self._reply(f"{shown}\n{event[1]}" if shown else event[1])
                     elif event[0] == "run":  # running, paused or stopping (#42)
                         self.run_state = event[1]
                         self._update_pill()

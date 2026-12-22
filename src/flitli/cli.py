@@ -402,6 +402,20 @@ def cmd_audit(args) -> int:
     return 0
 
 
+def cmd_report(args) -> int:
+    """What the last requests took: time, tokens and rupees, stage by stage."""
+    from . import report
+
+    done = report.load(load(args.config).data_dir, args.last)
+    if not done:
+        print("No requests yet. Reports are kept for flitli live.")
+        return 0
+    for r in done:
+        print(time.strftime("%Y-%m-%d %H:%M  ", time.localtime(r.at)) + r.details())
+    print("\n" + report.summary(done))
+    return 0
+
+
 def cmd_search(args) -> int:
     from .hands.filetree import FileTree, parse_find_query
 
@@ -742,6 +756,11 @@ def build_parser() -> argparse.ArgumentParser:
     aud.add_argument("--undo", action="store_true", help="reverse the reversible steps, newest first, and say what stayed")
     aud.add_argument("--config")
     aud.set_defaults(func=cmd_audit)
+
+    rep = sub.add_parser("report", help="what the last requests took: time, tokens and rupees")
+    rep.add_argument("--last", type=int, default=10, help="how many requests (default 10)")
+    rep.add_argument("--config", help="config file (default ~/.config/flitli/config.toml)")
+    rep.set_defaults(func=cmd_report)
 
     search = sub.add_parser("search", help="find local files and folders offline by name")
     search.add_argument("pattern", nargs="?", help='words or a quoted wildcard pattern such as "*.pdf"')

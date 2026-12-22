@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import threading
 
+from conftest import last_state
+
 from flitli.config import load
 from flitli.live import Live, pretty_step
 
@@ -26,7 +28,7 @@ def test_spoken_task_runs_and_reports_each_step(tmp_path, monkeypatch):
     assert kinds(events) == ["hearing", "thinking", "acting", "speaking", "speaking", "done"]
     assert ("state", "speaking", f'Making the file "notes.txt" in {tmp_path}', "") in events  # name and place (#86)
     assert ("state", "acting", "Writing notes.txt", "Desktop par notes.txt banao") in events
-    assert events[-1][2] == "notes.txt bana di"
+    assert last_state(events)[2] == "notes.txt bana di"
     assert (tmp_path / "notes.txt").read_text(encoding="utf-8") == "namaste\n"
 
 
@@ -59,13 +61,13 @@ def test_stop_during_a_question_runs_nothing_more(tmp_path, monkeypatch):
     live.post = post
     live.work(text="a.txt badlo")
     assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "old"
-    assert events[-1][1:3] == ("idle", "Stopped")
+    assert last_state(events)[1:3] == ("idle", "Stopped")
 
 
 def test_nothing_heard_is_a_plain_message(tmp_path, monkeypatch):
     live, events = _live(tmp_path, monkeypatch, ['done "x"'], stt="fake:")
     live.work(pcm=b"\0\0")
-    assert events[-1][1:3] == ("error", "I didn't catch that")
+    assert last_state(events)[1:3] == ("error", "I didn't catch that")
 
 
 def test_pretty_steps_are_plain():
@@ -156,7 +158,7 @@ def test_spoken_task_reuses_warmed_model_and_falls_back(tmp_path, monkeypatch):
         e[:2] == ("state", "acting") and "anthropic:claude-haiku-5-5 failed; switched to gemini:gemini-3.5-flash" in e[2]
         for e in events
     )
-    assert events[-1][:3] == ("state", "done", "spoken fallback ok")
+    assert last_state(events)[:3] == ("state", "done", "spoken fallback ok")
 
     # Spoken task using warmed primary directly succeeds without instantiating another primary model.
     live2 = Live(cfg, events.append, speak=False, screen=False, cwd=str(tmp_path))
@@ -170,4 +172,4 @@ def test_spoken_task_reuses_warmed_model_and_falls_back(tmp_path, monkeypatch):
     live2.work(pcm=b"\0\0" * 1600)
     # Long task reuses warmed anthropic:claude-haiku-5-5; only backup candidate is instantiated lazily by get_task_model
     assert "anthropic:claude-haiku-5-5" not in made
-    assert events[-1][:3] == ("state", "done", "warmed direct ok")
+    assert last_state(events)[:3] == ("state", "done", "warmed direct ok")

@@ -533,13 +533,23 @@ class Live:
         from .voice import usage as voice_usage
 
         voice_usage.reset()  # start the per-task listening/speaking/translating tally
+        tally = voice_usage.read()
         turn = self.turn = Turn(time.perf_counter())
+        words: list[str] = [text or ""]
+        result = ""
         if pcm:
             turn.speech_end = turn.start - mic.trailing_silence(pcm, rate)
             self._floor = noise_floor(pcm, rate)
         post = self.post
 
         def timed(event: tuple) -> None:
+            nonlocal result
+            if event[0] == "heard":
+                words.append(event[1])
+            elif event[0] == "state" and event[1] in ("done", "error", "idle"):
+                result = {"done": "done", "error": "failed", "idle": "stopped"}[event[1]]
+                if len(event) > 3 and event[3] == "nothing heard":
+                    result = "nothing heard"
             if not turn.first and (event[0] in ("show", "point") or event[0] == "state" and event[1] in ACTIONS):
                 turn.first = time.perf_counter()
             post(event)
@@ -582,6 +592,19 @@ class Live:
             turn.end = time.perf_counter()
             if _timing_on():
                 print(turn.line(), file=sys.stderr, flush=True)
+            self._quietly(lambda: self._report(turn, tally, words[-1], result or "stopped"))
+
+    def _report(self, turn: Turn, tally, words: str, result: str) -> None:
+        """Show and keep what this request took, however it ended."""
+        from . import report
+
+        done = report.build(turn, tally, words, result)
+        if result == "nothing heard" and not done.tokens:
+            return  # a noise is not a request
+        self.post(("report", done.line()))
+        if _timing_on():
+            print(f"flitli report: {done.details()}", file=sys.stderr, flush=True)
+        report.save(done, self.cfg.data_dir)
 
     def _post_stopped(self) -> None:
         if not self._pending:  # a barge-in goes on to the next task
@@ -918,6 +941,8 @@ class Live:
             with self._typed_guard:
                 self._typed.clear()
             _finish_loop(loop)
+            agent.outcome.models = getattr(model, "report", None)  # with model tiers: what each one did
+            agent.outcome.model_name = getattr(model, "name", "")
             self._keep_outcome(turn, agent.outcome)  # however it ended
         if lanes is not None:
             self._quietly(lambda: lanes.finished(outcome.summary, outcome.done, task_id))
