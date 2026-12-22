@@ -11,9 +11,9 @@
       "main": "primary", "primary": "primary", "first": "1", "second": "2", "third": "3"
     }
   },
-  "open_polite": {"leading": ["please", "can you", "could you"], "trailing": ["please"], "article": ["the"]},
+  "open_polite": {"leading": ["please", "can you", "could you", "hey", "flitli", "will you", "would you"], "trailing": ["please", "for me", "now"], "article": ["the"]},
   "actions": {
-    "open_app": ["open {app}", "please open {app}", "can you open {app}", "could you open {app}", "can you please open {app}"],
+    "open_app": ["open {app}", "please open {app}", "can you open {app}", "could you open {app}", "can you please open {app}", "launch {app}", "start {app}"],
     "maximize": ["maximize", "maximise", "maximize window", "maximise window", "full screen window",
                  "make window full screen", "make full screen", "make window bigger", "fill screen", "make window fill screen"],
     "minimize": ["minimize", "minimise", "minimize window", "minimise window", "hide window"],

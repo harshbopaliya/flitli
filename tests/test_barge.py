@@ -15,16 +15,16 @@ from flitli.voice import audio, barge, tts, usage
 from flitli.voice.vad import noise_floor
 
 CHUNK = RATE * barge.CHUNK_MS // 1000  # samples per playback chunk
-DELAY = RATE * 60 // 1000  # the echo arrives 60 ms after it is played
 
 
 def converse(reply: list[float], gain: float, noise: list[float], person: list[float] | None = None,
-             at: float = 0.0, after: float = 0.0):
+             at: float = 0.0, after: float = 0.0, lag_ms: int = 60):
     """Play `reply` in chunks while the microphone hears the room, the reply's
     echo (`gain` times what was played, DELAY later) and, from `at` seconds,
     the person. Keeps listening `after` seconds past the end of the reply.
     Returns (BargeIn, samples played, every sample the microphone heard)."""
     now = [0]  # samples of audio time
+    DELAY = RATE * lag_ms // 1000  # the echo arrives this long after it is played
     echo = barge.Echo(clock=lambda: now[0] / RATE)
     stop = threading.Event()
     cut = barge.BargeIn(echo=echo, stop=stop, floor_db=noise_floor(pcm(noise[: RATE // 2])))
@@ -85,6 +85,40 @@ def test_flitlis_own_voice_never_cuts_in():
             cut, played, _heard = converse(reply, gain, room(5.5, -64, seed=40 + seed), after=1.0)
             assert not cut.cut_in, (seed, gain)
             assert played == len(reply)
+
+
+def test_a_slow_speaker_and_microphone_do_not_make_the_reply_cut_itself():
+    """Laptop buffers bring the echo back 300 to 450 ms late, in the pauses between words too."""
+    for lag in (200, 350, 450):
+        for seed in range(3):
+            reply = speech(1.2, -14, seed=60 + seed) + [0.0] * int(0.25 * RATE) + speech(2.5, -14, seed=70 + seed)
+            cut, played, _heard = converse(reply, 0.4, room(6.0, -64, seed=80 + seed), after=1.0, lag_ms=lag)
+            assert not cut.cut_in, (lag, seed)
+            assert played == len(reply)
+
+
+def test_an_echo_hidden_at_first_is_still_the_echo():
+    """Noise suppression hides the echo of the first second, then lets it through 45 dB below the reply."""
+    echo = barge.Echo(clock=lambda: now[0])
+    now, cut = [0.0], barge.BargeIn(echo=echo, floor_db=-88.0)
+    block = RATE * 40 // 1000
+    for i in range(100):
+        now[0] = i * 0.04
+        echo.played(pcm(speech(0.04, -10, seed=i)), RATE)
+        cut.feed(pcm(room(0.04, -88 if i < 30 else -45, seed=200 + i)[:block]))
+    assert not cut.cut_in
+
+
+def test_an_echo_that_slowly_gets_louder_is_still_the_echo():
+    parts = [speech(1.0, -26 + 4 * i, seed=90 + i) for i in range(4)]
+    cut, _played, _heard = converse([v for p in parts for v in p], 0.5, room(6.0, -64, seed=99), after=1.0, lag_ms=350)
+    assert not cut.cut_in
+
+
+def test_the_person_is_still_heard_over_a_slow_speaker():
+    cut, played, _heard = converse(speech(4.0, -16, seed=5), 0.3, room(7.0, -66, seed=7), speech(1.4, -10, seed=6),
+                                   at=1.5, after=2.0, lag_ms=350)
+    assert cut.cut_in and played / RATE < 2.0
 
 
 def test_what_they_said_over_the_reply_is_the_next_task():

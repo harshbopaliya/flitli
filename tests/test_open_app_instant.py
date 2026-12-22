@@ -37,14 +37,17 @@ def test_ambiguity():
 
 
 @pytest.mark.parametrize('said', ['open Excel', 'VS Code kholi sakho', 'Gas Code kholi shaksho',
-    'વીએસ કોડ ખોલી શકો', 'વીએસ કોડ ખોલી આપો', 'वीएस कोड खोल दो', 'Excel khol sakte ho'])
+    'વીએસ કોડ ખોલી શકો', 'વીએસ કોડ ખોલી આપો', 'Tame VS Code kholi sakho cho?', 'VS Code kholo na',
+    'Shu tame mara mate VS Code kholi aapo', 'VS Code khol', 'Shu tame VS Code kholsho?', 'VS Code open karo',
+    'મારા માટે VS Code ઓપન કરી આપો', 'can you open VS Code for me please', 'hey Flitli launch Excel', 'वीएस कोड खोल दो', 'Excel khol sakte ho'])
 def test_phrases(index, said):
     r = reflex.match(said)
     assert r and r.action == 'open_app'
 
 
 @pytest.mark.parametrize('said', ['open report.xlsx in Excel','open Excel and write hello',
-    'Downloads folder kholo','open chrome website','open this Excel','open unknown'])
+    'Downloads folder kholo','open chrome website','open this Excel','open unknown',
+    'Shu VS Code khuli rahyu che?','start a new report','launch the project'])
 def test_tasks(index, said):
     assert reflex.match(said) is None
 

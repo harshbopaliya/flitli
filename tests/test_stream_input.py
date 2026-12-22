@@ -138,7 +138,7 @@ def test_language_endpoints(code, monkeypatch):
 
 def test_stream_endpoints(monkeypatch):
     monkeypatch.delenv("FLITLI_SILENCE_MS", raising=False)
-    assert mic.turn_silence(Config(speed="fast", stream_input=True)) == .5
+    assert mic.turn_silence(Config(speed="fast", stream_input=True)) == .7
     monkeypatch.setenv("FLITLI_SILENCE_MS", "1250")
     assert mic.turn_silence(Config(stream_input=True)) == 1.25
 

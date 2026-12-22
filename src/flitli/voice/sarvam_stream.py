@@ -35,7 +35,7 @@ from .stt import KEEPALIVE, SARVAM_MAX_SECONDS, STTError, SarvamSTT, Transcript
 
 CHUNK = RATE // 10 * 2  # 100 ms of 16-bit audio
 QUIET_S = 0.8  # after the flush, no new transcript for this long: it is final
-WAIT_S = 5.0  # after the flush, no transcript at all for this long: there were no words
+WAIT_S = 2.5  # after the flush, no transcript at all for this long: there were no words
 TOTAL_S = 6.0  # the longest wait for words after the person stops, retry included
 FINAL_S = 3.0  # realtime: the final transcript is due this soon, else the recording is sent again
 REPEAT = "Speech recognition took too long. Please say that again."

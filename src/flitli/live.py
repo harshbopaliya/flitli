@@ -61,6 +61,13 @@ ACTIONS = ("acting", "speaking", "asking", "done")  # states that show a step to
 CANCELLED = (asyncio.CancelledError, concurrent.futures.CancelledError)  # a stop or a quit, never an error
 
 
+def _own_words(heard: str, line: str) -> bool:
+    """True when what the microphone caught is flitli's own line coming back:
+    several words, all of them in it. Fewer may be the person's answer."""
+    said, mine = (re.findall(r"[^\W_]+(?:[\u0900-\u0dff]+[^\W_]*)*", t.casefold()) for t in (heard or "", line or ""))
+    return len(said) >= 4 and set(said) <= set(mine)
+
+
 def _finish_loop(loop: asyncio.AbstractEventLoop) -> None:
     """Close a task's event loop, first ending what a stop left running on it."""
     try:
@@ -256,6 +263,8 @@ class Live:
         self._pending: bytes = b""  # speech over a reply, waiting to become the next task
         self._cut: tuple[str, str] | None = None  # (earlier task, what they heard of its reply)
         self._heard_over: tuple | None = None  # (audio, transcript): speech over a reply, already recognised
+        self._discarded: threading.Event | None = None  # the hush of the lines thrown away last
+        self._unsaid: tuple | None = None  # (rest, language, whole line) of the doer's line that was cut
         self._recognising = False  # checking that a sound over a reply held words
         self._over_line = False  # the audio being heard was caught over a reply
         self._conv_language = ""  # the conversation's language when none was set by hand
@@ -1020,8 +1029,11 @@ class Live:
         """A sound stopped the doer's line. Words are the next task, and stop
         this one unless it is already done; anything else changes nothing."""
         heard = self._recognise(pcm)
-        if heard is None:
+        if heard is None or _own_words(heard.text, self._unsaid[2] if self._unsaid else ""):
             self._cut = None
+            rest, self._unsaid = self._unsaid, None
+            if rest is not None and rest[0] and not self._stopped.is_set():
+                self._finish_line(rest[0], rest[1])
             self.post(("state", "thinking", "Thinking…", ""))
             return
         self._heard_over = (pcm, heard)
@@ -1113,6 +1125,7 @@ class Live:
         """Cut the current talker line and prevent its queued lines from playing."""
         with self._lines_lock:
             self._line_hush.set()
+            self._discarded = self._line_hush  # cut for good: a false alarm must not bring it back
             self._line_hush = threading.Event()
 
     def _play_line(self, fn: Callable[[threading.Event], None], on_skip: Callable[[], None] | None = None) -> None:
@@ -1166,7 +1179,17 @@ class Live:
         hush = self._hush = hush if hush is not None else threading.Event()
         try:
             if self._can_overhear():  # speech over it stops it and is the next request (#178)
-                self._next_turn(self._overheard(lambda echo: tts.say_audio(reply, text, stop=hush, echo=echo), hush))
+                said: list = []
+                pcm = self._overheard(lambda echo: said.append(tts.say_audio(reply, text, stop=hush, echo=echo)), hush)
+                if self._false_alarm(pcm, text, hush):
+                    from .voice.reply_audio import ReplyAudio
+
+                    reply.wait(5.0)  # the rest of it may still be arriving
+                    back = max(0, (said[-1].samples if said and said[-1] else 0) - reply.rate // 2)
+                    rest = ReplyAudio(reply.rate)
+                    rest.add(reply.pcm()[back * 2:])
+                    rest.finish()
+                    tts.say_audio(rest, "", stop=hush)
             else:
                 tts.say_audio(reply, text, stop=hush)
         except Exception:  # the answer is on screen even if it can't be played
@@ -1532,8 +1555,13 @@ class Live:
             if not tts.can_say(language, self.cfg):
                 pass
             elif self._can_overhear():  # speech over it stops it and is the next request (#178)
-                self._next_turn(self._overheard(
-                    lambda echo: tts.say(text, language, self.cfg, stop=hush, echo=echo), hush))
+                said: list = []
+                pcm = self._overheard(
+                    lambda echo: said.append(tts.say(text, language, self.cfg, stop=hush, echo=echo)), hush)
+                if self._false_alarm(pcm, text, hush):
+                    rest = said[-1].rest() if said and said[-1] else ""
+                    if rest:  # not listening over it again: it is said to its end
+                        tts.say(rest, language, self.cfg, stop=hush)
             else:
                 tts.say(text, language, self.cfg, stop=hush)
         except Exception:  # the answer is on screen even if it can't be spoken
@@ -1570,6 +1598,24 @@ class Live:
         self.post(("state", "listening", "", ""))
         ear.join(MAX_SECONDS + 2)  # until they pause
         return cut.audio()
+
+    def _false_alarm(self, pcm: bytes, line: str, hush: threading.Event) -> bool:
+        """After `line` was cut by the sound in `pcm`: words are the next
+        request (False). With no words in it, or only flitli's own, the line
+        goes on: `hush` is cleared and this is True."""
+        if not pcm:
+            return False
+        heard = self._recognise(pcm)
+        if heard is not None and not _own_words(heard.text, line):
+            self._heard_over = (pcm, heard)
+            self._next_turn(pcm)
+            return False
+        with self._lines_lock:  # stopped meanwhile, or its lines thrown away: stay quiet
+            if self._stopped.is_set() or self._discarded is hush:
+                return False
+            hush.clear()
+        self.post(("state", "speaking", line, ""))
+        return True
 
     def _next_turn(self, pcm: bytes) -> None:
         """What the person said over a line: the next request, now if nothing
@@ -1669,6 +1715,19 @@ class Live:
         finally:
             self._hush = None
 
+    def _finish_line(self, text: str, language: str) -> None:
+        """Say the rest of a line that a sound without words had cut, to its end."""
+        from .voice import tts
+
+        self.post(("state", "speaking", text, ""))
+        hush = self._hush = threading.Event()
+        try:
+            tts.say(text, language, self.cfg, stop=hush)
+        except Exception:  # the words are on screen
+            pass
+        finally:
+            self._hush = None
+
     def _speak_over(self, text: str, language: str, task: str, hush: threading.Event) -> bytes:
         """Speak while overhear() feeds the microphone to a BargeIn."""
         from .voice import tts
@@ -1689,6 +1748,7 @@ class Live:
             return b""
         self.post(("state", "listening", "", ""))
         ear.join(MAX_SECONDS + 2)  # until they pause
+        self._unsaid = (spoken.rest() if spoken is not None else "", language, text)
         if task:  # what the model is told with the next task
             self._cut = (task, spoken.heard if spoken is not None else "")
         return cut.audio()
