@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from typing import AsyncIterator
 
@@ -31,8 +32,8 @@ class Anthropic(HTTPModel):
         """Thinking for `self.reasoning`. Claude Sonnet 5.5, Haiku 5.5, Opus 5.5
         and Sonnet 5 think by default when told nothing, so "off" has to be sent:
         Sonnet 5.5 refuses "disabled" and takes "between_tools" (no thinking
-        without tools); Opus 5.5 and Fable can't turn it off, so the least
-        effort is asked. Effort "low" also makes replies shorter and faster.
+        without tools); Sonnet 5.6, Opus 5.5 and 5.6 and Fable can't turn it
+        off, so the least effort is asked. Effort "low" also makes replies shorter and faster.
         Older models that know neither field fall back step by step."""
         level, model = self.reasoning, self.model.lower()
         if level == "default":
@@ -43,7 +44,7 @@ class Anthropic(HTTPModel):
         low = {"output_config": {"effort": "low"}}
         if "sonnet-5-5" in model:
             return [{"thinking": {"type": "between_tools"}, **low}, low, {}]
-        if "opus-5-5" in model or "fable" in model or "mythos" in model:
+        if any(name in model for name in ("sonnet-5-6", "opus-5-5", "opus-5-6", "fable", "mythos")):
             return [low, {}]
         return [{"thinking": {"type": "disabled"}, **low}, {"thinking": {"type": "disabled"}}, low, {}]
 
@@ -89,19 +90,20 @@ class Anthropic(HTTPModel):
 
     async def stream(self, messages: list[Message], max_tokens: int = 1500) -> AsyncIterator[str]:
         url = f"{self.base_url}/messages"
-        async for event in self._stream_reasoning(url, self.headers(), messages, max_tokens):
-            kind = event.get("type")
-            if kind == "content_block_delta":
-                delta = event.get("delta") or {}
-                if delta.get("type") == "text_delta" and delta.get("text"):
-                    yield delta["text"]
-            elif kind == "message_start":
-                usage = (event.get("message") or {}).get("usage") or {}
-                read = usage.get("cache_read_input_tokens") or 0
-                # input_tokens leaves out cached tokens; count them all as input
-                self.usage.input_tokens = (usage.get("input_tokens") or 0) + read + (usage.get("cache_creation_input_tokens") or 0)
-                self.usage.cached_tokens = read
-            elif kind == "message_delta":
-                self.usage.output_tokens = (event.get("usage") or {}).get("output_tokens") or 0
-            elif kind == "error":
-                raise ModelError(str((event.get("error") or {}).get("message", event)))
+        async with contextlib.aclosing(self._stream_reasoning(url, self.headers(), messages, max_tokens)) as events:
+            async for event in events:
+                kind = event.get("type")
+                if kind == "content_block_delta":
+                    delta = event.get("delta") or {}
+                    if delta.get("type") == "text_delta" and delta.get("text"):
+                        yield delta["text"]
+                elif kind == "message_start":
+                    usage = (event.get("message") or {}).get("usage") or {}
+                    read = usage.get("cache_read_input_tokens") or 0
+                    # input_tokens leaves out cached tokens; count them all as input
+                    self.usage.input_tokens = (usage.get("input_tokens") or 0) + read + (usage.get("cache_creation_input_tokens") or 0)
+                    self.usage.cached_tokens = read
+                elif kind == "message_delta":
+                    self.usage.output_tokens = (event.get("usage") or {}).get("output_tokens") or 0
+                elif kind == "error":
+                    raise ModelError(str((event.get("error") or {}).get("message", event)))

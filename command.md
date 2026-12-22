@@ -29,7 +29,7 @@ No activation is needed for `python main.py`. To use the `flitli` CLI directly, 
 
 ## Default behavior
 
-The launcher uses Sarvam for live speech and OpenAI GPT-6 Luna in fast mode for tasks. It streams microphone audio to Sarvam during recording. Hands-free listening is off in a fresh configuration. Desktop tasks can use accessibility labels and screen vision on Windows. Add `--controls-only` to avoid sending screenshots. Cloud calls may incur charges.
+The launcher uses Sarvam for live speech and OpenAI GPT-6 Luna in fast mode for tasks. Its model tiers are capped at the small model; `python main.py --route-max strong` lets a failing task move to stronger ones (see [PHASE4.md](PHASE4.md)). It streams microphone audio to Sarvam during recording. Hands-free listening is off in a fresh configuration. Desktop tasks can use accessibility labels and screen vision on Windows. Add `--controls-only` to avoid sending screenshots. Cloud calls may incur charges.
 
 ## Other ways to launch
 

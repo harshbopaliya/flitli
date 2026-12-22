@@ -13,6 +13,11 @@ def live_args(args):
     """Apply launcher defaults while leaving the normal Flitli CLI unchanged."""
     flags = {arg.partition("=")[0] for arg in args}
     defaults = ["live", "--provider", "openai:gpt-6-luna", "--speed", "fast"]
+    # Model tiers, held at the small model while testing: `--route-max strong` (or medium)
+    # raises the ceiling. A model you chose with --provider is used as it is.
+    defaults.extend(["--route-max", "small"])
+    if "--provider" not in flags:
+        defaults.extend(["--route", "auto"])
     if not flags.intersection({"--talker", "--voice-layer", "--stt"}):
         defaults.extend(["--voice-layer", "sarvam", "--talker", "sarvam"])
     if not flags.intersection({"--stt", "--no-lanes"}):

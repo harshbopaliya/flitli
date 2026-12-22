@@ -6,6 +6,7 @@ Bedrock's OpenAI endpoint, and local servers such as Ollama and LM Studio."""
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import re
 from typing import AsyncIterator
@@ -208,9 +209,11 @@ class OpenAIChat(HTTPModel):
         for attempt in range(1, tries + 1):
             started = False
             try:
-                async for text in visible_content(self._stream_once(messages, max_tokens)):
-                    started = True
-                    yield text
+                async with contextlib.aclosing(self._stream_once(messages, max_tokens)) as raw:
+                    async with contextlib.aclosing(visible_content(raw)) as texts:
+                        async for text in texts:
+                            started = True
+                            yield text
                 return
             except ModelError as exc:
                 if started or attempt == tries or not learn(self._learn_key(), str(exc)):
@@ -220,22 +223,23 @@ class OpenAIChat(HTTPModel):
         if not self.base_url:
             raise ModelError(f"no URL for {self.vendor}: set FLITLI_{self.vendor.upper()}_BASE_URL")
         url = f"{self.base_url}/chat/completions"
-        async for event in self._stream_reasoning(url, self.headers(), messages, max_tokens):
-            if "error" in event:
-                err = event["error"]
-                raise ModelError(str(err.get("message", err)) if isinstance(err, dict) else str(err))
-            for choice in (event.get("choices") or [])[:1]:
-                text = (choice.get("delta") or choice.get("message") or {}).get("content")
-                if isinstance(text, list):
-                    text = "".join(part["text"] for part in text if isinstance(part, dict)
-                                   and part.get("type") in ("text", "output_text")
-                                   and isinstance(part.get("text"), str))
-                if text and not isinstance(text, str):
-                    raise ModelError("Unexpected chat completion content")
-                if text:
-                    yield text
-            usage = event.get("usage")
-            if usage:
-                self.usage.input_tokens = usage.get("prompt_tokens") or 0
-                self.usage.output_tokens = usage.get("completion_tokens") or 0
-                self.usage.cached_tokens = (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+        async with contextlib.aclosing(self._stream_reasoning(url, self.headers(), messages, max_tokens)) as events:
+            async for event in events:
+                if "error" in event:
+                    err = event["error"]
+                    raise ModelError(str(err.get("message", err)) if isinstance(err, dict) else str(err))
+                for choice in (event.get("choices") or [])[:1]:
+                    text = (choice.get("delta") or choice.get("message") or {}).get("content")
+                    if isinstance(text, list):
+                        text = "".join(part["text"] for part in text if isinstance(part, dict)
+                                       and part.get("type") in ("text", "output_text")
+                                       and isinstance(part.get("text"), str))
+                    if text and not isinstance(text, str):
+                        raise ModelError("Unexpected chat completion content")
+                    if text:
+                        yield text
+                usage = event.get("usage")
+                if usage:
+                    self.usage.input_tokens = usage.get("prompt_tokens") or 0
+                    self.usage.output_tokens = usage.get("completion_tokens") or 0
+                    self.usage.cached_tokens = (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0

@@ -15,6 +15,7 @@ The project comes from GOOGLE_CLOUD_PROJECT, the service-account file, else
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -144,9 +145,10 @@ class Vertex(OpenAIChat):
         for attempt in (1, 2):
             started = False
             try:
-                async for text in super().stream(messages, max_tokens):
-                    started = True
-                    yield text
+                async with contextlib.aclosing(super().stream(messages, max_tokens)) as texts:
+                    async for text in texts:
+                        started = True
+                        yield text
                 return
             except ModelError as exc:  # a token that expired early: sign in again once
                 if started or attempt == 2 or "HTTP 401" not in str(exc) or os.environ.get("VERTEX_ACCESS_TOKEN"):

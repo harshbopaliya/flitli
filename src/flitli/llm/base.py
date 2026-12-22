@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import difflib
 import importlib.util
 import json
@@ -113,9 +114,10 @@ async def sse_events(client: httpx.AsyncClient, url: str, headers: dict, payload
     for attempt in range(1, ATTEMPTS + 1):
         started = False
         try:
-            async for event in _sse_once(client, url, headers, payload):
-                started = True
-                yield event
+            async with contextlib.aclosing(_sse_once(client, url, headers, payload)) as events:
+                async for event in events:
+                    started = True
+                    yield event
             return
         except _Retryable as exc:
             if attempt == ATTEMPTS:
@@ -152,20 +154,41 @@ async def _sse_once(client: httpx.AsyncClient, url: str, headers: dict, payload:
                     raise ModelError("Expected a model response object")
                 yield event
                 return
-        async for line in resp.aiter_lines():
-            if not line.startswith("data:"):
-                continue
-            data = line[5:].strip()
-            if not data:
-                continue
-            if data == "[DONE]":
-                return
-            try:
-                event = json.loads(data)
-            except ValueError:
-                continue
-            if isinstance(event, dict):
-                yield event
+        async with closing_reader(resp.aiter_lines()) as lines:
+            async for line in lines:
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if not data:
+                    continue
+                if data == "[DONE]":
+                    return
+                try:
+                    event = json.loads(data)
+                except ValueError:
+                    continue
+                if isinstance(event, dict):
+                    yield event
+
+
+@contextlib.asynccontextmanager
+async def closing_reader(reader):
+    """Close an httpx body reader (aiter_lines, aiter_bytes) when done with it,
+    also when the reply is stopped early.
+
+    httpx's readers wrap one another and closing the outer one only leaves the
+    next for the garbage collector, which closes it in a new task, one layer at
+    a time. If the event loop ends first: "coroutine method 'aclose' of
+    'Response.aiter_bytes' was never awaited". So let those tasks run now."""
+    try:
+        yield reader
+    finally:
+        await reader.aclose()
+        for _ in range(READER_LAYERS):
+            await asyncio.sleep(0)
+
+
+READER_LAYERS = 24  # loop passes, two per layer: more than httpx and httpcore stack up
 
 
 # One client per event loop, shared by every adapter: a connection belongs to
@@ -321,9 +344,11 @@ class HTTPModel:
         while True:
             started = False
             try:
-                async for event in self._stream_sse(url, headers, self.payload(messages, max_tokens, index)):  # type: ignore[attr-defined]
-                    started = True
-                    yield event
+                async with contextlib.aclosing(
+                        self._stream_sse(url, headers, self.payload(messages, max_tokens, index))) as events:  # type: ignore[attr-defined]
+                    async for event in events:
+                        started = True
+                        yield event
                 _accepted_step[self._reasoning_key()] = index
                 return
             except ModelError as exc:
@@ -334,8 +359,9 @@ class HTTPModel:
     async def _stream_sse(self, url: str, headers: dict[str, str], payload: dict) -> AsyncIterator[dict]:
         """Stream SSE events and enrich HTTP 403 errors with closest available models."""
         try:
-            async for event in sse_events(self.http(), url, headers, payload):
-                yield event
+            async with contextlib.aclosing(sse_events(self.http(), url, headers, payload)) as events:
+                async for event in events:
+                    yield event
         except ModelError as exc:
             if "HTTP 403" in str(exc):
                 try:

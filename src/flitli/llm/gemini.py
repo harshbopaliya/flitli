@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import AsyncIterator
 
+import contextlib
 import re
 
 from .base import HTTPModel, Message, ModelError, b64, image_mime
@@ -76,15 +77,16 @@ class Gemini(HTTPModel):
     async def stream(self, messages: list[Message], max_tokens: int = 1500) -> AsyncIterator[str]:
         model = self.model.removeprefix("models/")
         url = f"{self.base_url}/models/{model}:streamGenerateContent?alt=sse"
-        async for event in self._stream_reasoning(url, self.headers(), messages, max_tokens):
-            if "error" in event:
-                raise ModelError(str(event["error"].get("message", event["error"])))
-            for cand in event.get("candidates") or []:
-                for part in (cand.get("content") or {}).get("parts") or []:
-                    if part.get("text") and not part.get("thought"):
-                        yield part["text"]
-            meta = event.get("usageMetadata")
-            if meta:
-                self.usage.input_tokens = meta.get("promptTokenCount") or 0
-                self.usage.output_tokens = meta.get("candidatesTokenCount") or 0
-                self.usage.cached_tokens = meta.get("cachedContentTokenCount") or 0  # implicit caching
+        async with contextlib.aclosing(self._stream_reasoning(url, self.headers(), messages, max_tokens)) as events:
+            async for event in events:
+                if "error" in event:
+                    raise ModelError(str(event["error"].get("message", event["error"])))
+                for cand in event.get("candidates") or []:
+                    for part in (cand.get("content") or {}).get("parts") or []:
+                        if part.get("text") and not part.get("thought"):
+                            yield part["text"]
+                meta = event.get("usageMetadata")
+                if meta:
+                    self.usage.input_tokens = meta.get("promptTokenCount") or 0
+                    self.usage.output_tokens = meta.get("candidatesTokenCount") or 0
+                    self.usage.cached_tokens = meta.get("cachedContentTokenCount") or 0  # implicit caching

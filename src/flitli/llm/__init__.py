@@ -16,10 +16,12 @@ from .openai_chat import OpenAIChat
 from .pricing import cost_inr, format_inr, lookup_price
 from .router import FallbackModel, Router
 from .sarvam import Sarvam
+from .tiers import ModelStats, TieredModel, starting_tier
 from .vertex import Vertex
 
 __all__ = [
-    "REASONING_LEVELS", "ChatModel", "FallbackModel", "Message", "ModelError", "Router", "Usage", "reset_reasoning_cache",
+    "REASONING_LEVELS", "ChatModel", "FallbackModel", "Message", "ModelError", "ModelStats", "Router", "TieredModel",
+    "Usage", "reset_reasoning_cache", "starting_tier",
     "closest_model", "cost_inr", "format_inr", "get_model", "get_task_model",
     "list_configured_models", "lookup_price",
 ]
@@ -93,8 +95,10 @@ def get_task_model(
     warmed: ChatModel | None = None,
 ) -> ChatModel:
     """Pick the best model for `task` from configured BRAIN_ORDER vendors with fallback,
-    reusing an already-warmed instance when its spec matches a candidate."""
-    specs = config.model_candidates(task)
+    reusing an already-warmed instance when its spec matches a candidate.
+    With route = "auto": the tiered model instead (llm/tiers.py)."""
+    steps = config.route_specs() if config.route else []
+    specs = [spec for _, spec in steps] or config.model_candidates(task)
     models: list[ChatModel] = []
     w_vendor, w_model = split_spec(getattr(warmed, "name", "")) if warmed is not None else ("", "")
     for spec in specs:
@@ -106,6 +110,8 @@ def get_task_model(
             warmed = None
         else:
             models.append(get_model(spec, config) if client is None else get_model(spec, config, client=client))
+    if steps:
+        return TieredModel(models, [tier for tier, _ in steps], task=task, on_fallback=on_fallback)
     if len(models) == 1:
         return models[0]
     return FallbackModel(models, on_fallback=on_fallback, first_task=task if config.task_fast else None)

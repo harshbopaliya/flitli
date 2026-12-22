@@ -33,6 +33,8 @@ class ModelPrice:
 
 PRICES: dict[str, ModelPrice] = {
     # OpenAI — Checked 2026-12-18 from https://openai.com/api/pricing/
+    # gpt-6.3-astra checked 2026-12-22 from https://developers.openai.com/api/docs/pricing
+    "gpt-6.3-astra": ModelPrice(8.00, 40.00, 0.40),
     "gpt-6.1-terra": ModelPrice(1.00, 5.00, 0.05),
     "gpt-6.1-sol": ModelPrice(2.00, 10.00, 0.10),
     "gpt-6-luna": ModelPrice(0.10, 0.50, 0.01),
@@ -44,6 +46,9 @@ PRICES: dict[str, ModelPrice] = {
     "o3-mini": ModelPrice(1.10, 4.40, 0.55),
     "o4-mini": ModelPrice(1.10, 4.40, 0.275),
     # Anthropic Claude — Checked 2026-12-18 from https://www.anthropic.com/pricing
+    # 5.6 checked 2026-12-22 from https://platform.claude.com/docs/en/about-claude/pricing
+    "claude-opus-5-6": ModelPrice(4.00, 20.00, 0.20),
+    "claude-sonnet-5-6": ModelPrice(2.00, 10.00, 0.10),
     "claude-opus-5-5": ModelPrice(4.00, 20.00, 0.20),
     "claude-sonnet-5-5": ModelPrice(2.00, 10.00, 0.10),
     "claude-haiku-5-5": ModelPrice(0.10, 0.50, 0.01),

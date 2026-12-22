@@ -11,6 +11,7 @@ ConverseStream, so the first words arrive as soon as the model writes them.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from typing import AsyncIterator
 from urllib.parse import quote
@@ -18,7 +19,8 @@ from urllib.parse import quote
 import httpx
 
 from . import aws
-from .base import ATTEMPTS, RETRY_STATUS, TIMEOUT, HTTPModel, Message, ModelError, b64, error_message, image_mime, retry_delay
+from .base import (ATTEMPTS, RETRY_STATUS, TIMEOUT, HTTPModel, Message, ModelError, b64, closing_reader,
+                   error_message, image_mime, retry_delay)
 
 FORMATS = {"image/png": "png", "image/jpeg": "jpeg", "image/gif": "gif", "image/webp": "webp"}
 RETRY_EXCEPTIONS = ("throttlingException", "serviceUnavailableException", "internalServerException",
@@ -115,18 +117,19 @@ class Bedrock(HTTPModel):
                         retry = (message, resp.headers.get("retry-after"))
                     else:
                         stream = aws.EventStream()
-                        async for chunk in resp.aiter_bytes():
-                            for event in stream.feed(chunk):
-                                if event["kind"] != "event":
-                                    message = str(event["body"].get("message") or event["type"])
-                                    if started or event["type"] not in RETRY_EXCEPTIONS or attempt == ATTEMPTS:
-                                        raise ModelError(f"{event['type']}: {message}")
-                                    retry = (message, None)
+                        async with closing_reader(resp.aiter_bytes()) as chunks:
+                            async for chunk in chunks:
+                                for event in stream.feed(chunk):
+                                    if event["kind"] != "event":
+                                        message = str(event["body"].get("message") or event["type"])
+                                        if started or event["type"] not in RETRY_EXCEPTIONS or attempt == ATTEMPTS:
+                                            raise ModelError(f"{event['type']}: {message}")
+                                        retry = (message, None)
+                                        break
+                                    started = True
+                                    yield event
+                                if retry:
                                     break
-                                started = True
-                                yield event
-                            if retry:
-                                break
                         if not retry:
                             return
             except httpx.TransportError as exc:
@@ -143,19 +146,20 @@ class Bedrock(HTTPModel):
         while True:
             started = False
             try:
-                async for event in self._events(self.payload(messages, max_tokens, index)):
-                    started = True
-                    body = event["body"]
-                    if event["type"] == "contentBlockDelta":
-                        text = (body.get("delta") or {}).get("text")
-                        if text:
-                            yield text
-                    elif event["type"] == "metadata":
-                        usage = body.get("usage") or {}
-                        read = usage.get("cacheReadInputTokens") or 0
-                        self.usage.input_tokens = (usage.get("inputTokens") or 0) + read + (usage.get("cacheWriteInputTokens") or 0)
-                        self.usage.output_tokens = usage.get("outputTokens") or 0
-                        self.usage.cached_tokens = read
+                async with contextlib.aclosing(self._events(self.payload(messages, max_tokens, index))) as events:
+                    async for event in events:
+                        started = True
+                        body = event["body"]
+                        if event["type"] == "contentBlockDelta":
+                            text = (body.get("delta") or {}).get("text")
+                            if text:
+                                yield text
+                        elif event["type"] == "metadata":
+                            usage = body.get("usage") or {}
+                            read = usage.get("cacheReadInputTokens") or 0
+                            self.usage.input_tokens = (usage.get("inputTokens") or 0) + read + (usage.get("cacheWriteInputTokens") or 0)
+                            self.usage.output_tokens = usage.get("outputTokens") or 0
+                            self.usage.cached_tokens = read
                 _accepted_step[self._reasoning_key()] = index
                 return
             except ModelError as exc:
