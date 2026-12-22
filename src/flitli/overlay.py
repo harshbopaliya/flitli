@@ -57,6 +57,8 @@ SPINNING = ("hearing", "thinking", "acting")
 FLASH_S = 2.5  # how long the done / error ring stays
 TICK_MS = 40
 FAST_MS = 16  # the animation loop, while the stage is visible
+AFTER_SPEECH_S = 1.5  # the reply stays this long after its last word
+COST_S = 6.0  # how long the time, tokens and cost stay in the corner
 HEARD_S = 3.0  # how long "You said ..." stays
 ORANGE = "#f07c00"
 WORKING = ("hearing", "thinking", "acting", "speaking", "asking")  # the arrow stays on screen
@@ -163,7 +165,8 @@ class Overlay:  # pragma: no cover - a window
         self.last_esc = 0.0
         self.shortcut_was_down = False
         self.reply_text = ""
-        self.last_reply = ""  # the finished request's reply, shown again with its report
+        self.reply_until = 0.0  # when to hide the reply; never while it is being spoken
+        self.cost_until = 0.0
         self.press = (0, 0)
         self.dragged = False
         self.entry_win: tk.Toplevel | None = None
@@ -275,7 +278,7 @@ class Overlay:  # pragma: no cover - a window
 
     def _fast(self) -> None:
         if self.stage is None or not self.stage.visible or (
-                self.guide and self.kind == "idle" and not self.caption_until and not self.pointer.busy):
+                self.guide and self.kind == "idle" and not self.caption_until and not self.reply_until and not self.pointer.busy):
             self.fast_on = False
             return
         now = time.monotonic()
@@ -333,7 +336,8 @@ class Overlay:  # pragma: no cover - a window
         """Hide the stage once nothing is moving, showing or glowing."""
         if self.stage is None or not self.stage.visible:
             return
-        if self.kind in ("idle", "done", "error") and not self.caption_until and not self.pointer.busy and not self.guide:
+        if self.kind in ("idle", "done", "error") and not self.caption_until and not self.reply_until \
+                and not self.cost_until and not self.pointer.busy and not self.guide:
             self._ui(self.caption.hide)
             self._ui(self.glow.set_mode, "off")
             self._ui(self.stage.hide)
@@ -473,7 +477,6 @@ class Overlay:  # pragma: no cover - a window
             if self.compact:
                 self.compact.hide()
             self._land()
-            self.last_reply = title if kind == "done" else ""
             if kind == "done" and title:
                 self._reply(title)
             elif kind != "idle" and (title or detail):
@@ -502,7 +505,19 @@ class Overlay:  # pragma: no cover - a window
         self._stage_on()
         self.docked = True
         self._ui(self.caption.reply, text)
-        self.caption_until = time.monotonic() + duration
+        self.reply_until = time.monotonic() + duration
+
+    def _reply_tick(self, now: float) -> None:
+        """Take the reply away once its time is over and the voice has finished it."""
+        if self.reply_until:
+            if self.kind == "speaking" or bool(getattr(self.live, "speaking", False)):
+                self.reply_until = max(self.reply_until, now + AFTER_SPEECH_S)
+            elif now > self.reply_until:
+                self.reply_until = 0.0
+                self._ui(self.caption.hide_reply)
+        if self.cost_until and now > self.cost_until:
+            self.cost_until = 0.0
+            self._ui(self.caption.show_cost, "")
 
     def _show_audit(self) -> None:
         """The last task's screen steps (#56), in the caption; flitli audit --undo reverses them."""
@@ -948,13 +963,18 @@ class Overlay:  # pragma: no cover - a window
                     elif event[0] == "heard" or (event[0] == "partial" and self.kind == "listening"):
                         if event[1]:
                             self._reply(event[1])
-                            self.caption_until = time.monotonic() + HEARD_S
+                            if self.stage is None:
+                                self.caption_until = time.monotonic() + HEARD_S
+                            else:
+                                self.reply_until = time.monotonic() + HEARD_S
                     elif event[0] == "session":  # the live voice session's status (#48)
                         if self.stage is not None:
                             self._ui(self.caption.set_badge, event[1])
-                    elif event[0] == "report":  # what the request took, under its reply
-                        shown = self.last_reply if self.kind == "done" else ""
-                        self._reply(f"{shown}\n{event[1]}" if shown else event[1])
+                    elif event[0] == "report":  # what the request took: in the corner, never in the reply
+                        if self.stage is not None:
+                            self._stage_on()
+                            self._ui(self.caption.show_cost, event[1])
+                            self.cost_until = time.monotonic() + COST_S
                     elif event[0] == "run":  # running, paused or stopping (#42)
                         self.run_state = event[1]
                         self._update_pill()
@@ -989,6 +1009,7 @@ class Overlay:  # pragma: no cover - a window
         if esc and not self.esc_was_down and (self.live.busy or self.recorder is not None):
             self._on_escape()
         self.esc_was_down = esc
+        self._reply_tick(time.monotonic())
         if self.caption_until and time.monotonic() > self.caption_until:
             self.caption_until = 0.0
             self.docked = False
