@@ -211,9 +211,10 @@ def clip(text: str, n: int = NAME_CHARS) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
-def pick(raw: list[dict], most: int = MAX_ITEMS) -> list[Element]:
+def pick(raw: list[dict], most: int = MAX_ITEMS, chars: int = 0) -> list[Element]:
     """Keep what is worth showing: visible, sized, and either actionable or
     named text; actionable and focused ones first, then in screen order.
+    `chars`: keep this much of each name and value, for reading a window's text.
     `raw` items: kind, name, box, focused, enabled, offscreen, password, value."""
     keep = []
     for r in raw:
@@ -227,8 +228,8 @@ def pick(raw: list[dict], most: int = MAX_ITEMS) -> list[Element]:
     keep.sort(key=lambda r: (not r.get("focused"), r["kind"] not in ACTIONABLE, r["box"][1] // 20, r["box"][0]))
     out = []
     for i, r in enumerate(keep[:most], 1):
-        value = "" if r.get("password") else clip(r.get("value", ""), 40)
-        out.append(Element(i, r["kind"], clip(r.get("name", "")), tuple(int(v) for v in r["box"]),
+        value = "" if r.get("password") else clip(r.get("value", ""), chars or 40)
+        out.append(Element(i, r["kind"], clip(r.get("name", ""), chars or NAME_CHARS), tuple(int(v) for v in r["box"]),
                            bool(r.get("focused")), r.get("enabled", True) is not False, value,
                            bool(r.get("password")), bool(r.get("frame"))))
     out.sort(key=lambda e: (e.box[1] // 20, e.box[0]))
@@ -260,11 +261,14 @@ class Reader:  # pragma: no cover - needs Windows
         self.condition = self.uia.ControlViewCondition
         self.walker = self.uia.ControlViewWalker
 
-    def snapshot(self, most: int = MAX_ITEMS) -> Snapshot:
+    def snapshot(self, most: int = MAX_ITEMS, of: int = 0) -> Snapshot:
+        """The front window's controls, or those of the window `of`."""
         import ctypes
 
-        hwnd = ctypes.windll.user32.GetForegroundWindow()
-        others = [t for h, t in open_windows() if h != hwnd][:12]
+        from .windows import listing
+
+        hwnd = of or ctypes.windll.user32.GetForegroundWindow()
+        others = [] if of else [w.line for w in listing() if w.hwnd != hwnd]
         if not hwnd:
             return Snapshot("", [], others)
         title = ctypes.create_unicode_buffer(256)
@@ -278,7 +282,7 @@ class Reader:  # pragma: no cover - needs Windows
                 raw.extend(self._controls(popup))
             except Exception:
                 continue
-        return Snapshot(clip(title.value, 80), pick(raw, most), others, int(hwnd))
+        return Snapshot(clip(title.value, 80), pick(raw, 400, 300) if of else pick(raw, most), others, int(hwnd))
 
 
     def _controls(self, hwnd: int) -> list[dict]:
@@ -542,19 +546,28 @@ def open_windows() -> list[tuple[int, str]]:  # pragma: no cover - needs Windows
     return found
 
 
-def bring_to_front(name: str) -> str | None:  # pragma: no cover - needs Windows
-    """Bring the first window whose title contains `name` to the front;
-    returns its title, or None when no window matches."""
+def front_window(hwnd: int) -> None:  # pragma: no cover - needs Windows
     import ctypes
 
     user32 = ctypes.windll.user32
-    want = name.lower().strip()
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)  # restore
+    if user32.GetForegroundWindow() == hwnd:
+        return
+    user32.keybd_event(0x12, 0, 0, 0)  # a tap of Alt lets this process change the front window
+    user32.keybd_event(0x12, 0, 2, 0)
+    user32.SetForegroundWindow(hwnd)
+
+
+def bring_to_front(name: str) -> str | None:  # pragma: no cover - needs Windows
+    """Bring a window to the front: the one with this number ("w2", or its
+    whole line from "open"), else the first whose title contains `name`.
+    Returns its title, or None when no window matches."""
+    from .windows import hwnd_of
+
+    want, meant = name.lower().strip(), hwnd_of(name)
     for hwnd, title in open_windows():
-        if want and want in title.lower():
-            if user32.IsIconic(hwnd):
-                user32.ShowWindow(hwnd, 9)  # restore
-            user32.keybd_event(0x12, 0, 0, 0)  # a tap of Alt lets this process change the front window
-            user32.keybd_event(0x12, 0, 2, 0)
-            user32.SetForegroundWindow(hwnd)
+        if hwnd == meant if meant else want and want in title.lower():
+            front_window(hwnd)
             return title
     return None

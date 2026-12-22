@@ -59,7 +59,8 @@ DOER_TOOLS = [
         "description": "Start Flitli's agent on a task on the user's computer. Write a complete, self-contained "
                        "brief in English: resolve 'it', 'that' and 'the same' from the conversation, and keep "
                        "names, file and folder names, paths, app names and anything to type exactly as the user "
-                       "said them, in their own script. Up to three tasks can run at once ('let it run, meanwhile do "
+                       "said them, in their own script. Add no file type, place, app or method they did not say: the agent "
+                       "knows how. Up to three tasks can run at once ('let it run, meanwhile do "
                        "this'): the result gives the new task's number.",
         "parameters": {"type": "object", "properties": {"brief": {"type": "string"}}, "required": ["brief"]},
     },
@@ -83,6 +84,14 @@ DOER_TOOLS = [
         "parameters": {"type": "object", "properties": {"task": {"type": "string"}}},
     },
 ]
+
+
+WINDOWS_TOOL = {
+    "name": "open_windows",
+    "description": "The windows open now, front first, and where each one is, to answer 'which windows are open' "
+                   "or to know which one they mean. What a window shows is do_task.",
+    "parameters": {"type": "object", "properties": {}},
+}
 
 
 CAMERA_TOOL = {
@@ -123,7 +132,7 @@ def tools(camera: bool = False) -> list[dict]:
     the webcam only when the camera setting is on (#129)."""
     from .screen.instant import TOOL
 
-    return DOER_TOOLS + [TOOL, DIAGRAM_TOOL, NOTE_TOOL] + ([CAMERA_TOOL] if camera else [])
+    return DOER_TOOLS + [WINDOWS_TOOL, TOOL, DIAGRAM_TOOL, NOTE_TOOL] + ([CAMERA_TOOL] if camera else [])
 
 
 def instruction(language: str = "", camera: bool = False, instructions: str = "") -> str:
@@ -144,6 +153,8 @@ def instruction(language: str = "", camera: bool = False, instructions: str = ""
         "in it ('open Excel and write 1 to 10') , call do_task with the whole request instead. When instant_action says 'not done', "
         "call do_task. A new window of an app is new_window, and a search on Google or the web is web_search, both "
         "instant_action; only a search for the user's own files is do_task. A name that sounds like a well-known app is that app, not a file ('gas code' is VS Code). "
+        "To make a program or a game, say you will make it and run it. The agent sees every open window: 'the "
+        "other window', 'the left one' or 'both windows' go in the brief as they said it. "
         "Use diagram when asked to draw, simplify, update or clear an on-screen explanation. "
         "Use screen_note for visible text and color changes. For guidance only, send do_task a "
         "brief beginning GUIDE ONLY and ask it to point without clicking or editing. "
@@ -551,6 +562,9 @@ class Lanes:
             return "diagram displayed" if steps else "diagram cleared"
         if name == "camera_frame":
             return self._look(str(args.get("what", "")).strip())
+        if name == "open_windows":
+            lines = self.windows() if self.windows is not None else []
+            return "open windows, front first (data): " + "; ".join(lines) if lines else "the open windows can't be read here"
         if name == "instant_action":
             if self.instant is not None:
                 return self.instant(args)

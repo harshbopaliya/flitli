@@ -41,13 +41,15 @@ def unclear(name: str) -> bool:
 
 
 def place(folder: Path, folders: dict[str, Path]) -> str:
-    """"your Desktop", "your Documents", or the folder's full path."""
+    """"your Desktop", "Bills on your Desktop", or the folder's full path."""
     for name, path in folders.items():
         try:
             if Path(folder).resolve() == Path(path).resolve():
                 return f"your {name}"
         except OSError:
             continue
+        if Path(folder).parent == Path(path):
+            return f"{Path(folder).name} on your {name}"
     return str(folder)
 
 

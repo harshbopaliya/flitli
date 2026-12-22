@@ -34,7 +34,8 @@ ACTIONS: dict[str, str] = {
     "restore": "bring the front window back to its normal size",
     "snap_left": "put the front window on the left half of its screen",
     "snap_right": "put the front window on the right half of its screen",
-    "tile": "arrange the open windows side by side on the front window's screen (target: 2, 3 or 4)",
+    "tile": "put windows side by side (target: 2, 3 or 4 for the front ones, or the names of the windows they "
+            "said, left to right, e.g. 'Paint, Excel')",
     "move_to_screen": "move the front window to another monitor (target: next, other, left, right, centre, "
                       "top, bottom, primary or a monitor number)",
     "switch_to": "bring an app that is already open to the front (target: its name)",
@@ -219,7 +220,7 @@ def _plan_tile(target: str, desk: Desktop) -> tuple[list[Step], str]:
     try:
         n = int(target or 2)
     except ValueError:
-        raise NotNow("Tile into 2, 3 or 4 windows") from None
+        return _plan_named(target, desk)
     if not 2 <= n <= 4:
         raise NotNow("Tile into 2, 3 or 4 windows")
     win, screen = _front(desk)
@@ -231,6 +232,30 @@ def _plan_tile(target: str, desk: Desktop) -> tuple[list[Step], str]:
     for w, rect in zip(chosen, tile(screen.work, len(chosen))):
         steps += _unmax(w) + [Step("place", w.hwnd, rect)]
     return steps, f"{len(chosen)} windows side by side"
+
+
+def _plan_named(target: str, desk: Desktop) -> tuple[list[Step], str]:
+    """The windows they named, side by side in that order; the first one ends in front."""
+    from .windows import meant
+
+    names = [n for n in re.split(r"\s*(?:[,;&+]|\band\b)\s*", target) if n]
+    if not 2 <= len(names) <= 4:
+        raise NotNow("Name two to four windows")
+    every = getattr(desk, "every", desk.windows)()  # also the minimized ones
+    chosen: list[Win] = []
+    for name in names:
+        win = meant(name, every, [w.hwnd for w in chosen])
+        if win is None or win in chosen:
+            raise NotNow(f"No open window called {name}")
+        chosen.append(win)
+    seen = next((w for w in chosen if w.state != "minimized"), chosen[0])
+    screen = mons.monitor_for(desk.monitors(), seen.rect) or mons.primary(desk.monitors())
+    if screen is None:
+        raise NotNow("No screen found")
+    steps: list[Step] = []
+    for w, rect in reversed(list(zip(chosen, tile(screen.work, len(chosen))))):
+        steps += _unmax(w) + [Step("place", w.hwnd, rect), Step("focus", w.hwnd)]
+    return steps, "Side by side: " + ", ".join(w.title for w in chosen)
 
 
 def do(action: str, target: str | None = None, desk: Desktop | None = None) -> Result:
@@ -305,7 +330,7 @@ TOOL = {
         "type": "object",
         "properties": {
             "action": {"type": "string", "enum": list(ACTIONS)},
-            "target": {"type": "string", "description": "tile: 2, 3 or 4; move_to_screen: next, other, left, "
+            "target": {"type": "string", "description": "tile: 2, 3 or 4, or window names; move_to_screen: next, other, left, "
                                                          "right, centre, top, bottom, primary or a number; "
                                                          "switch_to, open_app or new_window: the app's name; "
                                                          "web_search: the words to search, as the user said them"},
@@ -400,14 +425,16 @@ class WindowsDesktop:  # pragma: no cover - reads and moves real windows
             out.append(self._win(hwnd, title))
         return out
 
-    def find(self, name: str) -> Win | None:
+    def every(self) -> list[Win]:
+        """The minimized ones too, front to back."""
         from .elements import open_windows
 
-        want = name.lower().strip()
-        for hwnd, title in open_windows():
-            if want and want in title.lower() and not self._cloaked(hwnd):
-                return self._win(hwnd, title)
-        return None
+        return [self._win(hwnd, title) for hwnd, title in open_windows() if not self._cloaked(hwnd)]
+
+    def find(self, name: str) -> Win | None:
+        from .windows import meant
+
+        return meant(name, self.every())
 
     def apply(self, step: Step) -> None:
         u = self.user32

@@ -4,7 +4,7 @@ The models read this instead of a screenshot. A thread reads the front
 window's controls (elements.py) whenever Windows says something changed, so
 the JSON is ready before a task asks for it:
 
-    {"window":"Report - Word","open":["Excel"],"focus":7,
+    {"window":"Report - Word","open":["w2: Bills - Excel (right)"],"focus":7,
      "button":{"12":"Save"},"edit":{"7":["Search","hello"]},"text":{"9":"Page 1"}}
 
 The numbers are what a step names ("click 12"). There are no pixel positions:
@@ -124,7 +124,7 @@ class LiveScreen:
         self._dirty_at = _now()  # when something last changed
         self._want_at = 0.0  # a task asked for a read begun at or after this
         self._filling = False  # the list is nearly empty and is being read again
-        self._ask: tuple | None = None  # (place, answers): a control to look up now
+        self._ask: tuple | None = None  # (what to call on the reader, answers): something to look up now
         self._stop = False
         self._has_events = False
         self._thread: threading.Thread | None = None
@@ -211,16 +211,30 @@ class LiveScreen:
 
     def at(self, x: int, y: int, wait_s: float = 0.4) -> list[Element]:
         """The controls at one place, read now; [] when that can't be told in time."""
+        return self._answer(lambda reader: reader.at(x, y), wait_s) or []
+
+    def look(self, hwnd: int, wait_s: float = 6.0) -> Snapshot | None:
+        """The controls of any open window, also one that is not in front; None when that can't be told."""
+        snap = self._answer(lambda reader: reader.snapshot(of=hwnd), wait_s)
+        if snap is not None and not snap.usable:  # browsers fill their list only after someone first reads it
+            time.sleep(THIN_RETRY_S)
+            snap = self._answer(lambda reader: reader.snapshot(of=hwnd), wait_s) or snap
+        return snap
+
+    def _answer(self, call: Callable, wait_s: float):
+        """What `call(reader)` gives on the reading thread, or None."""
         answers: list = []
         end = _now() + wait_s
         with self._cond:
-            if self._ok is not True or self._stop:
-                return []
-            self._ask = ((x, y), answers)
+            while (self._ask is not None or self._ok is None) and not self._stop and _now() < end:  # its turn, or just started
+                self._cond.wait(max(0.001, end - _now()))
+            if self._ok is not True or self._stop or _now() >= end:
+                return None
+            self._ask = (call, answers)
             self._cond.notify_all()
             while not answers and _now() < end:
                 self._cond.wait(max(0.001, end - _now()))
-            return answers[0] if answers else []
+            return answers[0] if answers else None
 
     def view(self) -> "View":
         return View(self)
@@ -274,9 +288,9 @@ class LiveScreen:
                 began = _now()
             if ask is not None:
                 try:
-                    found = reader.at(*ask[0])
+                    found = ask[0](reader)
                 except Exception:
-                    found = []
+                    found = None
                 with self._cond:
                     ask[1].append(found)
                     self._cond.notify_all()

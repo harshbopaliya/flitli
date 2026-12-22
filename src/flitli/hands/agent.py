@@ -5,6 +5,8 @@ back to the model next turn, until it writes `done`. Actions, cheapest first:
 
     run "command"            a shell command (PowerShell on Windows, sh elsewhere)
     write "path" <<EOF       a whole file: its lines follow, then a line EOF
+    start "path"             run a Python file or web page and show it (program.py)
+    window read|front|side   the open windows (screen/windows.py)
     app NAME ARGS...         an app's own CLI (LibreOffice, Godot, Blender, ...)
     browser ARGS...          agent-browser: open URL, snapshot -i, click @e1, fill @e2 "x", get url
     find "words or *.glob"   search the local file-tree index
@@ -34,8 +36,9 @@ from ..llm.base import Message
 from ..llm.pricing import cost_inr, reported_cost_inr, stt_cost_inr, translate_cost_inr, tts_cost_inr
 from . import apps, browser, shell
 from .filetree import FileTree, user_folders
+from .program import PRINTED
 
-VERBS = ("run", "write", "app", "browser", "find", "tree", "gui", "camera", "wait", "trash", "excel", "ask", "say", "done",
+VERBS = ("run", "write", "app", "browser", "find", "tree", "gui", "camera", "wait", "trash", "excel", "start", "window", "ask", "say", "done",
          "cannot")
 # A result that says the action did not do its job, so a "done" written with it is not true.
 FAILED = re.compile(r"^(?:exit -?[1-9]\d*$|error: |nothing was written|could not |the screen agent (?:could not|can't|stopped)"
@@ -181,6 +184,8 @@ class Hooks:
     # The next step depends on something slow outside Flitli (#131): wait for the window to change,
     # with no model call, while other tasks work. "what for" -> what came of it. None: no waiting here.
     wait: Callable[[str], str] | None = None
+    # The open windows (screen/windows.py): "read w2" -> what came of it. None: not on this computer.
+    window: Callable[[str], str] | None = None
     # The status pill (#42): before each step, wait while paused; False when stopping, so no step starts.
     gate: Callable[[], bool] = lambda: True
     progress: Callable[[int, int], None] = lambda step, total: None  # "Step 3 of 6"
@@ -327,6 +332,9 @@ CAMERA_ON = """  camera "what to look at" one picture from the user's webcam, on
 """
 
 
+WINDOW_ON = """  window read w2           what an open window shows, as JSON, without bringing it to the front or touching it.
+                           window front w2 brings it to the front; window side w1 w2 puts them side by side.
+"""
 EXCEL_ON = """  excel read               the sheet open in Excel now: its name and cells.
   excel "A1" <<EOF         write cells into the open sheet from A1: one row per line, a tab between columns, then a
                            line EOF. Write every value out, one to ten as ten lines. excel new "A1" <<EOF does
@@ -337,7 +345,7 @@ EXCEL_ON = """  excel read               the sheet open in Excel now: its name a
 def system_prompt(language: str, found_apps: dict[str, str], has_browser: bool, tree_summary: str, cwd: str,
                   has_screen: bool = False, has_camera: bool = False, has_wait: bool = False,
                   instructions: str = "", new_place: str = "", words: list[str] | None = None,
-                  told: bool = False) -> str:
+                  told: bool = False, has_windows: bool = False) -> str:
     from ..instructions import block
     from .names import words_block
 
@@ -367,6 +375,8 @@ Write actions, one per line, and nothing else. Use the first one that can do the
   run <<EOF                a script of several lines: the lines follow, then a line EOF.
   write "path" <<EOF       create a file with exactly the lines that follow, then a line EOF.
                            Use this for every code or text file; a path without a folder goes in the working folder.
+  start "path"             run a Python file (.py) or web page (.html) and show it to the user: its window comes to
+                           the front. The result says whether it really runs, its error, or what it printed.
   app NAME ARGS...         an installed app's own command line (list below).
   browser ARGS...          the web browser through agent-browser{'' if has_browser else ' (NOT installed: avoid)'}:
                            browser open URL | browser snapshot -i | browser click @e1 | browser fill @e2 "text"
@@ -377,7 +387,7 @@ Write actions, one per line, and nothing else. Use the first one that can do the
   find "words or *.ext"    search by name, or use "photos from yesterday" or "PDFs from last week".
   tree "folder"            list a folder from the index.
   gui "goal"               {GUI_ON if has_screen else GUI_OFF}
-{CAMERA_ON if has_camera else ""}{WAIT_ON if has_wait else ""}  ask "question"           a yes/no question to the user. Ask BEFORE anything that sends, posts, buys, pays,
+{WINDOW_ON if has_windows else ""}{CAMERA_ON if has_camera else ""}{WAIT_ON if has_wait else ""}  ask "question"           a yes/no question to the user. Ask BEFORE anything that sends, posts, buys, pays,
                            deletes, overwrites or installs, unless the user already asked for exactly that.
   say "text"               a short message to the user.
   done "summary"           finish. One or two plain sentences: what you did and where the result is. Only when it is done.
@@ -386,12 +396,20 @@ Write actions, one per line, and nothing else. Use the first one that can do the
 Rules:
 - Write every say, ask and done text in {lang}. Commands, paths and code stay as they are.
 {begin}
-- When the user asks for a program, script or game: write the file, open it in VS Code so they see the code
-  (app vscode "path"; Notepad if VS Code is not installed, even when they named Notepad), then start it so they
-  see it running.
+- When the user asks for a program, script or game, do all of this in one reply:
+  1. write it into a new folder named for it, e.g. write "Snake Game\\snake_game.py". Python, unless they ask for
+     something else, with only what comes with Python (tkinter for a game or a window). Keep it short but complete.
+  2. open the folder and the file in a new VS Code window so they see the code: app vscode -n "folder" "file", full
+     paths (Notepad if VS Code is not installed).
+  3. start "file", so they see it running. Never use run for that. When it gives an error, write the file again
+     corrected and start it again.
+  4. done, with how to use it and no path, only the folder's name ("in Snake Game on your Desktop"). When it prints an answer, wait for the result and say the answer in done.
 - When the user only asks to open an app and names no file or folder, open the app alone (app NAME with no
   arguments, or start it with no arguments). Never open it on the working folder or a folder they didn't name.
   Then write done; do not look at it with gui. A new window of an open app: its own flag, e.g. app vscode -n.
+- The task may list the open windows, the front one first. "This" is the front one, "the other one" the next that
+  is not behind. When several could be meant (two Excel windows), go by the title or the side they said, else
+  take the front one and name it in done. Bring a window to the front before excel or gui works in it.
 - Prefer run and app over browser, and browser over gui. Never use gui for files, folders, documents or settings.
 - Write files with write, in the folder the user named; if none, new folders and documents go in
   {new_place or cwd}.
@@ -470,10 +488,18 @@ class DoAgent:
                 if stop:
                     return stop
             return shell.run(arg, cwd=self.cwd).text()
+        if verb == "window":
+            if self.hooks.window is None:
+                return "could not do that: the open windows can't be read here"
+            return self.hooks.window(arg)
         if action.cut_off:
             return "this block had no end line (your reply may have been cut off), so nothing ran. Send it again, shorter if needed."
         if verb == "write":
             return self.write(arg, action.body or "")
+        if verb == "start":
+            from . import program
+
+            return program.start(self._resolve_new(unquote(arg)), stopped=self.hooks.stopped)
         if verb == "excel":
             from . import excel
 
@@ -613,7 +639,8 @@ class DoAgent:
                                       f'{place(new_folder.parent, user_folders())}? The name may be misheard.'):
                 return (f'the user said "{new_folder.name}" is not the right name. Tell them with say that you '
                         "will use the name they say next, then finish with done.")
-        if not any(name.lower() in s.lower() for s in self._said):
+        # with a talker (live) the person has heard from it what is being made
+        if self.announced is None and not any(name.lower() in s.lower() for s in self._said):
             self._say(f'Making the {"folder" if is_folder else "file"} "{name}" in {where}')
         return ""
 
@@ -744,7 +771,8 @@ class DoAgent:
                                    has_screen=self.hooks.gui is not None, has_camera=self.camera is not None,
                                    has_wait=self.hooks.wait is not None, instructions=self.instructions,
                                    new_place=self.new_place if self.new_place != self.cwd else "", words=self.words,
-                                   told=self.announced is not None and self.announced())
+                                   told=self.announced is not None and self.announced(),
+                                   has_windows=self.hooks.window is not None)
             messages = [Message("system", system), Message("user", task)]
             if cp is not None:  # held, written at the first step: a drop in turn 1 can resume too
                 cp.task, cp.messages, cp.turn = task, list(messages), 0
@@ -863,6 +891,10 @@ class DoAgent:
                 if action.verb == "done" and any(FAILED.search(r) for r in results):
                     results.append(f"[{i}] done was not said: an action before it in this reply did not work. "
                                    "Put it right, or write cannot with the reason.")
+                    break
+                if action.verb == "done" and any(PRINTED in r for r in results):
+                    results.append(f"[{i}] done was not said yet: the user should hear what it printed. Write done again "
+                                   "with the answer in it.")
                     break
                 self._unsaid = action.verb == "say" and self._extra_line(actions[i:])
                 acted = time.perf_counter()

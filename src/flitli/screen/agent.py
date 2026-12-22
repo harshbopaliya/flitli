@@ -62,7 +62,8 @@ PROMPT = """You operate a Windows computer for a person who is not technical, us
 keyboard like a person. Goal: {goal}
 
 Each turn you get the front window as JSON, for example
-  {{"window":"Report - Word","open":["Excel"],"focus":7,"button":{{"12":"Save"}},"edit":{{"7":["Search","hello"]}}}}
+  {{"window":"Report - Word","open":["w2: Bills - Excel (right)"],"focus":7,"button":{{"12":"Save"}},"edit":{{"7":["Search","hello"]}}}}
+"open" lists the other windows: a number, the title, and where it is (left, right, behind another, ...).
 Controls are grouped by kind; each has a number, in reading order, and its name, or [name, current value].
 Name a control by its number with "target".
 Later turns may hold only what changed ("new", "changed", "gone"); every other number stays as it was.
@@ -83,7 +84,7 @@ Actions:
            "target" to move to first. Use these only when one drag can't do it, e.g. a game's held button.
   type     "text": what to type; with "target": N it clicks that field first
   look     get a screenshot next turn (last resort)
-  focus    "window": part of a title from "open", to bring that window to the front
+  focus    "window": its number from "open" ("w2"), to bring that window to the front; the next turn shows it
   open     "app": a program name such as "notepad" or "calc", only when it is not open yet
 Be careful with the person's things, like a thoughtful helper:
   - If the app is already in "open", focus it; never open a second copy.
