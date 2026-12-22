@@ -2,6 +2,7 @@
   "language": "ne",
   "name": "Nepali",
   "reviewed": false,
+  "open_polite": {"leading": ["तपाईं", "कृपया"], "trailing": [], "article": []},
   "actions": {
     "zoom_in": [
       "जुम इन"
@@ -11,6 +12,7 @@
     ],
     "maximize": [
       "फुल स्क्रिन"
-    ]
+    ],
+    "open_app": ["{app} kholnuhos", "{app} खोल्नुहोस्", "{app} खोल्न सक्नुहुन्छ", "{app} खोलिदिनुहोस्", "{app} kholidinuhos"]
   }
 }

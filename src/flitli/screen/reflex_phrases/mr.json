@@ -2,6 +2,7 @@
   "language": "mr",
   "name": "Marathi",
   "reviewed": false,
+  "open_polite": {"leading": ["तुम्ही", "कृपया"], "trailing": [], "article": []},
   "actions": {
     "zoom_in": [
       "झूम इन"
@@ -11,6 +12,7 @@
     ],
     "maximize": [
       "फुल स्क्रीन"
-    ]
+    ],
+    "open_app": ["{app} ughada", "{app} उघडा", "{app} उघडू शकता", "{app} उघडून द्या", "{app} ughadun dya"]
   }
 }

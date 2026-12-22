@@ -2,6 +2,7 @@
   "language": "or",
   "name": "Odia",
   "reviewed": false,
+  "open_polite": {"leading": ["ଆପଣ", "ଦୟାକରି"], "trailing": [], "article": []},
   "actions": {
     "zoom_in": [
       "ଜୁମ୍ ଇନ୍"
@@ -11,6 +12,7 @@
     ],
     "maximize": [
       "ଫୁଲ୍ ସ୍କ୍ରିନ୍"
-    ]
+    ],
+    "open_app": ["{app} khola", "{app} ଖୋଲ", "{app} ଖୋଲି ଦିଅନ୍ତୁ", "{app} kholi diantu"]
   }
 }

@@ -2,6 +2,7 @@
   "language": "mai",
   "name": "Maithili",
   "reviewed": false,
+  "open_polite": {"leading": ["अहाँ", "कृपया"], "trailing": [], "article": []},
   "actions": {
     "zoom_in": [
       "जूम इन"
@@ -11,6 +12,7 @@
     ],
     "maximize": [
       "फुल स्क्रीन"
-    ]
+    ],
+    "open_app": ["{app} kholu", "{app} खोलू", "{app} खोलि दिअ", "{app} kholi dia"]
   }
 }

@@ -137,6 +137,19 @@ def guess(text: str) -> str:
     return max(votes, key=votes.__getitem__) if votes else ""
 
 
+# "Opening Excel", said when an app opens with no model call. Written by the
+# maintainers, not yet checked by native speakers. Others hear the app's name.
+OPENING = {
+    "en": "Opening {app}", "hi": "{app} खुल रहा है", "gu": "{app} ખુલી રહ્યું છે", "bn": "{app} খুলছে",
+    "mr": "{app} उघडत आहे", "pa": "{app} ਖੁੱਲ੍ਹ ਰਿਹਾ ਹੈ", "or": "{app} ଖୋଲୁଛି", "ta": "{app} திறக்கிறது",
+    "te": "{app} తెరుచుకుంటోంది", "kn": "{app} ತೆರೆಯುತ್ತಿದೆ", "ml": "{app} തുറക്കുന്നു",
+}
+
+
+def opening(app: str, code: str | None = "") -> str:
+    return OPENING.get(normalize(code) or "en", "{app}").format(app=app)
+
+
 # Spoken or typed answers to a yes/no question, in the languages people mix.
 YES_WORDS = {
     "y", "yes", "yeah", "yep", "ok", "okay", "sure", "haan", "han", "ha", "haa", "ji", "theek", "thik",

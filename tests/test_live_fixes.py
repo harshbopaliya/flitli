@@ -379,6 +379,18 @@ def test_a_task_cut_short_keeps_its_figures(tmp_path, monkeypatch, ending):
 
 
 # ------------------------------------------------------------ G: opening apps
+def test_an_app_that_would_not_open_goes_to_the_agent(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from flitli.screen import instant, reflex
+
+    monkeypatch.setattr(reflex, "match", lambda task: SimpleNamespace(kind="instant", action="open_app",
+                                                                      target="excel", why="Open Excel"))
+    monkeypatch.setattr(instant, "do", lambda action, target: SimpleNamespace(ok=False, said="no", ms=1))
+    live = Live(load(None, provider="fake"), lambda e: None, speak=False, cwd=str(tmp_path))
+    assert live._reflex("open excel") is False
+
+
 def test_the_talker_is_told_how_to_open_apps():
     text = instruction()
     assert "open_app" in text and "'not done'" in text and "gas code" in text

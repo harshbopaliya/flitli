@@ -2,6 +2,7 @@
   "language": "sd",
   "name": "Sindhi",
   "reviewed": false,
+  "open_polite": {"leading": ["مهرباني ڪري", "توهان"], "trailing": [], "article": []},
   "actions": {
     "zoom_in": [
       "زوم ان"
@@ -11,6 +12,7 @@
     ],
     "maximize": [
       "فل اسڪرين"
-    ]
+    ],
+    "open_app": ["{app} kholiyo", "{app} کوليو", "{app} کولي ڏيو", "{app} kholi diyo"]
   }
 }

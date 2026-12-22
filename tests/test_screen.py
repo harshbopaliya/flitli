@@ -328,7 +328,7 @@ def test_reflexes(said, kind, value):
     assert r.kind == kind and (r.amount if kind == "scroll" else r.keys) == value
 
 
-@pytest.mark.parametrize("said", ["open notepad", "press alt+f4", "delete dabao", "scroll the page to the comments section please",
+@pytest.mark.parametrize("said", ["press alt+f4", "delete dabao", "scroll the page to the comments section please",
                                   "notepad kholo aur likho namaste", ""])
 def test_no_reflex_for_real_tasks_or_risky_keys(said):
     assert match(said) is None

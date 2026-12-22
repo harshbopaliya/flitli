@@ -421,6 +421,11 @@ class Live:
                 self._quietly(lambda: __import__("flitli.screen.setup"))
             self._warm()
 
+        if self.screen:  # "open Excel" with no model call: the apps on this computer, on its own thread
+            from .screen import open_app
+
+            self._quietly(open_app.warm_up)
+
         return self._start_warm(warm)
 
     def _start_warm(self, fn: Callable[[], None]) -> threading.Thread:
@@ -652,10 +657,15 @@ class Live:
             from .screen import instant
 
             done = instant.do(r.action, r.target)
-            if not done.ok and (r.action == "switch_to" or sys.platform != "win32"):
+            if not done.ok and (r.action in ("switch_to", "open_app") or sys.platform != "win32"):
                 return False  # not open yet: the agent can open it
             if done.ok:
-                self.post(("state", "done", done.said, f"instant, {done.ms:.0f} ms"))
+                said = done.said
+                if r.action == "open_app":  # said aloud too, for people who don't see the screen
+                    language = self.language or self._conv_language
+                    said = languages.opening(done.said.removeprefix("Opened "), language)
+                    self._say_line(said, language or "en")
+                self.post(("state", "done", said, f"instant, {done.ms:.0f} ms"))
             else:
                 self.post(("state", "error", done.said, "instant"))
             return True

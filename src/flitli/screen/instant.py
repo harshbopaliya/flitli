@@ -26,6 +26,7 @@ from .monitors import Monitor, Rect
 
 # what each action does, for the talker's tool and for `flitli` help text
 ACTIONS: dict[str, str] = {
+    "open_app": "open an installed app alone or focus its existing window (required target: app name)",
     "maximize": "make the front window fill its screen",
     "minimize": "minimize the front window",
     "restore": "bring the front window back to its normal size",
@@ -46,10 +47,10 @@ ACTIONS: dict[str, str] = {
     "dark_mode_on": "turn on dark mode for Windows and apps",
     "dark_mode_off": "turn on light mode for Windows and apps",
 }
-NEEDS_TARGET = {"tile", "move_to_screen", "switch_to"}
+NEEDS_TARGET = {"open_app", "tile", "move_to_screen", "switch_to"}
 
 # the only kinds of step an instant action takes; nothing closes, deletes, types or sends
-STEP_KINDS = {"place", "show", "key", "media", "brightness", "theme", "focus"}
+STEP_KINDS = {"open_app", "place", "show", "key", "media", "brightness", "theme", "focus"}
 SHOW = {"maximize", "minimize", "restore"}
 MEDIA = {"volume_up", "volume_down", "mute"}
 ZOOM_KEYS = {"zoom_in": "ctrl+plus", "zoom_out": "ctrl+minus", "zoom_reset": "ctrl+0"}
@@ -152,6 +153,13 @@ def plan(action: str, target: str | None, desk: Desktop) -> tuple[list[Step], st
     if action not in ACTIONS:
         raise ValueError(f"unknown instant action {action!r}")
     target = (target or "").strip()
+    if action == "open_app":
+        from . import open_app
+
+        app = open_app.resolve(target)
+        if app is None:
+            raise NotNow("App not confidently identified")
+        return [Step("open_app", value=app.name)], f"Opened {app.display_name}"
     if action in ZOOM_KEYS:
         return [Step("key", value=ZOOM_KEYS[action])], {"zoom_in": "Zoomed in", "zoom_out": "Zoomed out",
                                                          "zoom_reset": "Zoom back to normal"}[action]
@@ -221,6 +229,18 @@ def do(action: str, target: str | None = None, desk: Desktop | None = None) -> R
     """Plan and run an instant action. Never raises for "can't do it here":
     the Result says so, and the caller hands the task to the agent instead."""
     t0 = time.perf_counter()
+    if action == "open_app":
+        from . import open_app
+
+        app = open_app.resolve(target or "")
+        if app is None:
+            return Result(False, "App not confidently identified")
+        try:
+            open_app.launch(app)
+        except (OSError, RuntimeError) as exc:
+            return Result(False, f"Could not open {app.display_name}: {exc}")
+        return Result(True, f"Opened {app.display_name}", [Step("open_app", value=app.name)],
+                      (time.perf_counter() - t0) * 1000)
     if desk is None and sys.platform != "win32":
         from .portable import Input
 
@@ -269,7 +289,7 @@ TOOL = {
             "action": {"type": "string", "enum": list(ACTIONS)},
             "target": {"type": "string", "description": "tile: 2, 3 or 4; move_to_screen: next, other, left, "
                                                          "right, centre, top, bottom, primary or a number; "
-                                                         "switch_to: the app's name"},
+                                                         "switch_to or open_app: the app's name (required)"},
         },
         "required": ["action"],
     },
@@ -372,7 +392,14 @@ class WindowsDesktop:  # pragma: no cover - reads and moves real windows
 
     def apply(self, step: Step) -> None:
         u = self.user32
-        if step.kind == "show":
+        if step.kind == "open_app":
+            from . import open_app
+
+            app = open_app.resolve(step.value)
+            if app is None:
+                raise NotNow("App not confidently identified")
+            open_app.launch(app)
+        elif step.kind == "show":
             u.ShowWindow(step.hwnd, SW[step.value])
         elif step.kind == "place" and step.rect is not None:
             outer, seen = self._frames(step.hwnd)

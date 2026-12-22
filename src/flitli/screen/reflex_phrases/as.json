@@ -2,6 +2,7 @@
   "language": "as",
   "name": "Assamese",
   "reviewed": false,
+  "open_polite": {"leading": ["আপুনি", "অনুগ্ৰহ কৰি"], "trailing": [], "article": []},
   "actions": {
     "zoom_in": [
       "জুম ইন"
@@ -11,6 +12,7 @@
     ],
     "maximize": [
       "ফুল স্ক্ৰীণ"
-    ]
+    ],
+    "open_app": ["{app} khula", "{app} খোলা", "{app} খুলি দিয়ক", "{app} খুলিব পাৰিব", "{app} khuli diyok"]
   }
 }

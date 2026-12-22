@@ -108,6 +108,8 @@ def _patterns() -> list[tuple[re.Pattern, str, str]]:
     found = []
     for data in phrase_files().values():
         for action, phrases in data.get("actions", {}).items():
+            if action == "open_app":
+                continue
             for p in phrases:
                 text, target = (p[0], p[1]) if isinstance(p, list) else (p, "")
                 parts = []
@@ -120,7 +122,37 @@ def _patterns() -> list[tuple[re.Pattern, str, str]]:
     return found
 
 
+@lru_cache(maxsize=1)
+def _open_patterns() -> tuple[re.Pattern, ...]:
+    """Only boundary politeness is optional; never strip words inside a target."""
+    def optional(words):
+        alternatives = "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True))
+        return rf"(?:(?:{alternatives}) )*" if alternatives else ""
+
+    found = []
+    for data in phrase_files().values():
+        polite = data.get("open_polite", {})
+        prefix = optional(polite.get("leading", []))
+        endings = "|".join(re.escape(w) for w in sorted(polite.get("trailing", []), key=len, reverse=True))
+        trailing = rf"(?: (?:{endings}))*" if endings else ""
+        article = optional(polite.get("article", []))
+        for phrase in data.get("actions", {}).get("open_app", []):
+            body = re.escape(phrase).replace(re.escape("{app}"), article + "(?P<app>.+?)")
+            found.append(re.compile(prefix + body + trailing))
+    return tuple(found)
+
+
 def _instant(text: str) -> Reflex | None:
+    # Opening must preserve the entire request: stripping fillers can hide a second task.
+    from . import open_app
+
+    raw = " ".join(unicodedata.normalize("NFC", text).casefold().strip().rstrip(".!?,\u0964\u0965\u061f\u06d4 ").split())
+    for pattern in _open_patterns():
+        m = pattern.fullmatch(raw)
+        if m:
+            app = open_app.resolve(m["app"])
+            if app is not None:
+                return Reflex("instant", why=f"open app {app.display_name}", action="open_app", target=app.name)
     t = _strip(text)
     if not t or len(t.split()) > MAX_WORDS:
         return None

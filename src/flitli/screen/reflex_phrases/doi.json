@@ -2,6 +2,7 @@
   "language": "doi",
   "name": "Dogri",
   "reviewed": false,
+  "open_polite": {"leading": ["तुस", "कृपा करियै"], "trailing": [], "article": []},
   "actions": {
     "zoom_in": [
       "ज़ूम इन"
@@ -11,6 +12,7 @@
     ],
     "maximize": [
       "फुल स्क्रीन"
-    ]
+    ],
+    "open_app": ["{app} kholo", "{app} खोलो", "{app} खोल देओ", "{app} खोली सकदे ओ", "{app} khol deo"]
   }
 }

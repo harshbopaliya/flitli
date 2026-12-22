@@ -2,6 +2,7 @@
   "language": "sat",
   "name": "Santali",
   "reviewed": false,
+  "open_polite": {"leading": ["ᱟᱢ"], "trailing": [], "article": []},
   "actions": {
     "zoom_in": [
       "ᱡᱩᱢ ᱤᱱ"
@@ -11,6 +12,7 @@
     ],
     "maximize": [
       "ᱯᱷᱩᱞ ᱥᱠᱨᱤᱱ"
-    ]
+    ],
+    "open_app": ["{app} jhij me", "{app} ᱡᱷᱤᱡ ᱢᱮ"]
   }
 }

@@ -15,7 +15,9 @@
       "दायीं": "right", "बीच": "centre", "बीच वाली": "centre", "पहली": "1"
     }
   },
+  "open_polite": {"leading": ["mujhe", "मुझे", "bhai", "भाई", "तुम", "आप", "क्या आप", "क्या", "जरा", "ज़रा", "aap", "tum", "kya aap", "jara", "zara"], "trailing": ["हो", "हैं", "please"], "article": []},
   "actions": {
+    "open_app": ["{app} kholo", "{app} khol sakte ho", "{app} khol do", "{app} खोलो", "{app} खोल दो", "{app} खोल सकते हो", "{app} खोल सकते हैं", "{app} खोल दीजिए", "{app} khol sakte hain", "{app} khol dijiye"],
     "maximize": ["full screen karo", "window full screen karo", "window badi karo", "window bada karo", "maximize karo",
                  "poori screen pe karo", "फुल स्क्रीन करो", "विंडो बड़ी करो", "पूरी स्क्रीन पर करो"],
     "minimize": ["minimize karo", "window chhupao", "window chupao", "मिनिमाइज़ करो", "विंडो छुपाओ"],

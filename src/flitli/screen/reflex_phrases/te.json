@@ -2,6 +2,7 @@
   "language": "te",
   "name": "Telugu",
   "reviewed": false,
+  "open_polite": {"leading": ["మీరు", "దయచేసి"], "trailing": [], "article": []},
   "actions": {
     "zoom_in": [
       "జూమ్ ఇన్"
@@ -11,6 +12,7 @@
     ],
     "maximize": [
       "ఫుల్ స్క్రీన్"
-    ]
+    ],
+    "open_app": ["{app} teruvu", "{app} తెరువు", "{app} తెరవగలరా", "{app} తెరిచి ఇవ్వండి", "{app} teravagalara"]
   }
 }
