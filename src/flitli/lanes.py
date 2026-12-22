@@ -40,7 +40,10 @@ from typing import Callable
 
 from . import languages
 
-PROGRESS_GAP_S = 6.0  # at most one spoken progress line this often
+# Spoken progress lines are off: for one request the person hears one opening line and one finish
+# line, and asks ("how far is it?") for more. Set a gap in seconds to hear them again.
+PROGRESS_GAP_S = float("inf")
+ACTING_TOOLS = frozenset({"do_task", "correct_task", "stop_task", "instant_action"})
 HISTORY = 3  # earlier tasks added to each brief
 TRANSCRIPT = 12  # lines of the conversation a new talker is told when the language changes
 MAX_ROUNDS = 4  # talker replies with tool calls in a row before it must just talk
@@ -134,7 +137,9 @@ def instruction(language: str = "", camera: bool = False, instructions: str = ""
         "and call do_task with a full English brief. While a task runs: a change or correction goes to "
         "correct_task, 'stop', 'ruko' or 'bas' to stop_task, and a question about the work is answered from "
         "task_status and the notes. Window moves and settings (full screen, minimize, side by side, other "
-        "screen, zoom, volume, brightness, dark mode) go to instant_action, not do_task. "
+        "screen, zoom, volume, brightness, dark mode) go to instant_action, not do_task. Opening an app goes "
+        "to instant_action with open_app and the app's name, not do_task; when instant_action says 'not done', "
+        "call do_task. A name that sounds like a well-known app is that app, not a file ('gas code' is VS Code). "
         "Use diagram when asked to draw, simplify, update or clear an on-screen explanation. "
         "Use screen_note for visible text and color changes. For guidance only, send do_task a "
         "brief beginning GUIDE ONLY and ask it to point without clicking or editing. "
@@ -192,6 +197,22 @@ def label(brief: str) -> str:
     return " ".join(words[:LABEL_WORDS]) + ("…" if len(words) > LABEL_WORDS else "")
 
 
+def routine(call: "Call", result: str) -> bool:
+    """True when a tool result holds nothing new for the person: it did what
+    the talker already said it would."""
+    if call.name == "do_task":
+        return result.startswith("started")
+    if call.name == "correct_task":
+        return result == "passed to the task"
+    if call.name == "stop_task":
+        return result.startswith("stopped")
+    if call.name == "instant_action":
+        return not result.startswith(("not ", "error"))
+    if call.name in ("diagram", "screen_note"):
+        return not result.startswith("error")
+    return False
+
+
 def task_number(text) -> str:
     """"2", "#2", "task 2" -> "2"."""
     t = str(text or "").strip().lower().lstrip("#")
@@ -211,6 +232,7 @@ class Task:
     state: str = "working"  # working, waiting or done (#131)
     background: bool = False  # started while another task ran: its finish is said by the talker
     announced: bool = False
+    told: bool = False  # the person has heard the talker say what is being done
 
     def line(self) -> str:
         steps = "; ".join(self.steps[-STATUS_STEPS:]) or "planning"
@@ -295,7 +317,7 @@ class Lanes:
         when do_task started a new task during this turn, else None."""
         if language:
             self.language = language
-        self._local.started = []
+        self._local.started, self._local.said = [], ""
         said = (getattr(heard, "text", "") or "").strip()
         if said and not said.startswith("["):
             self.said_lines.append(f"user: {said}")
@@ -312,8 +334,8 @@ class Lanes:
         """Speak each reply and run its calls, until the talker just talks. With
         `parallel`, a round that started a task hands the rest to a thread."""
         while heard is not None:
-            self._say_heard(heard)
             calls = list(getattr(heard, "calls", []) or [])
+            self._say_round(heard, calls, rounds)
             if not calls or rounds >= MAX_ROUNDS:
                 return
             rounds += 1
@@ -321,20 +343,67 @@ class Lanes:
             with self._lock:
                 frames, self._frames = self._frames, []
             if parallel and getattr(self._local, "started", None):  # the doer starts now; the talker's follow-up goes on beside it
-                self.follow_up = threading.Thread(target=self._follow, args=(results, frames, rounds),
+                args = (results, frames, rounds, self._local.said, list(self._local.started))
+                self.follow_up = threading.Thread(target=self._follow, args=args,
                                                   name="flitli-talker-follow-up", daemon=True)
                 self.follow_up.start()
                 return
-            heard = self.ask("results", results, frames) if frames else self.ask("results", results)
+            heard = self._answer_calls(results, frames)
 
-    def _follow(self, results, frames, rounds: int) -> None:
+    def _answer_calls(self, results, frames):
+        """Give the talker its tool results. Results with nothing new in them
+        are only acknowledged: no second model call where the talker's protocol
+        allows it, and no second line for what the person already heard."""
+        if frames:
+            return self.ask("results", results, frames)
+        said = bool(self._local.said)
+        if all(routine(c, r) for c, r in results) and (said or all(c.name == "do_task" for c, _ in results)):
+            heard = self.ask("acknowledge", results, said)
+            if said and heard is not None:  # whatever it says now only repeats the opening line
+                audio = getattr(heard, "audio", None)
+                if audio is not None:
+                    audio.cancel()
+                heard.reply, heard.audio = "", None
+            return heard
+        return self.ask("results", results)
+
+    def _say_round(self, heard, calls, rounds: int) -> None:
+        """Speak one answer of a turn, unless it only announces again what was announced."""
+        line = " ".join((getattr(heard, "reply", "") or "").lower().split()).strip(".!।… ")
+        again = line == self._local.said or (bool(calls) and all(c.name in ACTING_TOOLS for c in calls))
+        if rounds and self._local.said and again:
+            audio = getattr(heard, "audio", None)
+            if audio is not None:
+                audio.cancel()
+            return
+        self._say_heard(heard)
+        if line and line != "ok":
+            self._local.said = line
+            for _brief, tid in self._local.started or []:
+                self.mark_told(tid)
+
+    def mark_told(self, task_id: str) -> None:
+        with self._lock:
+            task = self.tasks.get(task_id)
+            if task is not None:
+                task.told = True
+
+    def told(self, task_id: str) -> bool:
+        """True once the person has heard what this task is about to do."""
+        with self._lock:
+            task = self.tasks.get(task_id)
+            return task is not None and task.told
+
+    def _follow(self, results, frames, rounds: int, said: str = "", started=()) -> None:
         """The talker's answer to the tool results, while the doer already works.
         A task it starts here is handed to on_started."""
-        self._local.started = []
+        earlier = list(started)
+        self._local.started, self._local.said = list(earlier), said
         try:
-            heard = self.ask("results", results, frames) if frames else self.ask("results", results)
-            self._rounds(heard, rounds, False)
-            for brief, tid in self._local.started:
+            if earlier and all(self.stopped(tid) for _, tid in earlier):
+                return  # stopped meanwhile: nothing left to talk about
+            self._rounds(self._answer_calls(results, frames), rounds, False)
+            for brief, tid in self._local.started[len(earlier):]:
                 if self.on_started is not None:
                     self.on_started(brief, tid)
         except Exception:  # a dropped follow-up never stops the task
@@ -399,7 +468,7 @@ class Lanes:
                 full = with_context(brief, self.history)
                 self._next += 1
                 task = Task(full, own=[self._said] if self._said else [], id=str(self._next), label=label(brief),
-                            background=bool(active))
+                            background=bool(active), told=bool(getattr(self._local, "said", "")))
                 self.tasks[task.id] = task
                 started = getattr(self._local, "started", None)
                 if started is not None:

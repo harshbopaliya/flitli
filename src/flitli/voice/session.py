@@ -478,6 +478,8 @@ class Link:
         async def call(s):
             if getattr(s, "open_error", None) is not None:
                 raise s.open_error
+            if method == "acknowledge" and not hasattr(s, method):
+                return await s.results(args[0])
             return await getattr(s, method)(*args)
 
         if method == "note":

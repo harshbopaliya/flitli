@@ -37,6 +37,7 @@ from .openai_live import WAIT_S as OPENAI_WAIT_S
 from .openai_realtime import NOT_TRANSCRIBED, TEXT_DELTAS, TRANSCRIBED, OpenAIRealtimeSession
 from .reply_audio import ReplyAudio, rate_of
 from .stt import STTError
+from .turn_language import turn_language
 
 # OpenAI Realtime's spoken reply and its transcript (GA names first, then the beta's)
 AUDIO_DELTAS = ("response.output_audio.delta", "response.audio.delta")
@@ -67,12 +68,25 @@ class _OwnVoice:
 
     own_voice = True
     on_audio = None
+    _mute = False
+
+    async def acknowledge(self, pairs, said: bool = False):
+        """Tool results with nothing new in them. The protocol still needs
+        them answered; when the person already heard the opening line, the
+        answer is read but its voice is dropped and its words are not said."""
+        if not said:
+            return await self.results(pairs)
+        self._mute = True
+        try:
+            return await self.results(pairs)
+        finally:
+            self._mute = False
 
     def _new_reply(self) -> None:
         self._reply = None
 
     def _audio(self, pcm: bytes, rate: int) -> None:
-        if not self.own_voice or not pcm:
+        if not self.own_voice or not pcm or self._mute:
             return
         if self._reply is None:
             self._reply = ReplyAudio(rate)
@@ -288,11 +302,22 @@ class OpenAIRealtimeTalker(_OwnVoice, OpenAIRealtimeSession):
         item = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}
         await self._socket().send(json.dumps({"type": "conversation.item.create", "item": item}))
 
-    async def results(self, pairs, images=()):
-        ws = self._socket()
+    async def _outputs(self, pairs) -> None:
         for call, out in pairs:
             item = {"type": "function_call_output", "call_id": call.id, "output": out}
-            await ws.send(json.dumps({"type": "conversation.item.create", "item": item}))
+            await self._socket().send(json.dumps({"type": "conversation.item.create", "item": item}))
+
+    async def acknowledge(self, pairs, said: bool = False):
+        """OpenAI Realtime answers only when asked (response.create): after the
+        opening line, the outputs are added and no answer is requested."""
+        if not said:
+            return await self.results(pairs)
+        await self._outputs(pairs)
+        return None
+
+    async def results(self, pairs, images=()):
+        ws = self._socket()
+        await self._outputs(pairs)
         if images:  # the webcam frame, after the call's output, before the answer
             content = [{"type": "input_image", "image_url": f"data:{_jpeg(img)};base64,{base64.b64encode(img).decode()}"}
                        for img in images]
@@ -362,6 +387,7 @@ class SarvamTalker:
     bridge = None
     camera = False  # offer camera_frame; make_talker turns it on only for a model that reads pictures
     instructions = ""  # the person's standing instructions (#132)
+    spoken = ""  # the conversation's language when none was set by hand: it follows the person
     warm_interval = 30.0  # the loop's model connection pool stays warm across short voice pauses
 
     def __init__(self, model, stt, language: str = "", on_partial=None) -> None:
@@ -369,10 +395,11 @@ class SarvamTalker:
         self.on_partial = on_partial or (lambda text: None)
         self.seconds, self.expired = 0.0, False
         self.history: list = []
+        self._system_language = ""
         self._model_loop = None
         self._model_used_at = 0.0
 
-    def _system(self):
+    def _system(self, language: str = ""):
         from ..lanes import instruction, tools
         from ..llm.base import Message
 
@@ -381,7 +408,8 @@ class SarvamTalker:
             protocol = protocol.replace("the user's language", "English")
             protocol += (f" Write visible screen_note text and diagram labels in {languages.name(self.language)}. "
                          "Only the spoken say field will be translated automatically.")
-        return Message("system", instruction("en" if self.bridge else self.language, self.camera, self.instructions)
+        language = self._system_language = language or self.language or self.spoken
+        return Message("system", instruction("en" if self.bridge else language, self.camera, self.instructions)
                        + protocol)
 
     def _remember(self, message):
@@ -406,6 +434,9 @@ class SarvamTalker:
         from .session import Heard
         from .usage import add_talker_call
 
+        lang = language or languages.normalize(self.language) or self.spoken or languages.guess(said)
+        if self.history and not self.bridge and lang and lang != self._system_language:
+            self.history[0] = self._system(lang)  # reply in the language of this turn
         if hasattr(self.model, "client"):
             self.model.client = None  # a connection belongs to one event loop
         answer, early, pending = "", "", None
@@ -425,7 +456,6 @@ class SarvamTalker:
         self._model_used_at = time.monotonic()
         self._remember(Message("assistant", answer))
         reply, calls = parse_reply(answer)
-        lang = language or languages.normalize(self.language) or languages.guess(said)
         if self.bridge and reply:
             if pending is not None and reply == early:
                 reply = await pending
@@ -437,7 +467,21 @@ class SarvamTalker:
         from ..llm.base import Message
 
         self._remember(Message("user", text))
+        if not text.startswith("["):  # typed by the person, not a note from the agent
+            self.spoken = turn_language(text, "", self.spoken, self.language)
         return await self._ask(text)
+
+    async def acknowledge(self, pairs, said: bool = False):
+        """Tool results with nothing new: kept in the conversation, with no
+        model call (this talker's protocol asks for none)."""
+        self._results(pairs)
+        return None
+
+    def _results(self, pairs, images=()) -> None:
+        from ..llm.base import Message
+
+        out = [{"tool": c.name, "result": r} for c, r in pairs]
+        self._remember(Message("user", "[results] " + json.dumps(out, ensure_ascii=False), images=list(images)))
 
     async def hear_foreground(self, pcm: bytes, rate: int = RATE):
         return await self.hear(pcm, rate, foreground=True)
@@ -475,6 +519,7 @@ class SarvamTalker:
         from ..llm.base import Message
 
         transcript_at = time.perf_counter()
+        heard.language = self.spoken = turn_language(heard.text, heard.language, self.spoken, self.language)
         if not foreground and is_stop(heard.text):
             return Heard(heard.text, heard.language or self.language, transcript_at=transcript_at)
         if foreground:
@@ -490,10 +535,7 @@ class SarvamTalker:
         return result
 
     async def results(self, pairs, images=()):
-        from ..llm.base import Message
-
-        out = [{"tool": c.name, "result": r} for c, r in pairs]
-        self._remember(Message("user", "[results] " + json.dumps(out, ensure_ascii=False), images=list(images)))
+        self._results(pairs, images)
         try:
             return await self._ask("")
         finally:

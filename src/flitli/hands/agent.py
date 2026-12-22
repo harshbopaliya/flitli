@@ -180,6 +180,8 @@ class Hooks:
     # The status pill (#42): before each step, wait while paused; False when stopping, so no step starts.
     gate: Callable[[], bool] = lambda: True
     progress: Callable[[int, int], None] = lambda step, total: None  # "Step 3 of 6"
+    # the language to write in now, when the person may change it while the task runs ("": as at the start)
+    language: Callable[[], str] = lambda: ""
 
 
 @dataclass
@@ -321,7 +323,8 @@ CAMERA_ON = """  camera "what to look at" one picture from the user's webcam, on
 
 def system_prompt(language: str, found_apps: dict[str, str], has_browser: bool, tree_summary: str, cwd: str,
                   has_screen: bool = False, has_camera: bool = False, has_wait: bool = False,
-                  instructions: str = "", new_place: str = "", words: list[str] | None = None) -> str:
+                  instructions: str = "", new_place: str = "", words: list[str] | None = None,
+                  told: bool = False) -> str:
     from ..instructions import block
     from .names import words_block
 
@@ -331,6 +334,10 @@ def system_prompt(language: str, found_apps: dict[str, str], has_browser: bool, 
         "in Latin letters)")
     places = "\n".join(f"  {name}: {path}" for name, path in user_folders().items())
     os_name = f"{platform.system()} {platform.release()}"
+    begin = ("""- The user has already heard what you are about to do: do not announce it with say. The done text is the
+  one thing they hear at the end, so put the result or the answer in it, and do not say it first.""" if told else
+             """- Begin your first reply with one short say that tells the user what you are about to do, e.g. that you are
+  opening VS Code and writing the game, then the actions in the same reply. Do not wait for an answer.""")
     return f"""You are Flitli, an agent that does tasks on the user's computer for people who are not technical.
 They only see the result. Do the task with as few steps as possible.
 
@@ -361,8 +368,7 @@ Write actions, one per line, and nothing else. Use the first one that can do the
 
 Rules:
 - Write every say, ask and done text in {lang}. Commands, paths and code stay as they are.
-- Begin your first reply with one short say that tells the user what you are about to do, e.g. that you are
-  opening VS Code and writing the game, then the actions in the same reply. Do not wait for an answer.
+{begin}
 - When the user asks for a program, script or game: write the file, open it in VS Code so they see the code
   (app vscode "path"; Notepad if VS Code is not installed, even when they named Notepad), then start it so they
   see it running.
@@ -393,7 +399,8 @@ class DoAgent:
                  max_turns: int = MAX_TURNS, tree: FileTree | None = None,
                  browser_profile: bool = False, browser_cdp: str = "", camera=None,
                  own_words: Callable[[], str] | None = None, instructions: str = "", checkpoint=None,
-                 journal=None, new_place: str | None = None, words: list[str] | None = None):
+                 journal=None, new_place: str | None = None, words: list[str] | None = None,
+                 announced: Callable[[], bool] | None = None):
         self.provider = provider
         self.hooks = hooks
         self.language = language
@@ -421,6 +428,12 @@ class DoAgent:
         self.words = list(words or [])  # the user's own words, spelled their way
         self._said: list[str] = []  # what the agent told the user in this task
         self._frames: list[bytes] = []  # webcam frames for the next results message, sent once
+        # Someone else talks with the person (the talker, lanes.py): () -> True once they have heard what is
+        # being done. Then the person hears one opening line and the finish line. None: every say is spoken.
+        self.announced = announced
+        self._spoke = self._acted = self._looked = self._unsaid = False
+        # what the task has done so far, kept when it is stopped or fails, for its report
+        self.outcome = Outcome()
 
     def execute(self, action: Action) -> str | None:
         """Run one action. Returns its result text for the model, or None for
@@ -485,12 +498,27 @@ class DoAgent:
         if verb == "ask":
             return "the user said yes" if self.hooks.confirm(arg) else "the user said no"
         if verb == "say":
-            self._said.append(arg)
-            self.hooks.say(arg)
+            if not self._unsaid:
+                self._say(arg)
             return "said"
         if verb == "done":
             return None
         return f"unknown action {verb}"
+
+    def _say(self, text: str) -> None:
+        self._said.append(text)
+        self._spoke = True
+        self.hooks.say(text)
+
+    def _extra_line(self, later: list[Action]) -> bool:
+        """True when a say, followed by `later` in the same reply, would be one
+        line too many for the person listening."""
+        if self.announced is None or self._looked:  # a camera answer may be in the say
+            return False
+        verbs = {a.verb for a in later}
+        if "done" in verbs and verbs <= {"say", "done"}:
+            return self._acted  # the done line is the finish line
+        return self._spoke or self.announced()  # one opening line only
 
     def look(self, what: str) -> str:
         """One webcam frame for the next request (#129): only with the camera
@@ -560,9 +588,7 @@ class DoAgent:
                 return (f'the user said "{new_folder.name}" is not the right name. Tell them with say that you '
                         "will use the name they say next, then finish with done.")
         if not any(name.lower() in s.lower() for s in self._said):
-            line = f'Making the {"folder" if is_folder else "file"} "{name}" in {where}'
-            self._said.append(line)
-            self.hooks.say(line)
+            self._say(f'Making the {"folder" if is_folder else "file"} "{name}" in {where}')
         return ""
 
     def write(self, path: str, content: str) -> str:
@@ -637,6 +663,8 @@ class DoAgent:
 
         cp = self.checkpoint
         self._task_text = task
+        self.outcome = Outcome()
+        self._spoke = self._acted = self._looked = self._unsaid = False
         if self.journal is not None:
             self.journal.begin(task, self.cwd)  # lists the folders while the model plans the first step
         try:
@@ -644,6 +672,10 @@ class DoAgent:
         except asyncio.CancelledError:  # stopped by the person
             if cp is not None:
                 cp.delete()
+            self._partial(self.outcome, "Stopped by the user.")
+            raise
+        except Exception as exc:  # what it did and cost is still reported
+            self._partial(self.outcome, str(exc) or type(exc).__name__)
             raise
         finally:
             if self.journal is not None:  # what changed, for flitli undo, however the task ended
@@ -655,10 +687,19 @@ class DoAgent:
             cp.delete()
         return out
 
+    def _partial(self, out: Outcome, summary: str) -> None:
+        """Close the books on a task that did not get to its end."""
+        if not out.done:
+            out.summary = summary
+        try:
+            self._finalize(out)
+        except Exception:
+            pass
+
     async def _run(self, task: str) -> Outcome:
         from .checkpoint import resumed_note
 
-        out = Outcome()
+        out = self.outcome
         cp = self.checkpoint
         first = 1
         if cp is not None and cp.resumable:  # "continue": the saved task, from its next turn
@@ -676,7 +717,8 @@ class DoAgent:
             system = system_prompt(self.language, self.found_apps, self.has_browser, self.tree.summary(), self.cwd,
                                    has_screen=self.hooks.gui is not None, has_camera=self.camera is not None,
                                    has_wait=self.hooks.wait is not None, instructions=self.instructions,
-                                   new_place=self.new_place if self.new_place != self.cwd else "", words=self.words)
+                                   new_place=self.new_place if self.new_place != self.cwd else "", words=self.words,
+                                   told=self.announced is not None and self.announced())
             messages = [Message("system", system), Message("user", task)]
             if cp is not None:  # held, written at the first step: a drop in turn 1 can resume too
                 cp.task, cp.messages, cp.turn = task, list(messages), 0
@@ -684,6 +726,7 @@ class DoAgent:
         recent: list[tuple[str, ...]] = []
         cost_known = True
         total_cost = 0.0
+        language = self.language  # what the model was told to write in
         for turn in range(first, self.max_turns + 1):
             if self.hooks.stopped():
                 out.summary = "Stopped by the user."
@@ -709,32 +752,41 @@ class DoAgent:
                 usage.input_tokens = usage.output_tokens = 0
                 if hasattr(usage, "cached_tokens"):
                     usage.cached_tokens = 0
+            now = self.hooks.language()
+            if now and now != language:  # they switched language while the task ran
+                language = now
+                last = messages[-1]
+                messages[-1] = Message(last.role, last.content + "\n\nThe user now speaks "
+                                       f"{languages.name(now)}: write every say, ask and done text in it from now on.",
+                                       images=last.images)
             asked = time.perf_counter()
-            async for chunk in self.provider.stream(compact(messages), max_tokens=MAX_REPLY_TOKENS):
-                reply += chunk
-            took = (time.perf_counter() - asked) * 1000
-            out.model_ms += took
-            out.model_calls += 1
-            if out.model_calls == 1:
-                out.first_model_ms = took
+            try:
+                async for chunk in self.provider.stream(compact(messages), max_tokens=MAX_REPLY_TOKENS):
+                    reply += chunk
+            finally:  # a call cut short by a stop or a failure still took time and tokens
+                took = (time.perf_counter() - asked) * 1000
+                out.model_ms += took
+                out.model_calls += 1
+                if out.model_calls == 1:
+                    out.first_model_ms = took
+                usage = getattr(self.provider, "usage", None)
+                if usage is not None:
+                    turn_in = usage.input_tokens
+                    turn_out = usage.output_tokens
+                    turn_cached = getattr(usage, "cached_tokens", 0)
+                    out.input_tokens += turn_in
+                    out.output_tokens += turn_out
+                    out.cached_tokens += turn_cached
+                    active = getattr(self.provider, "last", None) or self.provider
+                    turn_cost = getattr(self.provider, "turn_cost_inr", reported_cost_inr(
+                        getattr(active, "name", ""), turn_in, turn_out, turn_cached))
+                    if turn_cost is None:
+                        cost_known = False
+                    else:
+                        total_cost += turn_cost
+                    out.model_cost_inr = total_cost if cost_known else None
             for m in messages:  # a webcam frame is sent once, then dropped (#129)
                 m.images = []
-            usage = getattr(self.provider, "usage", None)
-            if usage is not None:
-                turn_in = usage.input_tokens
-                turn_out = usage.output_tokens
-                turn_cached = getattr(usage, "cached_tokens", 0)
-                out.input_tokens += turn_in
-                out.output_tokens += turn_out
-                out.cached_tokens += turn_cached
-                active = getattr(self.provider, "last", None) or self.provider
-                turn_cost = getattr(self.provider, "turn_cost_inr", reported_cost_inr(
-                    getattr(active, "name", ""), turn_in, turn_out, turn_cached))
-                if turn_cost is None:
-                    cost_known = False
-                else:
-                    total_cost += turn_cost
-                out.model_cost_inr = total_cost if cost_known else None
             actions = parse(reply)[:MAX_ACTIONS_PER_TURN]
             messages.append(Message("assistant", reply))
             signature = tuple(a.raw for a in actions)
@@ -774,17 +826,23 @@ class DoAgent:
                     self.journal.ready()  # the folders are listed before anything changes
                 if cp is not None and action.verb != "done":
                     cp.start(action.raw)
+                self._unsaid = action.verb == "say" and self._extra_line(actions[i:])
                 acted = time.perf_counter()
-                result = self.execute(action)
-                took = (time.perf_counter() - acted) * 1000
-                out.act_ms += took
-                if action.verb == "gui":
-                    out.screen_ms += took
+                try:
+                    result = self.execute(action)
+                finally:
+                    took = (time.perf_counter() - acted) * 1000
+                    out.act_ms += took
+                    if action.verb == "gui":
+                        out.screen_ms += took
+                self._acted = self._acted or action.verb not in ("say", "done")
+                self._looked = self._looked or action.verb == "camera"
                 if cp is not None and action.verb != "done":
                     cp.finish(action.raw)
                 if result is None:
                     out.done = True
                     out.summary = action.arg
+                    self._finalize(out)  # done from here on, even if a stop lands while it is said
                     self.hooks.say(action.arg)
                     self._finalize(out)
                     return out

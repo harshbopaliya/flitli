@@ -91,7 +91,8 @@ def test_the_first_spoken_reply_comes_before_the_doers_first_step():
     doer.start()
     doer.join(5)
     assert timeline == ["said: Theek hai, Chrome khol raha hoon.", "step: Open Google Chrome"]
-    assert script.asked[1] == ("results", ([(call("do_task", brief="Open Google Chrome"), "started")],))
+    # the opening line was said, so the tool result is only acknowledged: no second announcement
+    assert script.asked[1] == ("acknowledge", ([(call("do_task", brief="Open Google Chrome"), "started")], True))
 
 
 def test_a_correction_mid_task_reaches_the_doer_before_its_next_step():
