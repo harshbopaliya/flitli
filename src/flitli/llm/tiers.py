@@ -40,7 +40,7 @@ _LIST_ITEM = re.compile(r"^\s*(?:\d+[.)]|[-*•])\s", re.M)
 LONG_WORDS = 60
 # Notes Flitli adds after the request itself (lanes.with_context, live._with_cut).
 # They are about earlier tasks, so they say nothing about how hard this one is.
-_NOTES = re.compile(r"\n\n(?:Earlier tasks in this conversation|\(The user said this while|\(Open windows, front first)")
+_NOTES = re.compile(r"\n\n(?:Earlier tasks in this conversation|\(The user said this while|\(Open windows, front first|\(Write say and done in)")
 
 
 def starting_tier(task: str) -> str:

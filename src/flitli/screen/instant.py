@@ -27,6 +27,8 @@ from .monitors import Monitor, Rect
 # what each action does, for the talker's tool and for `flitli` help text
 ACTIONS: dict[str, str] = {
     "open_app": "open an installed app alone or focus its existing window (required target: app name)",
+    "new_window": "open one more window of an app, also when it is already open (required target: app name)",
+    "web_search": "search Google in the user's browser and show the results (required target: the words to search)",
     "maximize": "make the front window fill its screen",
     "minimize": "minimize the front window",
     "restore": "bring the front window back to its normal size",
@@ -47,10 +49,11 @@ ACTIONS: dict[str, str] = {
     "dark_mode_on": "turn on dark mode for Windows and apps",
     "dark_mode_off": "turn on light mode for Windows and apps",
 }
-NEEDS_TARGET = {"open_app", "tile", "move_to_screen", "switch_to"}
+NEEDS_TARGET = {"open_app", "new_window", "web_search", "tile", "move_to_screen", "switch_to"}
 
-# the only kinds of step an instant action takes; nothing closes, deletes, types or sends
-STEP_KINDS = {"open_app", "place", "show", "key", "media", "brightness", "theme", "focus"}
+# the only kinds of step an instant action takes; nothing closes, deletes or sends, and the only typing is a
+# search in the address bar of a Google tab (web.py)
+STEP_KINDS = {"open_app", "new_window", "web_search", "place", "show", "key", "media", "brightness", "theme", "focus"}
 SHOW = {"maximize", "minimize", "restore"}
 MEDIA = {"volume_up", "volume_down", "mute"}
 ZOOM_KEYS = {"zoom_in": "ctrl+plus", "zoom_out": "ctrl+minus", "zoom_reset": "ctrl+0"}
@@ -153,13 +156,18 @@ def plan(action: str, target: str | None, desk: Desktop) -> tuple[list[Step], st
     if action not in ACTIONS:
         raise ValueError(f"unknown instant action {action!r}")
     target = (target or "").strip()
-    if action == "open_app":
+    if action == "web_search":
+        if not target:
+            raise NotNow("Search for what?")
+        return [Step("web_search", value=target)], f"Searched Google for {target}"
+    if action in ("open_app", "new_window"):
         from . import open_app
 
         app = open_app.resolve(target)
         if app is None:
             raise NotNow("App not confidently identified")
-        return [Step("open_app", value=app.name)], f"Opened {app.display_name}"
+        return [Step(action, value=app.name)], (f"Opened {app.display_name}" if action == "open_app" else
+                                                f"Opened a new {app.display_name} window")
     if action in ZOOM_KEYS:
         return [Step("key", value=ZOOM_KEYS[action])], {"zoom_in": "Zoomed in", "zoom_out": "Zoomed out",
                                                          "zoom_reset": "Zoom back to normal"}[action]
@@ -229,17 +237,27 @@ def do(action: str, target: str | None = None, desk: Desktop | None = None) -> R
     """Plan and run an instant action. Never raises for "can't do it here":
     the Result says so, and the caller hands the task to the agent instead."""
     t0 = time.perf_counter()
-    if action == "open_app":
+    if action == "web_search":
+        from . import web
+
+        try:
+            where = web.search(target or "")
+        except (OSError, RuntimeError, ValueError) as exc:
+            return Result(False, f"Could not search: {exc}")
+        return Result(True, f"Searched Google for {target}, {where}", [Step("web_search", value=target or "")],
+                      (time.perf_counter() - t0) * 1000)
+    if action in ("open_app", "new_window"):
         from . import open_app
 
         app = open_app.resolve(target or "")
         if app is None:
             return Result(False, "App not confidently identified")
         try:
-            open_app.launch(app)
+            (open_app.launch if action == "open_app" else open_app.new_window)(app)
         except (OSError, RuntimeError) as exc:
             return Result(False, f"Could not open {app.display_name}: {exc}")
-        return Result(True, f"Opened {app.display_name}", [Step("open_app", value=app.name)],
+        said = f"Opened {app.display_name}" if action == "open_app" else f"Opened a new {app.display_name} window"
+        return Result(True, said, [Step(action, value=app.name)],
                       (time.perf_counter() - t0) * 1000)
     if desk is None and sys.platform != "win32":
         from .portable import Input
@@ -289,7 +307,8 @@ TOOL = {
             "action": {"type": "string", "enum": list(ACTIONS)},
             "target": {"type": "string", "description": "tile: 2, 3 or 4; move_to_screen: next, other, left, "
                                                          "right, centre, top, bottom, primary or a number; "
-                                                         "switch_to or open_app: the app's name (required)"},
+                                                         "switch_to, open_app or new_window: the app's name; "
+                                                         "web_search: the words to search, as the user said them"},
         },
         "required": ["action"],
     },

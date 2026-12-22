@@ -18,6 +18,8 @@ import threading
 import time
 from typing import Callable
 
+from .. import languages
+
 BUSY = (-2147418111, -2146777998, -2147417846)  # Excel refuses calls while a cell is being edited or a box is open
 TRIES, RETRY_S = 8, 0.35
 MAX_ROWS, MAX_COLS = 60, 20  # most cells shown by read
@@ -27,6 +29,10 @@ WAIT_S = 45.0
 ASK_S = 95.0  # and longer when the person may be asked first
 UNSAFE = re.compile(r"WEBSERVICE|FILTERXML|\bCALL\s*\(|REGISTER|\bEXEC\s*\(|HYPERLINK|\|.*!", re.I)  # formulas that reach outside
 NUMBER = re.compile(r"-?(?:0|[1-9]\d{0,14})(?:\.\d+)?")
+
+
+# What Flitli itself wrote: (workbook, sheet, row, column) -> value. It may change that without asking.
+_ours: dict[tuple, object] = {}
 
 
 class ExcelError(RuntimeError):
@@ -129,7 +135,8 @@ def read(app) -> str:
     return f"{where}, cells from {column(left)}{top}:\n{text}{more}"
 
 
-def write(app, cell: str, body: str, new: bool = False, confirm: Callable[[str], bool] = lambda q: False) -> str:
+def write(app, cell: str, body: str, new: bool = False, confirm: Callable[[str], bool] = lambda q: False,
+          language: str = "") -> str:
     rows = rows_of(body)
     top, left = corner(cell or "A1")
     if new or not app.Workbooks.Count:
@@ -137,10 +144,12 @@ def write(app, cell: str, body: str, new: bool = False, confirm: Callable[[str],
     sheet = app.ActiveSheet
     place = f"{column(left)}{top}:{column(left + len(rows[0]) - 1)}{top + len(rows) - 1}"
     target = sheet.Range(place)
-    old = [v for r in grid(target.Value2) for v in r if v is not None]
+    sheet_key = (app.ActiveWorkbook.Name, sheet.Name)
+    old = [v for i, r in enumerate(grid(target.Value2)) for j, v in enumerate(r)
+           if v is not None and _ours.get((*sheet_key, top + i, left + j)) != v]
     if old:
         kept = ", ".join(show(v) for v in old[:5])
-        if not confirm(f'Replace what is in {place} of "{app.ActiveWorkbook.Name}"?\n  {kept}'):
+        if not confirm(f"{languages.replace_question(place, app.ActiveWorkbook.Name, language)}\n  {kept}"):
             return f"nothing was written: {place} already holds {kept}, and the user did not say to replace it. Use empty cells."
     for i, r in enumerate(rows):  # a row at a time: COM takes a flat list, not a table
         line = sheet.Range(f"{column(left)}{top + i}:{column(left + len(r) - 1)}{top + i}")
@@ -151,6 +160,7 @@ def write(app, cell: str, body: str, new: bool = False, confirm: Callable[[str],
                   and not str(v).startswith("="))
     if missing:
         raise ExcelError(f"Excel did not take {missing} of the cells in {place}")
+    _ours.update({(*sheet_key, top + i, left + j): v for i, r in enumerate(back) for j, v in enumerate(r)})
     count = sum(v is not None for r in rows for v in r)
     return f'wrote {count} cells in {place} of "{app.ActiveWorkbook.Name}", sheet "{sheet.Name}", and checked them. Not saved.'
 
@@ -173,7 +183,8 @@ def _app(start: bool):  # pragma: no cover - needs Excel
     return app
 
 
-def run(arg: str, body: str | None, confirm: Callable[[str], bool], connect: Callable = _app) -> str:
+def run(arg: str, body: str | None, confirm: Callable[[str], bool], connect: Callable = _app,
+        language: str = "") -> str:
     """One `excel` action; returns a line for the model, never raises."""
     words = arg.replace('"', " ").replace("'", " ").split()
     reading = body is None
@@ -202,7 +213,7 @@ def run(arg: str, body: str | None, confirm: Callable[[str], bool], connect: Cal
 
     def _write_once(app) -> str:
         _patient(lambda: app.Workbooks.Count)  # wait until it answers, so a retry never writes twice
-        return write(app, cell, body or "", new, confirm)
+        return write(app, cell, body or "", new, confirm, language)
 
     thread = threading.Thread(target=work, daemon=True)
     thread.start()

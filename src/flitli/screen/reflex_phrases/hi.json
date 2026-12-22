@@ -17,6 +17,8 @@
   },
   "open_polite": {"leading": ["mujhe", "मुझे", "bhai", "भाई", "तुम", "आप", "क्या आप", "क्या", "जरा", "ज़रा", "aap", "tum", "kya aap", "jara", "zara"], "trailing": ["हो", "हैं", "please"], "article": []},
   "actions": {
+    "new_window": ["{app} ki nayi window kholo", "{app} ka naya window kholo", "nayi {app} window kholo", "naya {app} window kholo", "{app} की नई विंडो खोलो", "{app} का नया विंडो खोलो", "नया {app} विंडो खोलो", "नई {app} विंडो खोलो"],
+    "web_search": ["google par {query} search karo", "google pe {query} search karo", "google mein {query} search karo", "{query} google par search karo", "{query} google pe search karo", "गूगल पर {query} सर्च करो", "गूगल पर {query} खोजो", "गूगल में {query} सर्च करो", "{query} गूगल पर सर्च करो"],
     "open_app": ["{app} kholo", "{app} khol sakte ho", "{app} khol do", "{app} खोलो", "{app} खोल दो", "{app} खोल सकते हो", "{app} खोल सकते हैं", "{app} खोल दीजिए", "{app} khol sakte hain", "{app} khol dijiye"],
     "maximize": ["full screen karo", "window full screen karo", "window badi karo", "window bada karo", "maximize karo",
                  "poori screen pe karo", "फुल स्क्रीन करो", "विंडो बड़ी करो", "पूरी स्क्रीन पर करो"],

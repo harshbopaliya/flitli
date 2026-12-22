@@ -146,6 +146,13 @@ OPENING = {
 }
 
 
+SEARCHING = {"en": "Searching Google for {app}", "hi": "गूगल पर {app} खोज रहा हूँ", "gu": "ગૂગલમાં {app} શોધી રહ્યો છું"}
+
+
+def searching(query: str, code: str | None = "") -> str:
+    return SEARCHING.get(normalize(code) or "en", "Google: {app}").format(app=query)
+
+
 def opening(app: str, code: str | None = "") -> str:
     return OPENING.get(normalize(code) or "en", "{app}").format(app=app)
 
@@ -164,7 +171,32 @@ NO_WORDS = {
 }
 
 
+# Other ways to agree, only as a short answer ("कर दो", "go ahead").
+YES_PHRASES = ("do it", "go ahead", "replace", "replace it", "correct", "right", "kar do", "kar dijiye", "karo", "kari do",
+               "kari dyo", "kari nakho", "barabar", "sahi", "bilkul", "कर दो", "कर दीजिए", "करो", "बदल दो", "सही", "बिल्कुल",
+               "बिलकुल", "કરી દો", "કરી નાખો", "કરો", "બદલી દો", "બરાબર", "સાચું", "ਕਰ ਦਿਓ", "করুন", "করো", "செய்யுங்கள்",
+               "చేయండి", "ಮಾಡಿ", "ചെയ്യൂ", "करा", "କରନ୍ତୁ", "کر دو")
+
+
+# Asked before Excel cells that hold something are replaced.
+REPLACE = {
+    "en": 'Replace what is in {place} of "{book}"?', "hi": '"{book}" के {place} में जो लिखा है, उसे बदल दूँ?',
+    "gu": '"{book}" ના {place} માં જે લખેલું છે તે બદલી દઉં?',
+}
+
+
+def replace_question(place: str, book: str, code: str | None = "") -> str:
+    try:
+        code = normalize(code)
+    except LanguageError:
+        code = "en"
+    return REPLACE.get(code, REPLACE["en"]).format(place=place, book=book)
+
+
 def is_yes(text: str) -> bool:
     """True when the answer says yes and nothing in it says no."""
     words = {w.strip(".,!?।॥،۔؟\"'") for w in text.lower().replace("’", "'").split()}
-    return bool(words & YES_WORDS) and not words & NO_WORDS
+    if words & NO_WORDS:
+        return False
+    short = " ".join(w for w in (x.strip(".,!?।॥،۔؟\"'") for x in text.lower().split()) if w)
+    return bool(words & YES_WORDS) or (len(short.split()) <= 4 and any(f" {p} " in f" {short} " for p in YES_PHRASES))

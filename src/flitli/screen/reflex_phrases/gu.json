@@ -15,6 +15,8 @@
   },
   "open_polite": {"leading": ["mane", "મને", "bhai", "ભાઈ", "tame", "shu tame", "shu", "તમે", "શું તમે", "શું", "જરા", "zara", "jara", "mara mate", "મારા માટે", "maherbani karine", "flitli"], "trailing": ["છો", "please", "cho", "chho", "na", "ne", "ને", "ના"], "article": []},
   "actions": {
+    "new_window": ["{app} ni navi window kholo", "{app} nu navu window kholo", "navi {app} window kholo", "navu {app} window kholo", "{app} ની નવી વિન્ડો ખોલો", "{app} નું નવું વિન્ડો ખોલો", "નવી {app} વિન્ડો ખોલો", "નવું {app} વિન્ડો ખોલો"],
+    "web_search": ["google ma {query} search karo", "google par {query} search karo", "google ma {query} shodho", "{query} google ma search karo", "{query} google par search karo", "ગૂગલમાં {query} સર્ચ કરો", "ગૂગલમાં {query} શોધો", "ગૂગલ પર {query} સર્ચ કરો", "{query} ગૂગલમાં સર્ચ કરો"],
     "open_app": ["{app} kholo", "{app} kholi sakho", "{app} kholi shaksho", "{app} kholi aapo", "{app} ખોલો", "{app} ખોલી શકો", "{app} ખોલી આપો", "{app} ખોલી શકશો", "{app} ખોલી શકો છો", "{app} ખોલી આપશો", "{app} kholi aapsho", "{app} khol", "{app} kholsho", "{app} open karo", "{app} open kari aapo", "{app} open kari shako", "{app} open kari shaksho", "{app} kholi nakho", "{app} ખોલ", "{app} ખોલશો", "{app} ઓપન કરો", "{app} ઓપન કરી આપો", "{app} ઓપન કરી શકો", "{app} ખોલી નાખો"],
     "maximize": ["full screen karo", "aakhi screen karo", "આખી સ્ક્રીન કરો", "ફુલ સ્ક્રીન કરો", "વિન્ડો મોટી કરો"],
     "minimize": ["minimize karo", "મિનિમાઇઝ કરો", "વિન્ડો છુપાવો"],

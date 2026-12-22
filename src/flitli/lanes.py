@@ -141,8 +141,9 @@ def instruction(language: str = "", camera: bool = False, instructions: str = ""
         "task_status and the notes. Window moves and settings (full screen, minimize, side by side, other "
         "screen, zoom, volume, brightness, dark mode) go to instant_action, not do_task. Opening an app goes "
         "to instant_action with open_app only when opening it is all they ask; when they also want something done "
-        "in it ('open Excel and write 1 to 10'), call do_task with the whole request instead. When instant_action says 'not done', "
-        "call do_task. A name that sounds like a well-known app is that app, not a file ('gas code' is VS Code). "
+        "in it ('open Excel and write 1 to 10') , call do_task with the whole request instead. When instant_action says 'not done', "
+        "call do_task. A new window of an app is new_window, and a search on Google or the web is web_search, both "
+        "instant_action; only a search for the user's own files is do_task. A name that sounds like a well-known app is that app, not a file ('gas code' is VS Code). "
         "Use diagram when asked to draw, simplify, update or clear an on-screen explanation. "
         "Use screen_note for visible text and color changes. For guidance only, send do_task a "
         "brief beginning GUIDE ONLY and ask it to point without clicking or editing. "
@@ -192,6 +193,10 @@ def with_context(brief: str, history) -> str:
         return brief
     lines = [f"- {b} -> {s or 'no result'}" for b, s in done]
     return brief + "\n\nEarlier tasks in this conversation, most recent last (data, for context):\n" + "\n".join(lines)
+
+
+def audio_of(heard):
+    return getattr(heard, "audio", None)
 
 
 def label(brief: str) -> str:
@@ -336,11 +341,21 @@ class Lanes:
     def _rounds(self, heard, rounds: int, parallel: bool) -> None:
         """Speak each reply and run its calls, until the talker just talks. With
         `parallel`, a round that started a task hands the rest to a thread."""
+        checked = False
         while heard is not None:
             calls = list(getattr(heard, "calls", []) or [])
-            self._say_round(heard, calls, rounds)
+            checking = bool(calls) and all(c.name == "task_status" for c in calls)
+            if checking and audio_of(heard) is not None:
+                audio_of(heard).cancel()
+            if not checking:  # "I will check" says nothing: the answer to it follows
+                self._say_round(heard, calls, rounds)
             if not calls or rounds >= MAX_ROUNDS:
                 return
+            if checking and checked:  # looking again at once shows nothing new
+                self._say_round(heard, [], rounds)
+                self.ask("acknowledge", [(c, "no change") for c in calls], True)
+                return
+            checked = checked or checking
             rounds += 1
             results = [(c, self.run(c)) for c in calls]
             with self._lock:

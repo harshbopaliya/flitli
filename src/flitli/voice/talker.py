@@ -396,6 +396,7 @@ class SarvamTalker:
         self.seconds, self.expired = 0.0, False
         self.history: list = []
         self._system_language = ""
+        self._held = ("", 0.0)  # (the start of a request, when it was heard): see opener.py
         self._model_loop = None
         self._model_used_at = 0.0
 
@@ -437,6 +438,9 @@ class SarvamTalker:
         lang = language or languages.normalize(self.language) or self.spoken or languages.guess(said)
         if self.history and not self.bridge and lang and lang != self._system_language:
             self.history[0] = self._system(lang)  # reply in the language of this turn
+            last = self.history[-1]
+            if last.role == "user" and len(self.history) > 2:  # else it copies the language of its earlier lines
+                self.history[-1] = Message(last.role, f"{last.content}\n(Reply in {languages.name(lang)}.)", images=last.images)
         if hasattr(self.model, "client"):
             self.model.client = None  # a connection belongs to one event loop
         answer, early, pending = "", "", None
@@ -517,8 +521,18 @@ class SarvamTalker:
         if not heard.text:  # nothing understood: nothing for the model
             return Heard("", heard.language or self.language, "")
         from ..llm.base import Message
+        from .opener import KEEP_S, is_opener, join
 
         transcript_at = time.perf_counter()
+        (start, at), self._held = self._held, ("", 0.0)
+        if start and time.monotonic() - at <= KEEP_S:
+            heard.text = join(start, heard.text)
+        if foreground and is_opener(heard.text):  # they paused after "Can you": wait for the rest
+            self._held = (heard.text, time.monotonic())
+            self.on_partial(heard.text.rstrip(".?!।") + "…")
+            result = Heard("", heard.language or self.language, "")
+            result.held = True
+            return result
         heard.language = self.spoken = turn_language(heard.text, heard.language, self.spoken, self.language)
         if not foreground and is_stop(heard.text):
             return Heard(heard.text, heard.language or self.language, transcript_at=transcript_at)

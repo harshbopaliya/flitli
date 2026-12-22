@@ -47,6 +47,10 @@ SAFE_KEYS = {"ctrl+s", "ctrl+c", "ctrl+z", "ctrl+y", "ctrl+a", "ctrl+f", "ctrl+t
 
 
 PHRASES = Path(__file__).with_name("reflex_phrases")
+RAW = {"open_app", "new_window", "web_search"}  # matched on the exact words, so no word of a name is dropped
+MAX_QUERY_WORDS = 12
+SECOND_STEP = re.compile(r"\b(?:and|then|aur|ane|phir|pachi) (?:open|write|send|save|copy|click|tell|read|play|make|download)"
+                         r"|\b(?:my|mari|mara|mera|meri) (?:file|folder|computer|desktop|downloads)|\bit$|\bthis$", re.I)
 MAX_WORDS = 8  # longer than this is a real task, not a reflex
 
 
@@ -108,7 +112,7 @@ def _patterns() -> list[tuple[re.Pattern, str, str]]:
     found = []
     for data in phrase_files().values():
         for action, phrases in data.get("actions", {}).items():
-            if action == "open_app":
+            if action in RAW:
                 continue
             for p in phrases:
                 text, target = (p[0], p[1]) if isinstance(p, list) else (p, "")
@@ -122,8 +126,8 @@ def _patterns() -> list[tuple[re.Pattern, str, str]]:
     return found
 
 
-@lru_cache(maxsize=1)
-def _open_patterns() -> tuple[re.Pattern, ...]:
+@lru_cache(maxsize=4)
+def _open_patterns(action: str = "open_app") -> tuple[re.Pattern, ...]:
     """Only boundary politeness is optional; never strip words inside a target."""
     def optional(words):
         alternatives = "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True))
@@ -136,8 +140,9 @@ def _open_patterns() -> tuple[re.Pattern, ...]:
         endings = "|".join(re.escape(w) for w in sorted(polite.get("trailing", []), key=len, reverse=True))
         trailing = rf"(?: (?:{endings}))*" if endings else ""
         article = optional(polite.get("article", []))
-        for phrase in data.get("actions", {}).get("open_app", []):
+        for phrase in data.get("actions", {}).get(action, []):
             body = re.escape(phrase).replace(re.escape("{app}"), article + "(?P<app>.+?)")
+            body = body.replace(re.escape("{query}"), "(?P<query>.+?)")
             found.append(re.compile(prefix + body + trailing))
     return tuple(found)
 
@@ -147,12 +152,20 @@ def _instant(text: str) -> Reflex | None:
     from . import open_app
 
     raw = " ".join(unicodedata.normalize("NFC", text).casefold().strip().rstrip(".!?,\u0964\u0965\u061f\u06d4 ").split())
-    for pattern in _open_patterns():
-        m = pattern.fullmatch(raw)
-        if m:
-            app = open_app.resolve(m["app"])
-            if app is not None:
-                return Reflex("instant", why=f"open app {app.display_name}", action="open_app", target=app.name)
+    for action in ("new_window", "open_app"):
+        for pattern in _open_patterns(action):
+            m = pattern.fullmatch(raw)
+            if m:
+                app = open_app.resolve(m["app"])
+                if app is not None:
+                    why = f"open app {app.display_name}" if action == "open_app" else f"new {app.display_name} window"
+                    return Reflex("instant", why=why, action=action, target=app.name)
+    # the phrase that explains the most words wins: "google ma X search karo", not "google" + the rest
+    queries = [m["query"] for m in (p.fullmatch(raw) for p in _open_patterns("web_search")) if m]
+    if queries:
+        query = re.sub(r"^(?:about|for) ", "", min(queries, key=len))
+        if query and len(query.split()) <= MAX_QUERY_WORDS and not SECOND_STEP.search(query):
+            return Reflex("instant", why=f"search Google for {query}", action="web_search", target=query)
     t = _strip(text)
     if not t or len(t.split()) > MAX_WORDS:
         return None

@@ -391,6 +391,7 @@ Rules:
   see it running.
 - When the user only asks to open an app and names no file or folder, open the app alone (app NAME with no
   arguments, or start it with no arguments). Never open it on the working folder or a folder they didn't name.
+  Then write done; do not look at it with gui. A new window of an open app: its own flag, e.g. app vscode -n.
 - Prefer run and app over browser, and browser over gui. Never use gui for files, folders, documents or settings.
 - Write files with write, in the folder the user named; if none, new folders and documents go in
   {new_place or cwd}.
@@ -478,7 +479,7 @@ class DoAgent:
 
             if action.cut_off:
                 return "this block had no end line, so nothing was written. Send it again."
-            return excel.run(arg, action.body, self.hooks.confirm)
+            return excel.run(arg, action.body, self.hooks.confirm, language=self.hooks.language() or self.language)
         if verb == "app":
             parts = split_args(arg)
             if not parts:
@@ -853,10 +854,11 @@ class DoAgent:
                     self.journal.ready()  # the folders are listed before anything changes
                 if cp is not None and action.verb != "done":
                     cp.start(action.raw)
-                if not self._acted and not self._pushed and (action.verb == "cannot" or action.verb == "done" and self._nudged):
+                if not self._acted and not self._pushed and (action.verb == "cannot" or action.verb == "done" and (self._nudged or self.announced is not None)):
                     self._pushed = True  # giving up, or "done", with nothing tried: once more
                     results.append(f"[{i}] {action.raw}\nNothing was done yet. You can act on this computer: use the "
-                                   "actions above now. Write cannot only after trying.")
+                                   "actions above now. Only if the task was just a question, write done again with "
+                                   "the answer. Write cannot only after trying.")
                     break
                 if action.verb == "done" and any(FAILED.search(r) for r in results):
                     results.append(f"[{i}] done was not said: an action before it in this reply did not work. "

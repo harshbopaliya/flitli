@@ -98,7 +98,8 @@ def test_follow_ups_with_news_are_still_spoken(name, result):
     lanes = Lanes(script, speak=lambda text, lang: spoken.append(text))
     lanes.run = lambda c: result
     lanes.said("x")
-    assert spoken == ["Looking.", "Here is the news."] and script.asked[1][0] == "results"
+    opening = [] if name == "task_status" else ["Looking."]  # "I will check" is not said: the answer follows
+    assert spoken == [*opening, "Here is the news."] and script.asked[1][0] == "results"
 
 
 def test_falling_back_to_do_task_does_not_announce_again():
