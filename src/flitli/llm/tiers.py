@@ -40,7 +40,7 @@ _LIST_ITEM = re.compile(r"^\s*(?:\d+[.)]|[-*•])\s", re.M)
 LONG_WORDS = 60
 # Notes Flitli adds after the request itself (lanes.with_context, live._with_cut).
 # They are about earlier tasks, so they say nothing about how hard this one is.
-_NOTES = re.compile(r"\n\n(?:Earlier tasks in this conversation|\(The user said this while)")
+_NOTES = re.compile(r"\n\n(?:Earlier tasks in this conversation|\(The user said this while|\(Open windows, front first)")
 
 
 def starting_tier(task: str) -> str:
@@ -62,7 +62,7 @@ NO_ACTIONS_NOTE = "Write actions only"
 RESULTS_PREFIX = "Results:"
 _FAILED = re.compile(
     r"^(?:exit -?[1-9]\d*$|could not |the screen agent could not continue|stopped after \d+ screen steps"
-    r"|this block had no end line|unknown action |no picture:)", re.M)
+    r"|this block had no end line|unknown action |no picture:|error: )", re.M)
 
 
 def _steps(reply: str) -> list[str]:

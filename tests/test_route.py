@@ -132,7 +132,7 @@ def test_ceiling_holds_through_repeated_failure(tmp_path):
 
 
 def test_unusable_reply_moves_up_one_tier_and_keeps_the_conversation(tmp_path):
-    model, (small, medium, strong) = tiered(small=["I cannot"], medium=['done "ok"'])
+    model, (small, medium, strong) = tiered(small=["I cannot"], medium=['write "ok.txt" <<EOF\nx\nEOF\ndone "ok"'])
     result = run_agent(model, tmp_path)
     assert result.done and names(model) == [(LUNA, 1), (TERRA, 1)] and not strong.seen
     assert [m.role for m in medium.seen[0]] == ["system", "user", "assistant", "user"]
@@ -144,7 +144,7 @@ def test_unusable_reply_moves_up_one_tier_and_keeps_the_conversation(tmp_path):
 
 
 def test_empty_replies_reach_the_strong_tier_one_step_at_a_time(tmp_path):
-    model, _ = tiered(small=[""], medium=[""], strong=['done "ok"'])
+    model, _ = tiered(small=[""], medium=[""], strong=['write "ok.txt" <<EOF\nx\nEOF\ndone "ok"'])
     assert run_agent(model, tmp_path).done
     assert names(model) == [(LUNA, 1), (TERRA, 1), (ASTRA, 1)]
 

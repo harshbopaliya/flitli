@@ -159,6 +159,11 @@ class LiveScreen:
         with self._cond:
             return encode(self._snap) if self._snap is not None else ""
 
+    def titles(self) -> tuple[str, list[str]]:
+        """The front window's title and the other open windows'."""
+        with self._cond:
+            return (self._snap.title, list(self._snap.windows)) if self._snap is not None else ("", [])
+
     def _clean(self) -> bool:
         """The newest read began after the last change, in the window still in front."""
         snap = self._snap
