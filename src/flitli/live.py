@@ -1322,7 +1322,7 @@ class Live:
                                 if self.dry_run or not self.screen else None,
                                 language=language or self.language, clock=self.clock,
                                 camera=self.camera.frame if self.camera is not None else None,
-                                windows=self._window_lines,
+                                windows=self._window_lines, remember=self._remember,
                                 on_stop_task=self._stop_task, speaking=self._lock_held,
                                 parallel=True,  # the doer starts while the talker answers the tool call (#125)
                                 on_started=lambda brief, tid: self._start_background(
@@ -1432,6 +1432,13 @@ class Live:
             return standing().text
         except Exception:  # an unreadable file was reported at start; the task goes on without it
             return ""
+
+    def _remember(self, text: str, forget: bool) -> str:
+        """"Yaad rakho ...": one line added to their instructions file, or taken out."""
+        from .instructions import remember
+
+        return remember(text, forget, getattr(self.cfg, "instructions_file", None),
+                        str(getattr(self.cfg, "instructions", "") or ""))
 
     def _lock_held(self) -> bool:
         """True while the person is talking (the onset lock is held)."""
