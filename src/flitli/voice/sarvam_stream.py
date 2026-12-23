@@ -35,7 +35,14 @@ from .stt import KEEPALIVE, SARVAM_MAX_SECONDS, STTError, SarvamSTT, Transcript
 
 CHUNK = RATE // 10 * 2  # 100 ms of 16-bit audio
 QUIET_S = 0.8  # after the flush, no new transcript for this long: it is final
-WAIT_S = 15.0
+WAIT_S = 2.5  # after the flush, no transcript at all for this long: there were no words
+TOTAL_S = 6.0  # the longest wait for words after the person stops, retry included
+FINAL_S = 3.0  # realtime: the final transcript is due this soon, else the recording is sent again
+REPEAT = "Speech recognition took too long. Please say that again."
+
+
+class STTTimeout(STTError):
+    """No words within TOTAL_S: the person is asked to say it again."""
 
 
 def _connect(url: str, key: str):
@@ -79,6 +86,19 @@ class SarvamStreamSTT:
         finally:
             await stack.aclose()
 
+    def _close_later(self, closing) -> None:
+        """Close a connection without making the person wait for it (a dead
+        network can hold a close handshake for many seconds)."""
+        task = asyncio.create_task(closing)
+        self._closing.add(task)
+
+        def finished(task):
+            self._closing.discard(task)
+            if not task.cancelled():
+                task.exception()
+
+        task.add_done_callback(finished)
+
     async def wait_closed(self):
         if self._closing:
             await asyncio.gather(*self._closing, return_exceptions=True)
@@ -113,30 +133,33 @@ class SarvamStreamSTT:
                 recording.extend(block)
                 yield block
             submitted = True
+            limit.reschedule(asyncio.get_running_loop().time() + TOTAL_S)
 
         audio = remember()
         try:
-            return await self._realtime(audio, on_partial)
-        except TimeoutError:
-            # A handshake timeout can happen while the user is still speaking.
-            async for _ in audio:
-                pass
-            if not submitted or not recording or seconds(recording) > SARVAM_MAX_SECONDS:
-                raise
-            self.retried = True
-            buffered = SarvamSTT(self.api_key, "https://api.sarvam.ai", self.model,
-                                 self.language, self.mode)
-            try:
-                async with asyncio.timeout(20):
+            # no limit while they speak; TOTAL_S from the moment they stop (set in remember)
+            async with asyncio.timeout(None) as limit:
+                try:
+                    return await self._realtime(audio, on_partial)
+                except TimeoutError:
+                    # A handshake timeout can happen while the user is still speaking.
+                    async for _ in audio:
+                        pass
+                    if not submitted or not recording or seconds(recording) > SARVAM_MAX_SECONDS:
+                        raise
+                    self.retried = True
+                    buffered = SarvamSTT(self.api_key, "https://api.sarvam.ai", self.model,
+                                         self.language, self.mode)
                     return await buffered.transcribe(bytes(recording))
-            except TimeoutError as exc:
-                raise STTError("Sarvam timed out on streaming and recorded audio. Please repeat the request.") from exc
+        except TimeoutError as exc:
+            raise STTTimeout(REPEAT) from exc
 
     async def _realtime(self, blocks, on_partial):
         """Manual endpointing. Partial hypotheses are display-only, never commands."""
         if not self.api_key:
             raise STTError("no Sarvam key (set SARVAM_API_KEY)")
-        async with AsyncExitStack() as stack:
+        stack = AsyncExitStack()
+        try:
             async with asyncio.timeout(4):
                 ws = await stack.enter_async_context((self.connect or _connect)(self.realtime_url(), self.api_key))
             ended = False
@@ -169,18 +192,14 @@ class SarvamStreamSTT:
                         await ws.send(block[i:i + CHUNK])
                 ended = True
                 await ws.send(json.dumps({"event": "speech_end"}))
-                result = await asyncio.wait_for(reader, 4)
-                shutdown = asyncio.create_task(self._shutdown(ws, stack.pop_all()))
-                self._closing.add(shutdown)
-                def finished(task):
-                    self._closing.discard(task)
-                    if not task.cancelled():
-                        task.exception()
-                shutdown.add_done_callback(finished)
+                result = await asyncio.wait_for(reader, FINAL_S)
+                self._close_later(self._shutdown(ws, stack.pop_all()))
                 return result
             finally:
                 reader.cancel()
                 await asyncio.gather(reader, return_exceptions=True)
+        finally:
+            self._close_later(stack.aclose())  # empty once the shutdown has taken the socket
 
     def url(self) -> str:
         code = languages.to_sarvam(self.language) if self.language else "unknown"
@@ -196,60 +215,70 @@ class SarvamStreamSTT:
             raise STTError("no Sarvam key (set SARVAM_API_KEY)")
         if rate != RATE:
             pcm = resample(pcm, rate, RATE)
+        stack = AsyncExitStack()
+        try:
+            async with asyncio.timeout(TOTAL_S):  # all of it is after they stopped speaking
+                return await self._stream(pcm, on_partial, stack)
+        except TimeoutError as exc:
+            raise STTTimeout(REPEAT) from exc
+        finally:
+            self._close_later(stack.aclose())
+
+    async def _stream(self, pcm: bytes, on_partial: Callable[[str], None], stack: AsyncExitStack) -> Transcript:
         text, code = "", ""
-        async with (self.connect or _connect)(self.url(), self.api_key) as ws:
-            # A recv started before flush may already be waiting for 15s.
-            # Re-arm that same read at flush, without cancelling a pending frame.
-            loop = asyncio.get_running_loop()
-            deadline = asyncio.timeout(None)
-            flushed = False
+        ws = await stack.enter_async_context((self.connect or _connect)(self.url(), self.api_key))
+        # A recv started before flush may already be waiting.
+        # Re-arm that same read at flush, without cancelling a pending frame.
+        loop = asyncio.get_running_loop()
+        deadline = asyncio.timeout(None)
+        flushed = False
 
-            def arm() -> None:
-                deadline.reschedule(loop.time() + (self.quiet_s if text else WAIT_S))
+        def arm() -> None:
+            deadline.reschedule(loop.time() + (self.quiet_s if text else WAIT_S))
 
-            async def receive() -> None:
-                nonlocal text, code
-                while True:
-                    raw = await ws.recv()
-                    msg = json.loads(raw)
-                    data = msg.get("data") or {}
-                    if msg.get("type") == "error":
-                        raise STTError(f"Sarvam streaming: {str(data.get('error') or data)[:200]}")
-                    if msg.get("type") == "data":
-                        text = merge(text, data.get("transcript", ""))
-                        code = data.get("language_code") or code
-                        if text:
-                            on_partial(text)
-                            if flushed:
-                                arm()
+        async def receive() -> None:
+            nonlocal text, code
+            while True:
+                raw = await ws.recv()
+                msg = json.loads(raw)
+                data = msg.get("data") or {}
+                if msg.get("type") == "error":
+                    raise STTError(f"Sarvam streaming: {str(data.get('error') or data)[:200]}")
+                if msg.get("type") == "data":
+                    text = merge(text, data.get("transcript", ""))
+                    code = data.get("language_code") or code
+                    if text:
+                        on_partial(text)
+                        if flushed:
+                            arm()
 
-            async def listen() -> None:
-                async with deadline:
-                    await receive()
+        async def listen() -> None:
+            async with deadline:
+                await receive()
 
-            if not pcm:
-                return Transcript("", languages.normalize(self.language))
-            reader = asyncio.create_task(listen())
-            try:
-                for i in range(0, len(pcm), CHUNK):
-                    audio = {"data": base64.b64encode(pcm[i:i + CHUNK]).decode(), "sample_rate": str(RATE),
-                             "encoding": "audio/wav"}
-                    await ws.send(json.dumps({"audio": audio}))
-                    await asyncio.sleep(0)
-                    if reader.done():
-                        await reader
-                await ws.send(json.dumps({"type": "flush"}))
-                flushed = True
-                if not reader.done():
-                    arm()
-                try:
+        if not pcm:
+            return Transcript("", languages.normalize(self.language))
+        reader = asyncio.create_task(listen())
+        try:
+            for i in range(0, len(pcm), CHUNK):
+                audio = {"data": base64.b64encode(pcm[i:i + CHUNK]).decode(), "sample_rate": str(RATE),
+                         "encoding": "audio/wav"}
+                await ws.send(json.dumps({"audio": audio}))
+                await asyncio.sleep(0)
+                if reader.done():
                     await reader
-                except TimeoutError:
-                    if not deadline.expired():
-                        raise
-            finally:
-                reader.cancel()
-                await asyncio.gather(reader, return_exceptions=True)
+            await ws.send(json.dumps({"type": "flush"}))
+            flushed = True
+            if not reader.done():
+                arm()
+            try:
+                await reader
+            except TimeoutError:
+                if not deadline.expired():
+                    raise
+        finally:
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
         language = languages.normalize(code) or languages.normalize(self.language) or languages.guess(text)
         self.seconds = seconds(pcm, RATE)
         return Transcript(text.strip(), language)

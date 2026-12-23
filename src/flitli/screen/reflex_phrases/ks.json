@@ -2,6 +2,7 @@
   "language": "ks",
   "name": "Kashmiri",
   "reviewed": false,
+  "open_polite": {"leading": ["مہربٲنی کٔرتھ"], "trailing": [], "article": []},
   "actions": {
     "zoom_in": [
       "زوم اِن"
@@ -11,6 +12,7 @@
     ],
     "maximize": [
       "فُل سکرین"
-    ]
+    ],
+    "open_app": ["{app} kholiv", "{app} کھولیو"]
   }
 }

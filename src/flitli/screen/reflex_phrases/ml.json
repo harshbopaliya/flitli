@@ -2,6 +2,7 @@
   "language": "ml",
   "name": "Malayalam",
   "reviewed": false,
+  "open_polite": {"leading": ["നിങ്ങൾ", "ദയവായി"], "trailing": [], "article": []},
   "actions": {
     "zoom_in": [
       "സൂം ഇൻ"
@@ -11,6 +12,7 @@
     ],
     "maximize": [
       "ഫുൾ സ്ക്രീൻ"
-    ]
+    ],
+    "open_app": ["{app} thurakku", "{app} തുറക്കൂ", "{app} തുറക്കാമോ", "{app} തുറന്നു തരൂ", "{app} thurakkamo"]
   }
 }

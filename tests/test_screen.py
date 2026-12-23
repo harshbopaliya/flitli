@@ -4,8 +4,11 @@ scripted model: nothing real is clicked or sent."""
 from __future__ import annotations
 
 import json
+import sys
 
 import pytest
+
+from conftest import last_state
 
 from flitli.config import ConfigError, load
 from flitli.hands.agent import GUI_ON, system_prompt
@@ -177,7 +180,9 @@ def test_gui_explains_when_the_screen_cannot_be_used(monkeypatch):
     from flitli.screen.setup import make_gui
 
     gui = make_gui(_cfg(monkeypatch, SARVAM_API_KEY="s"), "hi", confirm=lambda q: False)
-    assert "can't run" in gui("type in Notepad")
+    said = gui("type in Notepad")
+    # a Mac has a control list but no permission to read it there: it stops before any click
+    assert "can't run" in said or (sys.platform == "darwin" and "accessibility access unavailable" in said)
 
 
 def test_agent_prompt_mentions_the_screen_agent_only_when_on():
@@ -328,7 +333,7 @@ def test_reflexes(said, kind, value):
     assert r.kind == kind and (r.amount if kind == "scroll" else r.keys) == value
 
 
-@pytest.mark.parametrize("said", ["open notepad", "press alt+f4", "delete dabao", "scroll the page to the comments section please",
+@pytest.mark.parametrize("said", ["press alt+f4", "delete dabao", "scroll the page to the comments section please",
                                   "notepad kholo aur likho namaste", ""])
 def test_no_reflex_for_real_tasks_or_risky_keys(said):
     assert match(said) is None
@@ -369,7 +374,7 @@ def test_click_by_number_without_a_screenshot():
     assert a.run("press button 3") == "ok"
     assert c.calls == [("click", 340, 55, "left", 1)]  # the centre of #3, in screen pixels
     first = model.seen[0][1]
-    assert first.images == [] and '#3 Button "Button 3"' in first.content
+    assert first.images == [] and '"3":"Button 3"' in first.content and "@(" not in first.content
 
 
 def test_numbered_target_changed_during_confirmation_gets_a_fresh_plan():
@@ -391,7 +396,7 @@ def test_numbered_target_changed_during_confirmation_gets_a_fresh_plan():
     assert "Send unavailable" in a.run("send it")
     assert asked == ["Send"] and c.calls == []
     assert "proposed step did not run" in model.seen[1][1].content
-    assert 'Button "Delete"' in model.seen[1][1].content
+    assert '"button":{"1":"Delete"}' in model.seen[1][1].content
 
 
 def test_numbered_target_change_replans_at_most_twice():
@@ -435,7 +440,8 @@ def test_unknown_target_is_reported_not_clicked():
     model = Fake(replies=[json.dumps({"action": "click", "target": 99}), json.dumps({"action": "done", "summary": "ok"})])
     a = ScreenAgent(model, shot, c, ScreenHooks(), settle_s=0, reader_factory=lambda: FakeReader(Snapshot("App", items)))
     assert a.run("x") == "ok" and c.calls == []
-    assert "no control #99" in model.seen[1][1].content and model.seen[1][1].images
+    second = model.seen[1][1]  # the whole JSON again, not a picture
+    assert "no control #99" in second.content and '"6":"B6"' in second.content and second.images == []
 
 
 def test_claude_is_the_first_choice_for_brain_and_screen(monkeypatch):
@@ -501,7 +507,7 @@ def test_prompt_and_controls_tell_the_model_to_be_careful():
     a.run("type hello")
     system, user = model.seen[0][0].content, model.seen[0][1].content
     assert "never open a second copy" in system and "Never close windows" in system and "Ctrl+N" in system
-    assert 'Open windows: "notes.txt - Notepad"' in user
+    assert '"open":["notes.txt - Notepad"]' in user
 
 
 def test_dry_run_plans_three_steps_without_mouse_or_keyboard():
@@ -578,7 +584,7 @@ def test_dry_run_plans_reflex_without_running(monkeypatch, tmp_path):
     monkeypatch.setattr(live, "sys", Mock(wraps=sys, platform="win32"))
     lv.work(text="scroll down")
     assert any(e[0] == "show" and e[1].get("kind") == "plan" for e in events)
-    assert events[-1][:2] == ("state", "done") and "Dry run:" in events[-1][2]
+    assert last_state(events)[:2] == ("state", "done") and "Dry run:" in last_state(events)[2]
 
 
 def test_guard_can_only_make_steps_stricter(monkeypatch):
@@ -639,7 +645,7 @@ def test_guard_delete_button_waits_for_confirm_and_blocks_passwords():
 def test_agent_prompt_announces_first_and_shows_programs_in_vs_code():
     text = system_prompt("gu", {}, False, "", ".")
     assert "Begin your first reply with one short say" in text
-    assert "app vscode" in text and "start it so they" in text
+    assert 'app vscode -n' in text and 'start "file"' in text
     assert "Gujarati" in text
     unknown = system_prompt("", {}, False, "", ".")
     assert "same script" in unknown
@@ -655,7 +661,8 @@ def test_password_fields_are_blacked_out_before_model_upload(tmp_path):
     img.save(buf, "PNG")
     bright_shot = Shot(buf.getvalue(), 200, 120, 1.0)
 
-    items = pick([raw("Edit", "Password", (20, 30, 80, 25), password=True, value="hunter2")])
+    # a page that lists almost nothing, so a picture is needed
+    items = pick([raw("Edit", "Password", (20, 30, 80, 25), password=True, value="hunter2"), raw("Document", "", (0, 60, 200, 60))])
     assert items[0].value == "" and items[0].password is True
     snap = Snapshot("Sign in", items)
     shown = []
@@ -752,7 +759,7 @@ def test_snap_none_fails_closed_and_normal_app_capture_and_failures(tmp_path):
     assert shots_taken == [] and model2.seen[0][1].images == [] and not dbg.exists()
 
     # Screenshot capture failure (raising or empty bytes) does not crash or upload empty bytes.
-    items = pick([raw("Button", "OK", (10, 10, 40, 20))])
+    items = pick([raw("Button", "OK", (10, 10, 40, 20)), raw("Document", "", (0, 60, 200, 60))])
     normal_snap = Snapshot("Notepad", items)
     model3 = Fake(replies=[json.dumps({"action": "done", "summary": "ok"})])
     a_err = ScreenAgent(
@@ -761,7 +768,7 @@ def test_snap_none_fails_closed_and_normal_app_capture_and_failures(tmp_path):
     )
     assert a_err.run("edit note") == "ok" and model3.seen[0][1].images == []
 
-    # Normal non-sensitive app with <5 controls and no password fields sends the screenshot.
+    # A page that lists almost none of its controls, in a normal app, sends the screenshot.
     model4 = Fake(replies=[json.dumps({"action": "done", "summary": "ok"})])
     a_ok = ScreenAgent(
         model4, shot, FakeControl(), ScreenHooks(),
@@ -839,7 +846,7 @@ def test_password_boxes_are_blacked_out_before_encoding(monkeypatch):
     monkeypatch.setattr(watch, "encode_image", spy)
     monkeypatch.setattr(redact, "redact_image", lambda *a, **k: pytest.fail("no decode and re-encode needed"))
     w = watch.Watcher(grab=lambda: (Image.new("RGB", (200, 120), (240, 240, 240)), 0, 0))
-    items = pick([raw("Edit", "Password", (20, 30, 80, 25), password=True)])
+    items = pick([raw("Edit", "Password", (20, 30, 80, 25), password=True), raw("Document", "", (0, 60, 200, 60))])
     shown = []
     model = Fake(replies=[json.dumps({"action": "done", "summary": "ok"})])
     a = ScreenAgent(model, shot, FakeControl(), ScreenHooks(show=shown.append), watcher=w,

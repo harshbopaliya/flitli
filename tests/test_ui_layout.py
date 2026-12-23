@@ -76,5 +76,28 @@ def test_caption_shows_on_a_real_canvas():
             assert cap.shown and cap.size[0] > 50
             assert canvas.itemcget(cap.title, "state") == "normal"
             cap.hide()
+
+        def shown(item):
+            return canvas.itemcget(item, "state") == "normal"
+
+        cap.docked = True
+        line = "હું આ શીટમાં 1 થી 10 લખી દઉં છું."
+        cap.reply(line)
+        started = cap.reply_at
+        cap.say("Working")  # a step comes and goes under the reply
+        top = canvas.bbox(cap.subtitle[-1])[3]
+        assert shown(cap.subtitle[-1]) and canvas.itemcget(cap.subtitle[-1], "text") == line
+        assert cap.pos[1] >= top
+        cap.hide()
+        assert shown(cap.subtitle[-1])  # still whole
+        cap.reply(line)
+        assert cap.reply_at == started  # the same words again: no flicker
+        cap.show_cost("2.1 s · ₹0.05")
+        assert canvas.itemcget(cap.subtitle[-1], "text") == line and shown(cap.cost)
+        cap.tick(started + 1)
+        assert canvas.itemcget(cap.subtitle[-1], "fill") == "#ffffff"
+        cap.hide_reply()
+        cap.show_cost("")
+        assert not shown(cap.subtitle[-1]) and not shown(cap.cost)
     finally:
         root.destroy()

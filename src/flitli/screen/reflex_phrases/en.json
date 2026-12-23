@@ -1,7 +1,7 @@
 {
   "language": "en",
   "name": "English",
-  "reviewed": true,
+  "reviewed": false,
   "fillers": ["it", "this", "that", "these", "those", "the", "a", "an", "my", "all", "now", "can", "you", "could", "just"],
   "words": {
     "number": {"two": "2", "three": "3", "four": "4"},
@@ -11,7 +11,11 @@
       "main": "primary", "primary": "primary", "first": "1", "second": "2", "third": "3"
     }
   },
+  "open_polite": {"leading": ["here", "here,", "please", "can you", "could you", "hey", "flitli", "will you", "would you"], "trailing": ["please", "for me", "now"], "article": ["the"]},
   "actions": {
+    "new_window": ["open a new {app} window", "open new {app} window", "open another {app} window", "new {app} window", "open a new window of {app}", "open new window of {app}", "open a new window in {app}", "open one new {app} window", "open one more {app} window"],
+    "web_search": ["search {query} in google", "search {query} on google", "search for {query} on google", "search for {query} in google", "search about {query} on google", "search about {query} in google", "search google for {query}", "google {query}", "search in google {query}", "search on google {query}", "search in google about {query}"],
+    "open_app": ["open {app}", "please open {app}", "can you open {app}", "could you open {app}", "can you please open {app}", "launch {app}", "start {app}"],
     "maximize": ["maximize", "maximise", "maximize window", "maximise window", "full screen window",
                  "make window full screen", "make full screen", "make window bigger", "fill screen", "make window fill screen"],
     "minimize": ["minimize", "minimise", "minimize window", "minimise window", "hide window"],

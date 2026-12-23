@@ -356,9 +356,13 @@ def run(name: str, args: list[str], cwd: str | None = None, timeout_s: float = 3
     path = locate(app)
     if path is None:
         return ShellResult(line, 127, f"{app.name} is not installed on this computer")
-    argv = [path, *args]
+    argv: list[str] | str = [path, *args]
     if path.lower().endswith((".cmd", ".bat")):
-        argv = ["cmd", "/c", *argv]
+        if any('"' in a or "\n" in a for a in args):
+            return ShellResult(line, 2, 'could not start it: a quote mark or a line break can\'t be passed to this app')
+        # Every part in quotes, and one pair around them all that /s takes off: without it cmd drops the
+        # quotes and "C:\\My Folder\\x.py" falls apart at the space.
+        argv = 'cmd /d /s /c "' + " ".join(f'"{a}"' for a in argv) + '"'
     try:
         if app.name in {"notepad", "msoffice", "excel", "powerpoint"}:
             # Desktop apps remain open after launching. Waiting for

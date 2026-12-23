@@ -36,3 +36,28 @@ The offline tests exercise the configuration precedence, same-provider restricti
 ```powershell
 python -m pytest -o pythonpath=src -p no:cacheprovider tests/test_task_fast.py tests/test_task_cost.py tests/test_core.py
 ```
+
+## Model tiers
+
+`route = "auto"` (`FLITLI_ROUTE`, `--route auto`) replaces the single task model with three tiers. It is off by default. When it is on, `task_fast` is not used.
+
+| Tier | OpenAI | Anthropic | Override |
+|---|---|---|---|
+| small | gpt-6-luna | claude-haiku-5-5 | `route_small` |
+| medium | gpt-6.1-terra | claude-sonnet-5-6 | `route_medium` |
+| strong | gpt-6.3-astra | claude-opus-5-6 | `route_strong` |
+
+The vendor is the provider's. Other vendors have no built-in tiers, so only the provider's model runs unless you name others. A tier from another vendor is used only when that vendor's key is set.
+
+A task starts small. It starts medium when it clearly has several steps or asks for code. The model moves up one tier, keeping the conversation, after a reply with no action, after the same steps twice in a row, or after failed actions in two turns in a row. The strong tier is only reached this way. If a higher model fails before saying anything, the tier below takes the turn. A reply that started is never asked for again. The screen agent and the live talker are not routed.
+
+`route_max` (`FLITLI_ROUTE_MAX`, `--route-max`) is the ceiling: `small`, `medium` or `strong` (the default). `python main.py` sets it to `small`, so it runs GPT-6 Luna only. Raise it with:
+
+```powershell
+python main.py --route-max medium
+python main.py --route-max strong
+```
+
+The launcher's flag wins over the config file and `FLITLI_ROUTE_MAX`. To change the launcher's default, edit `live_args` in `main.py`. If you pass `--provider` to the launcher, tiers stay off unless you also pass `--route auto`.
+
+`flitli doctor` lists the tiers. Code can read `model.report` for each model's calls, tokens, time and cost in a task. The estimates use standard short-prompt rates; long-prompt surcharges are not counted.

@@ -2,6 +2,7 @@
   "language": "ur",
   "name": "Urdu",
   "reviewed": false,
+  "open_polite": {"leading": ["آپ", "براہ کرم", "کیا آپ"], "trailing": [], "article": []},
   "actions": {
     "zoom_in": [
       "زوم ان"
@@ -11,6 +12,7 @@
     ],
     "maximize": [
       "فل سکرین"
-    ]
+    ],
+    "open_app": ["{app} kholo", "{app} کھولو", "{app} کھول سکتے ہیں", "{app} کھول دیں", "{app} khol dijiye"]
   }
 }

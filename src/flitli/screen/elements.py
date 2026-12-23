@@ -37,8 +37,11 @@ TYPES = {
 }
 ACTIONABLE = {"Button", "CheckBox", "ComboBox", "Edit", "Link", "ListItem", "MenuItem", "RadioButton",
               "Slider", "TabItem", "TreeItem", "Document", "SplitButton", "HeaderItem", "DataItem"}
-P_RECT, P_FOCUS, P_TYPE, P_NAME, P_ENABLED, P_OFFSCREEN, P_PASSWORD, P_VALUE = (
-    30001, 30008, 30003, 30005, 30010, 30022, 30019, 30045)
+P_RECT, P_FOCUS, P_TYPE, P_NAME, P_ENABLED, P_OFFSCREEN, P_PASSWORD, P_VALUE, P_AUTO_ID = (
+    30001, 30008, 30003, 30005, 30010, 30022, 30019, 30045, 30011)
+FRAME_IDS = {"Minimize", "Maximize", "Restore", "Close", "Minimize-Restore", "Maximize-Restore"}  # never translated
+POPUPS = {"#32768", "ComboLBox", "Xaml_WindowedPopupClass", "Microsoft.UI.Content.PopupWindowSiteBridge",
+          "Net UI Tool Window"}  # open menus and lists: windows of their own, not part of the front window
 
 
 @dataclass
@@ -51,6 +54,7 @@ class Element:
     enabled: bool = True
     value: str = ""
     password: bool = False
+    frame: bool = False  # minimise, maximise or close, on the window's own frame
 
     @property
     def centre(self) -> tuple[int, int]:
@@ -72,6 +76,16 @@ class Snapshot:
     def useful(self) -> bool:
         """Enough named controls to act without a picture."""
         return sum(1 for e in self.items if e.kind in ACTIONABLE and e.name) >= 5
+
+    @property
+    def usable(self) -> bool:
+        """Enough to work from the screen JSON without a picture. A small dialog
+        with one real button is; a page or canvas that lists nothing is not."""
+        named = [e for e in self.items if e.kind in ACTIONABLE and e.name and not e.frame]
+        if sum(e.kind == "MenuItem" for e in named) == 1:  # the frame's own System menu
+            named = [e for e in named if e.kind != "MenuItem"]
+        page = any(e.kind == "Document" for e in self.items)
+        return len(named) >= (5 if page else 1)
 
     def to_text(self, to_picture=None) -> str:
         """One line per element. `to_picture(x, y)` maps screen pixels to the
@@ -197,9 +211,10 @@ def clip(text: str, n: int = NAME_CHARS) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
-def pick(raw: list[dict], most: int = MAX_ITEMS) -> list[Element]:
+def pick(raw: list[dict], most: int = MAX_ITEMS, chars: int = 0) -> list[Element]:
     """Keep what is worth showing: visible, sized, and either actionable or
     named text; actionable and focused ones first, then in screen order.
+    `chars`: keep this much of each name and value, for reading a window's text.
     `raw` items: kind, name, box, focused, enabled, offscreen, password, value."""
     keep = []
     for r in raw:
@@ -213,10 +228,10 @@ def pick(raw: list[dict], most: int = MAX_ITEMS) -> list[Element]:
     keep.sort(key=lambda r: (not r.get("focused"), r["kind"] not in ACTIONABLE, r["box"][1] // 20, r["box"][0]))
     out = []
     for i, r in enumerate(keep[:most], 1):
-        value = "" if r.get("password") else clip(r.get("value", ""), 40)
-        out.append(Element(i, r["kind"], clip(r.get("name", "")), tuple(int(v) for v in r["box"]),
+        value = "" if r.get("password") else clip(r.get("value", ""), chars or 40)
+        out.append(Element(i, r["kind"], clip(r.get("name", ""), chars or NAME_CHARS), tuple(int(v) for v in r["box"]),
                            bool(r.get("focused")), r.get("enabled", True) is not False, value,
-                           bool(r.get("password"))))
+                           bool(r.get("password")), bool(r.get("frame"))))
     out.sort(key=lambda e: (e.box[1] // 20, e.box[0]))
     for i, e in enumerate(out, 1):  # numbers follow reading order: top to bottom, left to right
         e.id = i
@@ -240,43 +255,101 @@ class Reader:  # pragma: no cover - needs Windows
         self.uia_mod = comtypes.client.GetModule("UIAutomationCore.dll")
         self.uia = comtypes.client.CreateObject(self.uia_mod.CUIAutomation, interface=self.uia_mod.IUIAutomation)
         cache = self.uia.CreateCacheRequest()
-        for prop in (P_RECT, P_FOCUS, P_TYPE, P_NAME, P_ENABLED, P_OFFSCREEN, P_PASSWORD, P_VALUE):
+        for prop in (P_RECT, P_FOCUS, P_TYPE, P_NAME, P_ENABLED, P_OFFSCREEN, P_PASSWORD, P_VALUE, P_AUTO_ID):
             cache.AddProperty(prop)
         self.cache = cache
         self.condition = self.uia.ControlViewCondition
+        self.walker = self.uia.ControlViewWalker
 
-    def snapshot(self, most: int = MAX_ITEMS) -> Snapshot:
+    def snapshot(self, most: int = MAX_ITEMS, of: int = 0) -> Snapshot:
+        """The front window's controls, or those of the window `of`."""
         import ctypes
 
-        hwnd = ctypes.windll.user32.GetForegroundWindow()
-        others = [t for h, t in open_windows() if h != hwnd][:12]
+        from .windows import listing
+
+        hwnd = of or ctypes.windll.user32.GetForegroundWindow()
+        others = [] if of else [w.line for w in listing() if w.hwnd != hwnd]
         if not hwnd:
             return Snapshot("", [], others)
         title = ctypes.create_unicode_buffer(256)
         ctypes.windll.user32.GetWindowTextW(hwnd, title, 256)
         try:
-            root = self.uia.ElementFromHandle(hwnd)
-            found = root.FindAllBuildCache(4, self.condition, self.cache)  # 4 = descendants
+            raw = self._controls(hwnd)
         except Exception:
             return Snapshot(title.value, [], others)
+        for popup in open_popups(hwnd):  # an open menu or drop-down list
+            try:
+                raw.extend(self._controls(popup))
+            except Exception:
+                continue
+        return Snapshot(clip(title.value, 80), pick(raw, 400, 300) if of else pick(raw, most), others, int(hwnd))
+
+
+    def _controls(self, hwnd: int) -> list[dict]:
+        root = self.uia.ElementFromHandle(hwnd)
+        found = root.FindAllBuildCache(4, self.condition, self.cache)  # 4 = descendants
         raw = []
         for i in range(min(found.Length, 2000)):
             el = found.GetElement(i)
             try:
-                kind = TYPES.get(el.GetCachedPropertyValue(P_TYPE), "")
-                rect = el.GetCachedPropertyValue(P_RECT)  # (left, top, width, height)
-                raw.append({
-                    "kind": kind, "name": el.GetCachedPropertyValue(P_NAME) or "",
-                    "box": tuple(rect) if rect else (0, 0, 0, 0),
-                    "focused": el.GetCachedPropertyValue(P_FOCUS),
-                    "enabled": el.GetCachedPropertyValue(P_ENABLED),
-                    "offscreen": el.GetCachedPropertyValue(P_OFFSCREEN),
-                    "password": el.GetCachedPropertyValue(P_PASSWORD),
-                    "value": el.GetCachedPropertyValue(P_VALUE) or "",
-                })
+                raw.append(self._raw(el))
             except Exception:
                 continue
-        return Snapshot(clip(title.value, 80), pick(raw, most), others, int(hwnd))
+        return raw
+
+    @staticmethod
+    def _raw(el) -> dict:
+        kind = TYPES.get(el.GetCachedPropertyValue(P_TYPE), "")
+        rect = el.GetCachedPropertyValue(P_RECT)  # (left, top, width, height)
+        return {
+            "kind": kind, "name": el.GetCachedPropertyValue(P_NAME) or "",
+            "box": tuple(rect) if rect else (0, 0, 0, 0),
+            "focused": el.GetCachedPropertyValue(P_FOCUS),
+            "enabled": el.GetCachedPropertyValue(P_ENABLED),
+            "offscreen": el.GetCachedPropertyValue(P_OFFSCREEN),
+            "password": el.GetCachedPropertyValue(P_PASSWORD),
+            "value": el.GetCachedPropertyValue(P_VALUE) or "",
+            "frame": kind == "Button" and el.GetCachedPropertyValue(P_AUTO_ID) in FRAME_IDS,
+        }
+
+    def at(self, x: int, y: int, up: int = 6) -> list[Element]:
+        """The control at a place on the screen and those around it, innermost
+        first: a few milliseconds, where a whole window can take a second."""
+        from ctypes import wintypes
+
+        el = self.uia.ElementFromPointBuildCache(wintypes.POINT(int(x), int(y)), self.cache)
+        found = []
+        while el and len(found) < up:
+            found.extend(pick([self._raw(el)], 1))
+            el = self.walker.GetParentElementBuildCache(el, self.cache)
+        return found
+
+
+def open_popups(hwnd: int) -> list[int]:  # pragma: no cover - needs Windows
+    """Open menus and drop-down lists of the program that owns `hwnd`."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+
+    def pid(h) -> int:
+        out = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(wintypes.HWND(h), ctypes.byref(out))
+        return out.value
+
+    mine, found = pid(hwnd), []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(h, _):
+        if user32.IsWindowVisible(h):
+            name = ctypes.create_unicode_buffer(64)
+            user32.GetClassNameW(h, name, 64)
+            if name.value in POPUPS and h != hwnd and pid(h) == mine:
+                found.append(h)
+        return True
+
+    user32.EnumWindows(each, 0)
+    return found
 
 
 def foreground() -> int:
@@ -473,19 +546,28 @@ def open_windows() -> list[tuple[int, str]]:  # pragma: no cover - needs Windows
     return found
 
 
-def bring_to_front(name: str) -> str | None:  # pragma: no cover - needs Windows
-    """Bring the first window whose title contains `name` to the front;
-    returns its title, or None when no window matches."""
+def front_window(hwnd: int) -> None:  # pragma: no cover - needs Windows
     import ctypes
 
     user32 = ctypes.windll.user32
-    want = name.lower().strip()
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)  # restore
+    if user32.GetForegroundWindow() == hwnd:
+        return
+    user32.keybd_event(0x12, 0, 0, 0)  # a tap of Alt lets this process change the front window
+    user32.keybd_event(0x12, 0, 2, 0)
+    user32.SetForegroundWindow(hwnd)
+
+
+def bring_to_front(name: str) -> str | None:  # pragma: no cover - needs Windows
+    """Bring a window to the front: the one with this number ("w2", or its
+    whole line from "open"), else the first whose title contains `name`.
+    Returns its title, or None when no window matches."""
+    from .windows import hwnd_of
+
+    want, meant = name.lower().strip(), hwnd_of(name)
     for hwnd, title in open_windows():
-        if want and want in title.lower():
-            if user32.IsIconic(hwnd):
-                user32.ShowWindow(hwnd, 9)  # restore
-            user32.keybd_event(0x12, 0, 0, 0)  # a tap of Alt lets this process change the front window
-            user32.keybd_event(0x12, 0, 2, 0)
-            user32.SetForegroundWindow(hwnd)
+        if hwnd == meant if meant else want and want in title.lower():
+            front_window(hwnd)
             return title
     return None

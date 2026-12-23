@@ -2,6 +2,7 @@
   "language": "ta",
   "name": "Tamil",
   "reviewed": false,
+  "open_polite": {"leading": ["நீங்கள்", "தயவுசெய்து"], "trailing": [], "article": []},
   "actions": {
     "zoom_in": [
       "ஜூம் இன்"
@@ -11,6 +12,7 @@
     ],
     "maximize": [
       "ஃபுல் ஸ்கிரீன்"
-    ]
+    ],
+    "open_app": ["{app} thira", "{app} திற", "{app} திறக்க முடியுமா", "{app} திறந்து கொடுங்கள்", "{app} thirakka mudiyuma"]
   }
 }

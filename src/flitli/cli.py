@@ -19,7 +19,7 @@ import time
 
 from . import __version__, languages
 from .config import REASONING_LEVELS, SPEEDS, VENDORS, VOICE_LAYERS, Config, ConfigError, load
-from .constants import TALKERS
+from .constants import TALKERS, TIERS
 
 SPEED_HELP = ("one setting for speed: fast (quickest replies and screen steps), balanced (default) or smart "
               "(a stronger model that thinks first); --provider, --screen and --reasoning still win")
@@ -33,6 +33,20 @@ INSTRUCTIONS_HELP = ("a file with your standing instructions for every task, e.g
                      "(default: ~/.config/flitli/instructions.md when it exists)")
 NO_TRANSLATE_HELP = "you speak English: nothing is translated, speech goes straight to the model and it answers in English"
 TASK_FAST_HELP = "optional cheaper vendor:model for the first turn of short tasks (same vendor as --provider)"
+ROUTE_HELP = ("auto: start each task on a small model (medium for multi-step or code writing) and move up "
+              "a tier only when it fails; off (default)")
+ROUTE_FLAGS = ("route", "route_max", "route_small", "route_medium", "route_strong")
+
+
+def _add_route_flags(parser) -> None:
+    parser.add_argument("--route", choices=("auto", "off"), help=ROUTE_HELP)
+    parser.add_argument("--route-max", choices=TIERS, help="the highest tier routing may use (default strong)")
+    for tier in TIERS:
+        parser.add_argument(f"--route-{tier}", help=f"vendor:model for the {tier} tier")
+
+
+def _route_args(args) -> dict:
+    return {name: getattr(args, name, None) for name in ROUTE_FLAGS}
 
 
 def _translate(args) -> str | None:
@@ -80,7 +94,8 @@ def _hear(args, cfg: Config) -> tuple[str, str]:
 def cmd_do(args) -> int:
     cfg = load(args.config, provider=args.provider, task_fast=getattr(args, "task_fast", None), stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
                screen=args.screen, reasoning=args.reasoning, translate=_translate(args), speed=args.speed,
-               camera=getattr(args, "camera", None), instructions_file=getattr(args, "instructions_file", None))
+               camera=getattr(args, "camera", None), instructions_file=getattr(args, "instructions_file", None),
+               **_route_args(args))
     task = " ".join(args.task).strip()
     if not task and not (args.voice or args.voice_file) and sys.stdin.isatty():
         return interactive(args, cfg)
@@ -254,7 +269,7 @@ def cmd_live(args) -> int:
                show_in_recordings=args.show_in_recordings, reasoning=args.reasoning, speed=args.speed,
                translate=_translate(args), camera=getattr(args, "camera", None),
                always_listen=getattr(args, "always_listen", None),
-               instructions_file=getattr(args, "instructions_file", None))
+               instructions_file=getattr(args, "instructions_file", None), **_route_args(args))
     from .ui.setup import configure, configure_local_input, validate_bridge
 
     cfg.english_brain = args.english_brain
@@ -387,6 +402,54 @@ def cmd_audit(args) -> int:
     return 0
 
 
+def cmd_screen(args) -> int:
+    """The front window as the JSON the models read; --watch prints each change."""
+    if sys.platform != "win32":
+        print("The live screen JSON works on Windows.")
+        return 1
+    from .screen.elements import Reader
+    from .screen.screen_json import LiveScreen, encode, win_events
+
+    def show(snap, ms: float) -> None:
+        text = encode(snap)
+        print(f"{time.strftime('%H:%M:%S')}  read in {ms:.0f} ms, {len(text)} characters", file=sys.stderr, flush=True)
+        print(text, flush=True)
+
+    if not args.watch and args.wait:
+        print(f"Reading the front window in {args.wait:g} s. Switch to it now.", file=sys.stderr, flush=True)
+        time.sleep(args.wait)
+    live = LiveScreen(Reader, events=win_events, on_change=show if args.watch else None).start()
+    try:
+        if args.watch:
+            while live.alive:
+                time.sleep(0.5)
+            return 1
+        snap, _ = live.read()
+        if snap is None:
+            print("The front window gives no list of its controls.", file=sys.stderr)
+            return 1
+        show(snap, live.read_ms)
+        return 0
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        live.close()
+
+
+def cmd_report(args) -> int:
+    """What the last requests took: time, tokens and rupees, stage by stage."""
+    from . import report
+
+    done = report.load(load(args.config).data_dir, args.last)
+    if not done:
+        print("No requests yet. Reports are kept for flitli live.")
+        return 0
+    for r in done:
+        print(time.strftime("%Y-%m-%d %H:%M  ", time.localtime(r.at)) + r.details())
+    print("\n" + report.summary(done))
+    return 0
+
+
 def cmd_search(args) -> int:
     from .hands.filetree import FileTree, parse_find_query
 
@@ -501,7 +564,8 @@ def cmd_doctor(args) -> int:
           f"small screen model {fast or 'off'}, settle {pace.settle_s:g} s, quiet {pace.quiet_s:g} s, "
           f"pointer x{pace.flight:g}; change it with --speed fast|balanced|smart)")
     print(f"Prompt cache: {'on' if cfg.prompt_cache else 'off'}")
-    print(f"First-turn task model: {cfg.task_fast_spec() or 'off'}")
+    print(f"First-turn task model: {cfg.task_fast_spec() or 'off'}" + (" (not used: routing is on)" if cfg.route else ""))
+    _print_routing(cfg)
     try:
         print(f"Your instructions: {cfg.standing().summary()}")
     except ConfigError as exc:
@@ -532,7 +596,23 @@ def cmd_doctor(args) -> int:
         print('Microphone support: yes')
     except ImportError:
         print('Microphone support: no (pip install -e ".[voice]")')
+    except OSError as exc:  # the package is there, the system's sound library is not (Linux)
+        print(f'Microphone support: no ({exc}; on Linux: sudo apt install libportaudio2)')
     return 0
+
+
+def _print_routing(cfg: Config) -> None:
+    if not cfg.route:
+        print("Model tiers: off (--route auto turns them on)")
+        return
+    print(f"Model tiers: auto, up to {cfg.route_max} (raise or lower it with --route-max)")
+    try:
+        plan = cfg.route_plan()
+    except ConfigError as exc:
+        print(f"  not set. {exc}")
+        return
+    for tier, spec, why in plan:
+        print(f"  {tier:<7} {spec}" + (f"  (not used: {why})" if why else ""))
 
 
 def cmd_models(args) -> int:
@@ -624,6 +704,7 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("task", nargs="*", help='what to do, e.g. "Downloads ke PDF ek folder mein daal do"')
     d.add_argument("--provider", help="vendor:model, e.g. gemini:gemini-3.5-flash, sarvam:sarvam-105b, ollama:qwen3")
     d.add_argument("--task-fast", help=TASK_FAST_HELP)
+    _add_route_flags(d)
     d.add_argument("--voice", action="store_true", help="speak the task into the microphone")
     d.add_argument("--voice-file", help="read the spoken task from a 16-bit WAV file")
     d.add_argument("--stt", help="speech-to-text, e.g. sarvam:saaras:v4 (default when SARVAM_API_KEY is set)")
@@ -656,6 +737,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="use English task briefs and translate replies back (select an Indian --language)")
     lv.add_argument("--provider", help="vendor:model, e.g. anthropic:claude-haiku-5-5")
     lv.add_argument("--task-fast", help=TASK_FAST_HELP)
+    _add_route_flags(lv)
     lv.add_argument("--reasoning", choices=REASONING_LEVELS, help=REASONING_HELP)
     lv.add_argument("--speed", choices=SPEEDS, help=SPEED_HELP)
     lv.add_argument("--action-speed", choices=("auto", "careful", "normal", "quick"), default="auto",
@@ -710,6 +792,16 @@ def build_parser() -> argparse.ArgumentParser:
     aud.add_argument("--undo", action="store_true", help="reverse the reversible steps, newest first, and say what stayed")
     aud.add_argument("--config")
     aud.set_defaults(func=cmd_audit)
+
+    scr = sub.add_parser("screen", help="show the front window as the JSON the models read (Windows)")
+    scr.add_argument("--watch", action="store_true", help="keep printing it whenever the screen changes")
+    scr.add_argument("--wait", type=float, default=3, help="seconds to switch to the window you want (default 3)")
+    scr.set_defaults(func=cmd_screen)
+
+    rep = sub.add_parser("report", help="what the last requests took: time, tokens and rupees")
+    rep.add_argument("--last", type=int, default=10, help="how many requests (default 10)")
+    rep.add_argument("--config", help="config file (default ~/.config/flitli/config.toml)")
+    rep.set_defaults(func=cmd_report)
 
     search = sub.add_parser("search", help="find local files and folders offline by name")
     search.add_argument("pattern", nargs="?", help='words or a quoted wildcard pattern such as "*.pdf"')

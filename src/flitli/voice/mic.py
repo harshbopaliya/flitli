@@ -35,7 +35,7 @@ def silence_s() -> float:
 def turn_silence(cfg):
     if os.getenv("FLITLI_SILENCE_MS") or not getattr(cfg, "stream_input", False):
         return silence_s()
-    return 0.5 if cfg.speed == "fast" else 0.75
+    return 0.7 if cfg.speed == "fast" else 0.75  # 0.5 s cut people off between two words
 
 
 def level(raw: bytes) -> float:

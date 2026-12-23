@@ -9,6 +9,8 @@ import threading
 
 import pytest
 
+from conftest import last_state
+
 from flitli import bench, cli
 from flitli.config import load
 from flitli.live import Live
@@ -145,7 +147,7 @@ def test_prepare_warms_the_model_and_reads_ahead(tmp_path, monkeypatch):
     assert warmed == made and len(made) == 1
     live.work(text="kuch karo")
     assert len(made) == 1  # the task used the warmed model
-    assert events[-1][1] == "done"
+    assert last_state(events)[1] == "done"
 
 
 def test_prepare_does_nothing_during_a_task(tmp_path, monkeypatch):

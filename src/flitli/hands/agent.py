@@ -5,6 +5,8 @@ back to the model next turn, until it writes `done`. Actions, cheapest first:
 
     run "command"            a shell command (PowerShell on Windows, sh elsewhere)
     write "path" <<EOF       a whole file: its lines follow, then a line EOF
+    start "path"             run a Python file or web page and show it (program.py)
+    window read|front|side   the open windows (screen/windows.py)
     app NAME ARGS...         an app's own CLI (LibreOffice, Godot, Blender, ...)
     browser ARGS...          agent-browser: open URL, snapshot -i, click @e1, fill @e2 "x", get url
     find "words or *.glob"   search the local file-tree index
@@ -34,8 +36,13 @@ from ..llm.base import Message
 from ..llm.pricing import cost_inr, reported_cost_inr, stt_cost_inr, translate_cost_inr, tts_cost_inr
 from . import apps, browser, shell
 from .filetree import FileTree, user_folders
+from .program import PRINTED
 
-VERBS = ("run", "write", "app", "browser", "find", "tree", "gui", "camera", "wait", "trash", "ask", "say", "done")
+VERBS = ("run", "write", "app", "browser", "find", "tree", "gui", "camera", "wait", "trash", "excel", "start", "window", "draw", "ask", "say", "done",
+         "cannot")
+# A result that says the action did not do its job, so a "done" written with it is not true.
+FAILED = re.compile(r"^(?:exit -?[1-9]\d*$|error: |nothing was written|could not |the screen agent (?:could not|can't|stopped)"
+                    r"|stopped after \d+ screen steps|the user said no|refused: |unknown action |this block had no end line)", re.M)
 MAX_TURNS = 15
 MAX_ACTIONS_PER_TURN = 8
 # Room for a whole program in one reply (a small game is ~3,000 tokens).
@@ -97,7 +104,7 @@ def parse(text: str) -> list[Action]:
         rest = rest.strip()
         if rest.startswith(":"):
             rest = rest[1:].strip()
-        heredoc = HEREDOC.search(rest) if verb in ("run", "write") else None
+        heredoc = HEREDOC.search(rest) if verb in ("run", "write", "excel", "draw") else None
         if heredoc:  # a block: take the following lines verbatim
             end, body, closed = heredoc.group(2), [], False
             while i < len(lines):
@@ -110,7 +117,7 @@ def parse(text: str) -> list[Action]:
             head = unquote(rest[:heredoc.start()])
             block = "\n".join(body)
             raw = f"{line}  ({len(body)} lines)"
-            if verb == "write":
+            if verb in ("write", "excel", "draw"):
                 actions.append(Action(verb, head, raw, block + "\n", cut_off=not closed))
             else:
                 actions.append(Action(verb, block, raw, cut_off=not closed))
@@ -177,9 +184,14 @@ class Hooks:
     # The next step depends on something slow outside Flitli (#131): wait for the window to change,
     # with no model call, while other tasks work. "what for" -> what came of it. None: no waiting here.
     wait: Callable[[str], str] | None = None
+    # The open windows (screen/windows.py): "read w2" -> what came of it. None: not on this computer.
+    window: Callable[[str], str] | None = None
+    draw: Callable[[str, bool], str] | None = None  # draw.py: (shapes, on the open drawing) -> what came of it
     # The status pill (#42): before each step, wait while paused; False when stopping, so no step starts.
     gate: Callable[[], bool] = lambda: True
     progress: Callable[[int, int], None] = lambda step, total: None  # "Step 3 of 6"
+    # the language to write in now, when the person may change it while the task runs ("": as at the start)
+    language: Callable[[], str] = lambda: ""
 
 
 @dataclass
@@ -217,6 +229,8 @@ class Outcome:
     model_calls: int = 0
     act_ms: float = 0.0
     screen_ms: float = 0.0
+    model_name: str = ""
+    models: list | None = None  # llm.tiers.ModelStats per model, when model tiers are on
 
     def recompute_cost(self) -> None:
         """Set cost_inr (sum of known parts) and cost_missing (parts that ran
@@ -319,9 +333,30 @@ CAMERA_ON = """  camera "what to look at" one picture from the user's webcam, on
 """
 
 
+WINDOW_ON = """  window read w2           what an open window shows, as JSON, without bringing it to the front or touching it.
+                           window front w2 brings it to the front; window side w1 w2 puts them side by side.
+"""
+DRAW_ON = """  draw <<EOF               draw a picture in Paint while the user watches, then a line EOF. Use it for every "draw
+                           ...", never gui. The page is x 0 to 150, y 0 to 100 (0 0 is the top left). One shape a line:
+                           color red | line x y x y | path x y x y ... | rect x y w h fill blue | circle x y r fill red
+                           | shape x y x y ... fill green (closed) | text x y height WORDS (A-Z, 0-9)
+                           | chess 25 0 100 (x y size: a whole chess board with its pieces).
+                           Big, simple shapes that fill the page. A fill stops at every line, so shapes may
+                           touch or lie wholly inside another, but never cross its edge. It opens Paint itself; draw here <<EOF adds to the
+                           drawing already open.
+"""
+EXCEL_ON = """  excel read               the sheet open in Excel now: its name and cells.
+  excel "A1" <<EOF         write cells into the open sheet from A1: one row per line, a tab between columns, then a
+                           line EOF. Write every value out, one to ten as ten lines. excel new "A1" <<EOF does
+                           it in a new workbook. It starts Excel when needed; use it for cells, never gui or a file.
+"""
+
+
 def system_prompt(language: str, found_apps: dict[str, str], has_browser: bool, tree_summary: str, cwd: str,
                   has_screen: bool = False, has_camera: bool = False, has_wait: bool = False,
-                  instructions: str = "", new_place: str = "", words: list[str] | None = None) -> str:
+                  instructions: str = "", new_place: str = "", words: list[str] | None = None,
+                  told: bool = False, has_windows: bool = False,
+                  has_draw: bool = False) -> str:
     from ..instructions import block
     from .names import words_block
 
@@ -331,8 +366,15 @@ def system_prompt(language: str, found_apps: dict[str, str], has_browser: bool, 
         "in Latin letters)")
     places = "\n".join(f"  {name}: {path}" for name, path in user_folders().items())
     os_name = f"{platform.system()} {platform.release()}"
-    return f"""You are Flitli, an agent that does tasks on the user's computer for people who are not technical.
-They only see the result. Do the task with as few steps as possible.
+    begin = ("""- The user has already heard what you are about to do: do not announce it with say. The done text is the
+  one thing they hear at the end, so put the result or the answer in it, and do not say it first.""" if told else
+             """- Begin your first reply with one short say that tells the user what you are about to do, e.g. that you are
+  opening VS Code and writing the game, then the actions in the same reply. Do not wait for an answer.""")
+    return f"""You are Flitli. You run on the user's computer: every action line you write is carried out there at once, and you
+get its result. The user is not technical and only sees the result. Do the task with as few steps as possible.
+Your whole reply is action lines, never a sentence. For example, "make a folder called Bills on the Desktop":
+  run "mkdir 'Desktop path\\Bills'"
+  done "The folder Bills is on your Desktop."
 
 Computer: {os_name}. Shell: {shell.shell_name()}. Home: {Path.home()}. Working folder: {cwd}. Date: {time.strftime('%Y-%m-%d')}.
 The user's own folders. When they say Desktop, Documents and so on, use exactly these, even if a folder with
@@ -344,30 +386,42 @@ Write actions, one per line, and nothing else. Use the first one that can do the
   run <<EOF                a script of several lines: the lines follow, then a line EOF.
   write "path" <<EOF       create a file with exactly the lines that follow, then a line EOF.
                            Use this for every code or text file; a path without a folder goes in the working folder.
+  start "path"             run a Python file (.py) or web page (.html) and show it to the user: its window comes to
+                           the front. The result says whether it really runs, its error, or what it printed.
   app NAME ARGS...         an installed app's own command line (list below).
   browser ARGS...          the web browser through agent-browser{'' if has_browser else ' (NOT installed: avoid)'}:
                            browser open URL | browser snapshot -i | browser click @e1 | browser fill @e2 "text"
                            | browser press Enter | browser get url | browser get text @e3 | browser close
                            After open or click, take a new snapshot before using refs again.
-  trash "path"             delete a file or folder: it goes to Flitli's bin, so the user can undo it. Use this,
+{EXCEL_ON if "excel" in found_apps and platform.system() == "Windows" else ""}  trash "path"             delete a file or folder: it goes to Flitli's bin, so the user can undo it. Use this,
                            never rm, del or Remove-Item, and ask first as for any delete.
   find "words or *.ext"    search by name, or use "photos from yesterday" or "PDFs from last week".
   tree "folder"            list a folder from the index.
   gui "goal"               {GUI_ON if has_screen else GUI_OFF}
-{CAMERA_ON if has_camera else ""}{WAIT_ON if has_wait else ""}  ask "question"           a yes/no question to the user. Ask BEFORE anything that sends, posts, buys, pays,
+{WINDOW_ON if has_windows else ""}{DRAW_ON if has_draw else ""}{CAMERA_ON if has_camera else ""}{WAIT_ON if has_wait else ""}  ask "question"           a yes/no question to the user. Ask BEFORE anything that sends, posts, buys, pays,
                            deletes, overwrites or installs, unless the user already asked for exactly that.
   say "text"               a short message to the user.
-  done "summary"           finish. One or two plain sentences: what you did and where the result is.
+  done "summary"           finish. It is spoken aloud: one short sentence with the result, at most 15 words, unless they
+                           asked for more. Leave out what did not change. Only when it is done.
+  cannot "reason"          give up, only after trying: why it could not be done.
 
 Rules:
 - Write every say, ask and done text in {lang}. Commands, paths and code stay as they are.
-- Begin your first reply with one short say that tells the user what you are about to do, e.g. that you are
-  opening VS Code and writing the game, then the actions in the same reply. Do not wait for an answer.
-- When the user asks for a program, script or game: write the file, open it in VS Code so they see the code
-  (app vscode "path"; Notepad if VS Code is not installed, even when they named Notepad), then start it so they
-  see it running.
+{begin}
+- When the user asks for a program, script or game, do all of this in one reply:
+  1. write it into a new folder named for it, e.g. write "Snake Game\\snake_game.py". Python, unless they ask for
+     something else, with only what comes with Python (tkinter for a game or a window). Keep it short but complete.
+  2. open the folder and the file in a new VS Code window so they see the code: app vscode -n "folder" "file", full
+     paths (Notepad if VS Code is not installed).
+  3. start "file", so they see it running. Never use run for that. When it gives an error, write the file again
+     corrected and start it again.
+  4. done, with how to use it and no path, only the folder's name ("in Snake Game on your Desktop"). When it prints an answer, wait for the result and say the answer in done.
 - When the user only asks to open an app and names no file or folder, open the app alone (app NAME with no
   arguments, or start it with no arguments). Never open it on the working folder or a folder they didn't name.
+  Then write done; do not look at it with gui. A new window of an open app: its own flag, e.g. app vscode -n.
+- The task may list the open windows, the front one first. "This" is the front one, "the other one" the next that
+  is not behind. When several could be meant (two Excel windows), go by the title or the side they said, else
+  take the front one and name it in done. Bring a window to the front before excel or gui works in it.
 - Prefer run and app over browser, and browser over gui. Never use gui for files, folders, documents or settings.
 - Write files with write, in the folder the user named; if none, new folders and documents go in
   {new_place or cwd}.
@@ -378,7 +432,8 @@ Rules:
 - Up to {MAX_ACTIONS_PER_TURN} actions a turn; you see all their results next turn. When one fails, read the error and fix it.
 - Never guess a result you did not see. Never print passwords or keys.
 - Never enter passwords, OTPs, or payment details into forms; if a site needs login, use ask or say so the user can sign in themselves.
-- When the task is done, write done. When it cannot be done, write done and say why.
+- Never say you cannot reach something before trying an action on it.
+- When a detail is missing (a name, a place), choose a sensible one yourself and say it in done; do not ask.
 
 Apps with a CLI on this computer:
 {apps.describe(found_apps)}
@@ -393,7 +448,8 @@ class DoAgent:
                  max_turns: int = MAX_TURNS, tree: FileTree | None = None,
                  browser_profile: bool = False, browser_cdp: str = "", camera=None,
                  own_words: Callable[[], str] | None = None, instructions: str = "", checkpoint=None,
-                 journal=None, new_place: str | None = None, words: list[str] | None = None):
+                 journal=None, new_place: str | None = None, words: list[str] | None = None,
+                 announced: Callable[[], bool] | None = None):
         self.provider = provider
         self.hooks = hooks
         self.language = language
@@ -421,6 +477,14 @@ class DoAgent:
         self.words = list(words or [])  # the user's own words, spelled their way
         self._said: list[str] = []  # what the agent told the user in this task
         self._frames: list[bytes] = []  # webcam frames for the next results message, sent once
+        # Someone else talks with the person (the talker, lanes.py): () -> True once they have heard what is
+        # being done. Then the person hears one opening line and the finish line. None: every say is spoken.
+        self.announced = announced
+        self._spoke = self._acted = self._looked = self._unsaid = False
+        self._nudged = self._pushed = False  # told to write actions; told that nothing was done yet
+        self._respoken = False  # asked once to write the last line in the person's language
+        # what the task has done so far, kept when it is stopped or fails, for its report
+        self.outcome = Outcome()
 
     def execute(self, action: Action) -> str | None:
         """Run one action. Returns its result text for the model, or None for
@@ -437,10 +501,28 @@ class DoAgent:
                 if stop:
                     return stop
             return shell.run(arg, cwd=self.cwd).text()
+        if verb == "window":
+            if self.hooks.window is None:
+                return "could not do that: the open windows can't be read here"
+            return self.hooks.window(arg)
         if action.cut_off:
             return "this block had no end line (your reply may have been cut off), so nothing ran. Send it again, shorter if needed."
         if verb == "write":
             return self.write(arg, action.body or "")
+        if verb == "draw":
+            if self.hooks.draw is None:
+                return "could not draw: there is no screen to draw on here"
+            return self.hooks.draw(action.body or "", arg.strip().lower() == "here")
+        if verb == "start":
+            from . import program
+
+            return program.start(self._resolve_new(unquote(arg)), stopped=self.hooks.stopped)
+        if verb == "excel":
+            from . import excel
+
+            if action.cut_off:
+                return "this block had no end line, so nothing was written. Send it again."
+            return excel.run(arg, action.body, self.hooks.confirm, language=self.hooks.language() or self.language)
         if verb == "app":
             parts = split_args(arg)
             if not parts:
@@ -485,12 +567,34 @@ class DoAgent:
         if verb == "ask":
             return "the user said yes" if self.hooks.confirm(arg) else "the user said no"
         if verb == "say":
-            self._said.append(arg)
-            self.hooks.say(arg)
+            if not self._unsaid:
+                self._say(arg)
             return "said"
-        if verb == "done":
+        if verb in ("done", "cannot"):
             return None
         return f"unknown action {verb}"
+
+    def _other_script(self, text: str) -> bool:
+        """The text is written in a script the person's language doesn't use."""
+        from ..voice.turn_language import FAMILIES
+
+        want, script = self.hooks.language() or self.language, languages.guess(text)
+        return bool(want and script) and want not in FAMILIES.get(script, {script})
+
+    def _say(self, text: str) -> None:
+        self._said.append(text)
+        self._spoke = True
+        self.hooks.say(text)
+
+    def _extra_line(self, later: list[Action]) -> bool:
+        """True when a say, followed by `later` in the same reply, would be one
+        line too many for the person listening."""
+        if self.announced is None or self._looked:  # a camera answer may be in the say
+            return False
+        verbs = {a.verb for a in later}
+        if "done" in verbs and verbs <= {"say", "done"}:
+            return self._acted  # the done line is the finish line
+        return self._spoke or self.announced()  # one opening line only
 
     def look(self, what: str) -> str:
         """One webcam frame for the next request (#129): only with the camera
@@ -559,10 +663,9 @@ class DoAgent:
                                       f'{place(new_folder.parent, user_folders())}? The name may be misheard.'):
                 return (f'the user said "{new_folder.name}" is not the right name. Tell them with say that you '
                         "will use the name they say next, then finish with done.")
-        if not any(name.lower() in s.lower() for s in self._said):
-            line = f'Making the {"folder" if is_folder else "file"} "{name}" in {where}'
-            self._said.append(line)
-            self.hooks.say(line)
+        # with a talker (live) the person has heard from it what is being made
+        if self.announced is None and not any(name.lower() in s.lower() for s in self._said):
+            self._say(f'Making the {"folder" if is_folder else "file"} "{name}" in {where}')
         return ""
 
     def write(self, path: str, content: str) -> str:
@@ -637,6 +740,8 @@ class DoAgent:
 
         cp = self.checkpoint
         self._task_text = task
+        self.outcome = Outcome()
+        self._spoke = self._acted = self._looked = self._unsaid = self._nudged = self._pushed = self._respoken = False
         if self.journal is not None:
             self.journal.begin(task, self.cwd)  # lists the folders while the model plans the first step
         try:
@@ -644,6 +749,10 @@ class DoAgent:
         except asyncio.CancelledError:  # stopped by the person
             if cp is not None:
                 cp.delete()
+            self._partial(self.outcome, "Stopped by the user.")
+            raise
+        except Exception as exc:  # what it did and cost is still reported
+            self._partial(self.outcome, str(exc) or type(exc).__name__)
             raise
         finally:
             if self.journal is not None:  # what changed, for flitli undo, however the task ended
@@ -655,10 +764,19 @@ class DoAgent:
             cp.delete()
         return out
 
+    def _partial(self, out: Outcome, summary: str) -> None:
+        """Close the books on a task that did not get to its end."""
+        if not out.done:
+            out.summary = summary
+        try:
+            self._finalize(out)
+        except Exception:
+            pass
+
     async def _run(self, task: str) -> Outcome:
         from .checkpoint import resumed_note
 
-        out = Outcome()
+        out = self.outcome
         cp = self.checkpoint
         first = 1
         if cp is not None and cp.resumable:  # "continue": the saved task, from its next turn
@@ -676,7 +794,10 @@ class DoAgent:
             system = system_prompt(self.language, self.found_apps, self.has_browser, self.tree.summary(), self.cwd,
                                    has_screen=self.hooks.gui is not None, has_camera=self.camera is not None,
                                    has_wait=self.hooks.wait is not None, instructions=self.instructions,
-                                   new_place=self.new_place if self.new_place != self.cwd else "", words=self.words)
+                                   new_place=self.new_place if self.new_place != self.cwd else "", words=self.words,
+                                   told=self.announced is not None and self.announced(),
+                                   has_windows=self.hooks.window is not None,
+                                   has_draw=self.hooks.draw is not None)
             messages = [Message("system", system), Message("user", task)]
             if cp is not None:  # held, written at the first step: a drop in turn 1 can resume too
                 cp.task, cp.messages, cp.turn = task, list(messages), 0
@@ -684,6 +805,7 @@ class DoAgent:
         recent: list[tuple[str, ...]] = []
         cost_known = True
         total_cost = 0.0
+        language = self.language  # what the model was told to write in
         for turn in range(first, self.max_turns + 1):
             if self.hooks.stopped():
                 out.summary = "Stopped by the user."
@@ -709,32 +831,41 @@ class DoAgent:
                 usage.input_tokens = usage.output_tokens = 0
                 if hasattr(usage, "cached_tokens"):
                     usage.cached_tokens = 0
+            now = self.hooks.language()
+            if now and now != language:  # they switched language while the task ran
+                language = now
+                last = messages[-1]
+                messages[-1] = Message(last.role, last.content + "\n\nThe user now speaks "
+                                       f"{languages.name(now)}: write every say, ask and done text in it from now on.",
+                                       images=last.images)
             asked = time.perf_counter()
-            async for chunk in self.provider.stream(compact(messages), max_tokens=MAX_REPLY_TOKENS):
-                reply += chunk
-            took = (time.perf_counter() - asked) * 1000
-            out.model_ms += took
-            out.model_calls += 1
-            if out.model_calls == 1:
-                out.first_model_ms = took
+            try:
+                async for chunk in self.provider.stream(compact(messages), max_tokens=MAX_REPLY_TOKENS):
+                    reply += chunk
+            finally:  # a call cut short by a stop or a failure still took time and tokens
+                took = (time.perf_counter() - asked) * 1000
+                out.model_ms += took
+                out.model_calls += 1
+                if out.model_calls == 1:
+                    out.first_model_ms = took
+                usage = getattr(self.provider, "usage", None)
+                if usage is not None:
+                    turn_in = usage.input_tokens
+                    turn_out = usage.output_tokens
+                    turn_cached = getattr(usage, "cached_tokens", 0)
+                    out.input_tokens += turn_in
+                    out.output_tokens += turn_out
+                    out.cached_tokens += turn_cached
+                    active = getattr(self.provider, "last", None) or self.provider
+                    turn_cost = getattr(self.provider, "turn_cost_inr", reported_cost_inr(
+                        getattr(active, "name", ""), turn_in, turn_out, turn_cached))
+                    if turn_cost is None:
+                        cost_known = False
+                    else:
+                        total_cost += turn_cost
+                    out.model_cost_inr = total_cost if cost_known else None
             for m in messages:  # a webcam frame is sent once, then dropped (#129)
                 m.images = []
-            usage = getattr(self.provider, "usage", None)
-            if usage is not None:
-                turn_in = usage.input_tokens
-                turn_out = usage.output_tokens
-                turn_cached = getattr(usage, "cached_tokens", 0)
-                out.input_tokens += turn_in
-                out.output_tokens += turn_out
-                out.cached_tokens += turn_cached
-                active = getattr(self.provider, "last", None) or self.provider
-                turn_cost = getattr(self.provider, "turn_cost_inr", reported_cost_inr(
-                    getattr(active, "name", ""), turn_in, turn_out, turn_cached))
-                if turn_cost is None:
-                    cost_known = False
-                else:
-                    total_cost += turn_cost
-                out.model_cost_inr = total_cost if cost_known else None
             actions = parse(reply)[:MAX_ACTIONS_PER_TURN]
             messages.append(Message("assistant", reply))
             signature = tuple(a.raw for a in actions)
@@ -744,7 +875,9 @@ class DoAgent:
                 self._finalize(out)
                 return out
             if not actions:
-                messages.append(Message("user", "Write actions only, one per line (run, write, app, browser, find, tree, gui, ask, say, done)."))
+                messages.append(Message("user", "Write actions only, one per line (run, write, app, browser, find, tree, gui, ask, say, done). "
+                                        "They run on this computer: do the task with them now."))
+                self._nudged = True
                 if cp is not None:
                     cp.save(task, messages, out.steps, turn)
                 continue
@@ -774,17 +907,42 @@ class DoAgent:
                     self.journal.ready()  # the folders are listed before anything changes
                 if cp is not None and action.verb != "done":
                     cp.start(action.raw)
+                if not self._acted and not self._pushed and (action.verb == "cannot" or action.verb == "done" and (self._nudged or self.announced is not None)):
+                    self._pushed = True  # giving up, or "done", with nothing tried: once more
+                    results.append(f"[{i}] {action.raw}\nNothing was done yet. You can act on this computer: use the "
+                                   "actions above now. Only if the task was just a question, write done again with "
+                                   "the answer. Write cannot only after trying.")
+                    break
+                if action.verb == "done" and any(FAILED.search(r) for r in results):
+                    results.append(f"[{i}] done was not said: an action before it in this reply did not work. "
+                                   "Put it right, or write cannot with the reason.")
+                    break
+                if action.verb == "done" and any(PRINTED in r for r in results):
+                    results.append(f"[{i}] done was not said yet: the user should hear what it printed. Write done again "
+                                   "with the answer in it.")
+                    break
+                if action.verb in ("done", "cannot") and not self._respoken and self._other_script(action.arg):
+                    self._respoken = True  # it copied the language of an earlier task's result
+                    results.append(f"[{i}] this was not said: it is not in the user's language. Write {action.verb} again "
+                                   f"with the same facts, all of it in {languages.name(self.hooks.language() or self.language)}.")
+                    break
+                self._unsaid = action.verb == "say" and self._extra_line(actions[i:])
                 acted = time.perf_counter()
-                result = self.execute(action)
-                took = (time.perf_counter() - acted) * 1000
-                out.act_ms += took
-                if action.verb == "gui":
-                    out.screen_ms += took
+                try:
+                    result = self.execute(action)
+                finally:
+                    took = (time.perf_counter() - acted) * 1000
+                    out.act_ms += took
+                    if action.verb == "gui":
+                        out.screen_ms += took
+                self._acted = self._acted or action.verb not in ("say", "done", "cannot")
+                self._looked = self._looked or action.verb == "camera"
                 if cp is not None and action.verb != "done":
                     cp.finish(action.raw)
                 if result is None:
-                    out.done = True
+                    out.done = action.verb == "done"
                     out.summary = action.arg
+                    self._finalize(out)  # done from here on, even if a stop lands while it is said
                     self.hooks.say(action.arg)
                     self._finalize(out)
                     return out

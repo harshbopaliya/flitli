@@ -2,6 +2,7 @@
   "language": "pa",
   "name": "Punjabi",
   "reviewed": false,
+  "open_polite": {"leading": ["ਤੁਸੀਂ", "ਕਿਰਪਾ ਕਰਕੇ"], "trailing": [], "article": []},
   "actions": {
     "zoom_in": [
       "ਜ਼ੂਮ ਇਨ"
@@ -11,6 +12,7 @@
     ],
     "maximize": [
       "ਫੁੱਲ ਸਕਰੀਨ"
-    ]
+    ],
+    "open_app": ["{app} kholo", "{app} ਖੋਲ੍ਹੋ", "{app} ਖੋਲ੍ਹ ਸਕਦੇ ਹੋ", "{app} ਖੋਲ੍ਹ ਦਿਓ", "{app} khol deo"]
   }
 }

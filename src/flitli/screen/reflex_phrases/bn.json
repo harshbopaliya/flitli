@@ -2,6 +2,7 @@
   "language": "bn",
   "name": "Bengali",
   "reviewed": false,
+  "open_polite": {"leading": ["আপনি", "তুমি", "দয়া করে"], "trailing": ["প্লিজ"], "article": []},
   "actions": {
     "zoom_in": [
       "জুম ইন"
@@ -11,6 +12,7 @@
     ],
     "maximize": [
       "ফুল স্ক্রিন"
-    ]
+    ],
+    "open_app": ["{app} kholo", "{app} খোলো", "{app} খুলে দিন", "{app} খুলতে পারবেন", "{app} khule din"]
   }
 }

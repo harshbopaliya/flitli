@@ -2,6 +2,7 @@
   "language": "kn",
   "name": "Kannada",
   "reviewed": false,
+  "open_polite": {"leading": ["ನೀವು", "ದಯವಿಟ್ಟು"], "trailing": [], "article": []},
   "actions": {
     "zoom_in": [
       "ಜೂಮ್ ಇನ್"
@@ -11,6 +12,7 @@
     ],
     "maximize": [
       "ಫುಲ್ ಸ್ಕ್ರೀನ್"
-    ]
+    ],
+    "open_app": ["{app} ತೆರೆ", "{app} tere", "{app} tereyiri", "{app} ತೆರೆಯಿರಿ", "{app} ತೆರೆಯಬಹುದೇ", "{app} ತೆರೆದು ಕೊಡಿ", "{app} teredu kodi"]
   }
 }

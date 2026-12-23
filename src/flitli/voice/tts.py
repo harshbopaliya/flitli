@@ -147,6 +147,16 @@ class Spoken:
     text: str
     heard: str
     cut: bool = False
+    samples: int = 0  # how much of a talker's own reply (say_audio) played
+
+    def rest(self) -> str:
+        """What was not said, from the start of the sentence that was cut."""
+        if not self.cut:
+            return ""
+        parts, done = sentences(self.text), len(self.heard.split())
+        while parts and len(parts[0].split()) <= done:
+            done -= len(parts.pop(0).split())
+        return " ".join(parts)
 
 
 def _voice(language: str, config) -> Callable[[str], bytes]:
@@ -252,7 +262,7 @@ def say_audio(reply, text: str, stop: threading.Event | None = None, echo=None) 
     total = reply.samples()
     if reply.cancelled or (stop is not None and stop.is_set()) or played < total:
         share = played / total if total else 0.0
-        return Spoken(text, heard_part(text, min(share, 0.999)), cut=True)
+        return Spoken(text, heard_part(text, min(share, 0.999)), cut=True, samples=played)
     return Spoken(text, text)
 
 

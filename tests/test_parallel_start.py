@@ -28,7 +28,7 @@ class SlowTalker:
         if method == "note":
             return None
         self.asked.append((method, args))
-        if method == "results":
+        if method in ("results", "acknowledge"):
             self.gate.wait(10)
         return self.answers.pop(0) if self.answers else Heard("", reply="")
 
@@ -42,8 +42,8 @@ def test_turn_returns_the_brief_before_the_talkers_follow_up():
     assert spoken == ["Theek hai."] and lanes.follow_up.is_alive()
     talker.gate.set()
     lanes.follow_up.join(5)
-    assert spoken == ["Theek hai.", "Khul raha hai."]
-    assert talker.asked[1][0] == "results"
+    assert spoken == ["Theek hai."]  # "started" holds nothing new: no second announcement
+    assert talker.asked[1][0] == "acknowledge"
 
 
 def test_a_task_the_follow_up_starts_is_handed_on():

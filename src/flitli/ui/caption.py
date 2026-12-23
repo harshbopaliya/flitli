@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import time
 
 from .glow import blend
 
@@ -105,8 +106,18 @@ class Caption:  # pragma: no cover - drawn on a canvas
                                             font=(self.font_t[0], 15, "bold"), fill=color)
                               for color in (DARK, DARK, DARK, DARK, WHITE))
 
+        self.replying = ""  # the reply on screen: only another reply or hide_reply takes it away
+        self.reply_at = 0.0
+        self.cost = c.create_text(0, 0, anchor="se", text="", fill=CREAM, font=self.font_d, state="hidden")
+
     def reply(self, text: str) -> None:
-        self.hide()
+        """The person's words or Flitli's answer, large at the top. It stays,
+        whole, while steps come and go in the pill under it."""
+        if text == self.replying:
+            return
+        grows = bool(self.replying) and text.startswith(self.replying)  # more of the same line: no new fade
+        self.replying = text
+        self.reply_at = 0.0 if grows else time.monotonic()
         c = self.stage.canvas
         width = min(780, max(100, self.stage.width - 60))
         left, top = dock_spot(self.stage, width, self.last_point)
@@ -115,6 +126,34 @@ class Caption:  # pragma: no cover - drawn on a canvas
             c.itemconfigure(item, text=text, width=width, state="normal")
             c.coords(item, left + width / 2 + dx, top + dy)
             c.tag_raise(item)
+        self._fade_reply(time.monotonic())
+        if self.shown and self.docked:
+            self.dock_top()
+
+    def _fade_reply(self, now: float) -> None:
+        k = min(1.0, (now - self.reply_at) / FADE_S) if self.reply_at else 1.0
+        key = self.stage.KEY
+        for item, color in zip(self.subtitle, (DARK, DARK, DARK, DARK, WHITE)):
+            self.stage.canvas.itemconfigure(item, fill=blend(key, color, max(0.15, k)))
+        if k >= 1.0:
+            self.reply_at = 0.0
+
+    def hide_reply(self) -> None:
+        self.replying, self.reply_at = "", 0.0
+        for item in self.subtitle:
+            self.stage.canvas.itemconfigure(item, state="hidden")
+        if self.shown and self.docked:
+            self.dock_top()
+
+    def show_cost(self, text: str) -> None:
+        """What the request took, small in the bottom corner, away from the reply; "" hides it."""
+        c = self.stage.canvas
+        if text:
+            from ..screen.monitors import stage_area
+
+            left, top, w, h = stage_area(self.stage, *(self.last_point or (None, None)))
+            c.coords(self.cost, left - self.stage.left + w - 24, top - self.stage.top + h - 64)
+        c.itemconfigure(self.cost, text=text, state="normal" if text else "hidden")
 
     def say(self, title: str, detail: str = "", accent: str = "#ffb62b", *, keep_newlines: bool = False) -> None:
         c = self.stage.canvas
@@ -175,14 +214,20 @@ class Caption:  # pragma: no cover - drawn on a canvas
         self.docked = True
         if not self.shown:
             return
-        self._place(*dock_spot(self.stage, self.size[0], self.last_point))
+        left, top = dock_spot(self.stage, self.size[0], self.last_point)
+        if self.replying:  # under the reply, never over it
+            box = self.stage.canvas.bbox(self.subtitle[-1])
+            top = box[3] + 10 if box else top
+        self._place(left, top)
 
     def hide(self) -> None:
         self.shown = False
-        for i in self.items + self.subtitle:
+        for i in self.items:
             self.stage.canvas.itemconfigure(i, state="hidden")
 
     def tick(self, now: float) -> None:
+        if self.reply_at:
+            self._fade_reply(now)
         if not self.shown:
             return
         if self.pending_fade:

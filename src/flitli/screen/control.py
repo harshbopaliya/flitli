@@ -63,6 +63,71 @@ def drag(control, x1: int, y1: int, x2: int, y2: int, steps: int = DRAG_STEPS, p
         control.button(False, button)
 
 
+class RealMouse:  # pragma: no cover - needs Windows
+    """Watches the person's own mouse while Flitli draws. While `held` is on
+    (one line, a few hundredths of a second) their movement is left out, so it
+    can't bend the line; `moved` counts how far they moved since it was reset."""
+
+    def __init__(self) -> None:
+        self.held, self.moved = False, 0.0
+        self._thread_id, self._thread = 0, None
+
+    def __enter__(self) -> "RealMouse":
+        import threading
+
+        ready = threading.Event()
+        self._thread = threading.Thread(target=self._pump, args=(ready,), name="flitli-real-mouse", daemon=True)
+        self._thread.start()
+        ready.wait(1)
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        import ctypes
+
+        self.held = False
+        if self._thread_id:
+            ctypes.windll.user32.PostThreadMessageW(self._thread_id, 0x0012, 0, 0)  # WM_QUIT
+            self._thread.join(1)
+
+    def _pump(self, ready) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        class Info(ctypes.Structure):
+            _fields_ = [("pt", wintypes.POINT), ("data", wintypes.DWORD), ("flags", wintypes.DWORD),
+                        ("time", wintypes.DWORD), ("extra", ctypes.c_size_t)]
+
+        user32 = ctypes.WinDLL("user32")
+        proc = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+        user32.SetWindowsHookExW.argtypes = (ctypes.c_int, proc, wintypes.HINSTANCE, wintypes.DWORD)
+        user32.SetWindowsHookExW.restype = wintypes.HHOOK
+        user32.CallNextHookEx.argtypes = (wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+        user32.CallNextHookEx.restype = ctypes.c_ssize_t
+        user32.UnhookWindowsHookEx.argtypes = (wintypes.HHOOK,)
+        here = wintypes.POINT()
+
+        @proc
+        def on_mouse(code, what, where):
+            if code == 0:
+                info = ctypes.cast(where, ctypes.POINTER(Info)).contents
+                if not info.flags & 1:  # 1: sent by a program, so by Flitli
+                    user32.GetCursorPos(ctypes.byref(here))
+                    self.moved += abs(info.pt.x - here.x) + abs(info.pt.y - here.y) if what == 0x0200 else 100
+                    if self.held:
+                        return 1
+            return user32.CallNextHookEx(None, code, what, where)
+
+        hook = user32.SetWindowsHookExW(14, on_mouse, None, 0)
+        self._thread_id = ctypes.windll.kernel32.GetCurrentThreadId()
+        msg = wintypes.MSG()
+        user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)
+        ready.set()
+        while hook and user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            pass
+        if hook:
+            user32.UnhookWindowsHookEx(hook)
+
+
 def dpi_aware() -> None:  # pragma: no cover - Windows only
     """Use real screen pixels everywhere (screenshots, clicks and Flitli's own
     windows), not Windows' scaled ones. Call before any window opens."""
@@ -171,13 +236,22 @@ class Windows:  # pragma: no cover - drives the real mouse and keyboard
 
     def glide(self, x: int, y: int) -> None:
         """Move the pointer with a real mouse-move input (apps follow it during a drag)."""
+        self._send(self._to(x, y))
+
+    def stroke(self, points) -> None:
+        """Press at the first point, go through the others and release, sent as
+        one: a hand on the real mouse can't get in between."""
+        first, *rest = points
+        self._send(self._to(*first), self._mouse(0x0002), *[self._to(*p) for p in rest], self._mouse(0x0004))
+
+    def _to(self, x: int, y: int):
         left, top = self.user32.GetSystemMetrics(76), self.user32.GetSystemMetrics(77)  # the virtual desktop
         width = max(1, self.user32.GetSystemMetrics(78) - 1)
         height = max(1, self.user32.GetSystemMetrics(79) - 1)
         inp = self.INPUT(type=0)
         inp.u.mi = self.MOUSEINPUT(round((int(x) - left) * 65535 / width), round((int(y) - top) * 65535 / height),
-                                   0, 0x0001 | 0x4000 | 0x8000, 0, 0)  # move, whole desktop, absolute
-        self._send(inp)
+                                   0, 0x0001 | 0x2000 | 0x4000 | 0x8000, 0, 0)  # move, each one kept, whole desktop, absolute
+        return inp
 
     def button(self, down: bool, which: str = "left") -> None:
         """Press or release a mouse button where the pointer is."""

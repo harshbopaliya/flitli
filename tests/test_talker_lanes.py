@@ -329,7 +329,7 @@ def test_the_sarvam_lane_shows_partials_and_starts_work_from_the_final_transcrip
     hearing = [e for e in events if e[:2] == ("state", "hearing") and e[3] == "partial"]
     assert hearing and hearing[0][2] == "a.txt"  # shown while they spoke
     assert ("heard", "a.txt உருவாக்கு") in events
-    assert len(model.seen) == 2 and model.seen[0][-1].content == "a.txt உருவாக்கு"  # only the final one went on
+    assert len(model.seen) == 1 and model.seen[0][-1].content == "a.txt உருவாக்கு"  # only the final one went on
     assert doer.seen[0][1].content.startswith("Create a.txt with x")
     assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "x\n"
     live.stop()

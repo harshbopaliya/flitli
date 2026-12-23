@@ -28,11 +28,15 @@ from .audio import RATE
 from .vad import FRAME_MS, SpeechGate, frame_db
 
 CHUNK_MS = 40  # a reply is handed to the speaker this much at a time, so it stops within 40 ms
-ECHO_MS = 200  # the reply's own voice can still come back this long after it was played
+ECHO_MS = 600  # the reply's own voice can still come back this long after it was handed over: a laptop's
+# speaker and microphone buffers alone add 300 to 400 ms, Bluetooth more
 LEAD_MS = 20  # and the sound card may play a chunk up to this long after it was handed over
-LEARN_MS = 300  # the first 300 ms of an audible reply measure how loud its echo is
+LEARN_MS = 800  # the start of an audible reply measures how loud its echo is: the lag above, then some of it
+DRIFT_DB = 0.2  # the measured echo grows at most this much per block, so a person starting to talk does not hide in it
 ECHO_MARGIN_DB = 6.0  # the person must be this much louder than the echo
 AUDIBLE_DB = -50.0  # a reply quieter than this (dB below full scale) leaves no echo worth guarding
+MIN_COUPLING_DB = -30.0  # nor more than this much quieter: a laptop microphone's own noise suppression
+# hides the echo at one moment and lets it through at the next
 MAX_COUPLING_DB = 10.0  # the echo is never taken to be more than 10 dB louder than the reply
 MAX_SECONDS = 29.5  # longest new task recorded over a reply (Sarvam's limit is 30 s)
 
@@ -117,7 +121,13 @@ class BargeIn:
                     break
                 self._learn -= 1
                 self.coupling = db - ref if self.coupling is None else max(self.coupling, db - ref)
-            self.coupling = min(MAX_COUPLING_DB, self.coupling)
+            self.coupling = max(MIN_COUPLING_DB, min(MAX_COUPLING_DB, self.coupling))
+        elif ref is not None and not self.gate.started:
+            # an echo that comes back a little louder than measured (a louder word, the
+            # microphone turning itself up) moves the measure, instead of counting as the person
+            loudest = max(levels(pcm, self.rate), default=ref + self.coupling)
+            if loudest <= ref + self.coupling + ECHO_MARGIN_DB:
+                self.coupling = min(MAX_COUPLING_DB, self.coupling + max(0.0, min(DRIFT_DB, loudest - ref - self.coupling)))
         was = self.gate.started
         self.gate.feed(pcm, self.echo_db())
         if self.gate.started and not was and self.stop is not None:

@@ -66,6 +66,17 @@ SPEED_MODELS = {  # the brain and the screen reader at each speed
 # The small model routine screen steps go to at speed "fast", by the screen reader's vendor.
 SCREEN_FAST_MODELS = {"anthropic": "claude-haiku-5-5", "gemini": "gemini-2.5-flash"}
 
+# ------------------------------------------------------------ the model tiers
+# Opt-in (route = "auto", FLITLI_ROUTE, --route): everyday tasks start on the
+# small model, clearly multi-step or code-writing ones on the medium, and only
+# a model seen to be failing hands the task one tier up, never past route_max.
+# Override one tier with route_small, route_medium or route_strong (vendor:model).
+TIERS = ("small", "medium", "strong")
+ROUTE_MODELS = {  # by the provider's vendor; a vendor missing here has only its own model
+    "openai": {"small": "gpt-6-luna", "medium": "gpt-6.1-terra", "strong": "gpt-6.3-astra"},
+    "anthropic": {"small": "claude-haiku-5-5", "medium": "claude-sonnet-5-6", "strong": "claude-opus-5-6"},
+}
+
 # ----------------------------------------------------------- the screen reader
 # Clicks and types in apps that have no command line. It must be a model that
 # can see pictures, so Sarvam's chat models can't do it. "" = by SCREEN_ORDER.

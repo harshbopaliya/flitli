@@ -218,6 +218,11 @@ class Config:
     prompt_cache: bool = True  # ask providers to reuse the repeated start of each prompt; off to measure the gain
     hand_set: frozenset = field(default_factory=frozenset, repr=False, compare=False)  # set by hand: wins over speed
     task_fast: str = ""  # optional same-provider model for the first turn of a short task
+    route: str = ""  # "auto": small, medium and strong tiers (constants.ROUTE_MODELS); "" = off
+    route_max: str = "strong"  # the highest tier routing may use
+    route_small: str = ""  # vendor:model that replaces a tier's default
+    route_medium: str = ""
+    route_strong: str = ""
 
     def standing(self):
         """Your standing instructions (instructions.Standing), read now."""
@@ -336,6 +341,51 @@ class Config:
             return self.provider
         return f"{vendor}:{model}"
 
+    def route_plan(self) -> list[tuple[str, str, str]]:
+        """(tier, vendor:model, why it is not used or "") for the three tiers.
+        Defaults come from the vendor of the chosen model; another vendor is
+        used only when its key is set."""
+        try:
+            anchor = self.model_spec()
+        except ConfigError:
+            if not self.route_small:
+                raise
+            anchor = self.route_small
+        home, model = split_spec(anchor)
+        anchor = f"{home}:{model or self.vendor(home).default_model}"
+        plan = []
+        for rank, tier in enumerate(constants.TIERS):
+            default = constants.ROUTE_MODELS.get(home, {}).get(tier)
+            spec = getattr(self, f"route_{tier}") or (f"{home}:{default}" if default else anchor)
+            vendor, model = split_spec(spec)
+            spec = f"{vendor}:{model or self.vendor(vendor).default_model}"
+            why = ""
+            if rank > constants.TIERS.index(self.route_max):
+                why = f"above route_max = {self.route_max}"
+            elif vendor != home and not self._has_key(vendor):
+                why = f"no key for {vendor}"
+            plan.append((tier, spec, why))
+        return plan
+
+    def route_specs(self) -> list[tuple[str, str]]:
+        """The (tier, vendor:model) steps routing may use, smallest first."""
+        steps: dict[str, str] = {}  # spec -> the lowest tier that names it
+        for tier, spec, why in self.route_plan():
+            if not why:
+                steps.setdefault(spec, tier)
+        if not steps:  # no usable small model: the chosen one alone
+            steps[self.model_spec()] = "small"
+        return [(tier, spec) for spec, tier in steps.items()]
+
+    def _has_key(self, vendor: str) -> bool:
+        if not self.vendor(vendor).needs_key or self.api_key(vendor):
+            return True
+        if vendor == "bedrock":
+            from .llm import aws
+
+            return aws.find_credentials() is not None
+        return False
+
     def screen_spec(self) -> str:
         """The model that looks at the screen: configured, else Claude or
         Gemini when its key is set, else the main model if its API can take
@@ -400,7 +450,7 @@ class Config:
 
 
 FIELDS = (
-    "provider", "task_fast", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
+    "provider", "task_fast", "route", "route_max", "route_small", "route_medium", "route_strong", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
     "private_apps", "screen_debug", "screenshot_format", "barge_in", "stay_connected", "session_idle_s", "lanes", "talker", "talker_voice", "speed", "prompt_cache",
     "show_in_recordings", "always_listen", "camera", "drag_pause_ms", "instructions", "instructions_file", "status_pill", "audit_log", "voice_layer", "language", "data_dir", "max_turns", "reasoning", "translate",
 )
@@ -471,6 +521,24 @@ def load_env_files(paths=None) -> list[Path]:
     return used
 
 
+def _check_route(cfg: Config) -> None:
+    cfg.route = str(cfg.route or "").strip().lower()
+    if cfg.route in ("off", "no", "none", "false", "0"):
+        cfg.route = ""
+    if cfg.route not in ("", "auto"):
+        raise ConfigError("route must be auto or off")
+    cfg.route_max = str(cfg.route_max or "strong").strip().lower()
+    if cfg.route_max not in constants.TIERS:
+        raise ConfigError(f"route_max must be one of {', '.join(constants.TIERS)}")
+    for tier in constants.TIERS:
+        spec = str(getattr(cfg, f"route_{tier}") or "").strip()
+        setattr(cfg, f"route_{tier}", spec)
+        if spec:
+            vendor, model = split_spec(spec)
+            if not (model or cfg.vendor(vendor).default_model):
+                raise ConfigError(f"route_{tier} must be vendor:model")
+
+
 def load(path: str | Path | None = None, **overrides) -> Config:
     """Defaults, then the config file, then FLITLI_<FIELD> variables, then
     `overrides` (command-line flags; None means not given)."""
@@ -505,6 +573,7 @@ def load(path: str | Path | None = None, **overrides) -> Config:
     cfg.hand_set = frozenset(hand)
     cfg.task_fast = str(cfg.task_fast or "").strip()
     cfg.task_fast_spec()
+    _check_route(cfg)
     cfg.talker = str(cfg.talker or "").strip().lower()
     if cfg.talker in ("auto", "default"):
         cfg.talker = ""

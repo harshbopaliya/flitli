@@ -2,6 +2,7 @@
   "language": "brx",
   "name": "Bodo",
   "reviewed": false,
+  "open_polite": {"leading": ["अननानै"], "trailing": [], "article": []},
   "actions": {
     "zoom_in": [
       "जुम इन"
@@ -11,6 +12,7 @@
     ],
     "maximize": [
       "फुल स्क्रिन"
-    ]
+    ],
+    "open_app": ["{app} khew", "{app} खेव", "{app} खेव हो", "{app} khew ho"]
   }
 }

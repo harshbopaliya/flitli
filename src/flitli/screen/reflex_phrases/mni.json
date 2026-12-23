@@ -2,6 +2,7 @@
   "language": "mni",
   "name": "Manipuri",
   "reviewed": false,
+  "open_polite": {"leading": ["ꯆꯥꯟꯕꯤꯗꯨꯅꯥ"], "trailing": [], "article": []},
   "actions": {
     "zoom_in": [
       "ꯖꯨꯝ ꯏꯟ"
@@ -11,6 +12,7 @@
     ],
     "maximize": [
       "ꯐꯨꯜ ꯁ꯭ꯀ꯭ꯔꯤꯟ"
-    ]
+    ],
+    "open_app": ["{app} hangbiyu", "{app} ꯍꯥꯡꯕꯤꯌꯨ"]
   }
 }
