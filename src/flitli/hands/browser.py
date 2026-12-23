@@ -7,6 +7,7 @@ the model reads text, not screenshots."""
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -16,7 +17,10 @@ from pathlib import Path
 from ..llm.base import scrub
 from .shell import ShellResult, clip
 
-INSTALL_HINT = "npm install -g agent-browser && agent-browser install"
+# The two steps in README.md. Windows PowerShell 5 does not know `&&`.
+INSTALL_HINT = ("; " if sys.platform == "win32" else " && ").join(
+    ("npm install -g agent-browser", "agent-browser install"))
+MISSING = f"Browser control is not set up, so run `{INSTALL_HINT}` to install agent-browser."
 # Subcommands that only read. Everything else may change a page.
 READ_ONLY = {"snapshot", "get", "screenshot", "title", "url", "find", "is", "wait", "tab", "tabs"}
 SESSION = "flitli"
@@ -44,6 +48,53 @@ def find_binary() -> str | None:
 
 def available() -> bool:
     return find_binary() is not None
+
+
+def _direct(binary: str) -> list[str] | None:
+    """How to start `binary` without cmd.exe. npm installs a .cmd launcher on
+    Windows, and cmd.exe runs what follows an `&` in a web address as a second
+    command, so the script behind it is started with node. None: not found."""
+    if not binary.lower().endswith((".cmd", ".bat")):
+        return [binary]
+    script = Path(binary).parent / "node_modules" / "agent-browser" / "bin" / "agent-browser.js"
+    node = shutil.which("node")
+    return [node, str(script)] if node and script.is_file() else None
+
+
+def _browser_step(binary: str) -> str:
+    """The command that downloads the Chrome agent-browser drives."""
+    if shutil.which("agent-browser"):
+        return "agent-browser install"
+    return f'& "{binary}" install' if sys.platform == "win32" else f'"{binary}" install'
+
+
+def _has_chrome(binary: str) -> bool | None:
+    """What `agent-browser doctor` says about Chrome; None when it can't tell.
+    Offline and quick: no network, no browser is opened."""
+    try:
+        proc = subprocess.run(
+            [*(_direct(binary) or [binary]), "doctor", "--offline", "--quick", "--json"], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=20, stdin=subprocess.DEVNULL,
+        )
+        checks = json.loads(proc.stdout)["checks"]
+        status = next(c["status"] for c in checks if c["id"] == "chrome.installed")
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, StopIteration):
+        return None
+    return {"pass": True, "fail": False}.get(status)
+
+
+def status() -> str:
+    """One line for `flitli doctor`: ready or not, and the command that fixes it."""
+    binary = find_binary()
+    if binary is None:
+        first = "" if shutil.which("npm") else " (install Node.js first: it provides npm)"
+        return f"not ready, agent-browser is not installed. Fix: {INSTALL_HINT}{first}"
+    chrome = _has_chrome(binary)
+    if chrome is None:
+        return f"installed, but Chrome could not be checked. If browsing fails, run: {_browser_step(binary)}"
+    if not chrome:
+        return f"not ready, no Chrome browser found. Fix: {_browser_step(binary)}"
+    return "ready"
 
 
 def contains_secret(args: list[str]) -> bool:
@@ -78,10 +129,14 @@ def run(
     line = "browser " + " ".join(args)
     binary = find_binary()
     if binary is None:
-        return ShellResult(line, 127, f"agent-browser is not installed. Install it with: {INSTALL_HINT}")
+        return ShellResult(line, 127, MISSING)
     if not args:
         return ShellResult(line, 2, "browser needs a subcommand, e.g. browser open example.com")
     argv = build_argv(binary, args, auto_connect=auto_connect, cdp=cdp)
+    start = _direct(binary)
+    if start is None:
+        return ShellResult(line, 127, f"This agent-browser can't be started safely. Install it again: {INSTALL_HINT}")
+    argv[:1] = start
     try:
         proc = subprocess.run(
             argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -92,4 +147,6 @@ def run(
     except OSError as exc:
         return ShellResult(line, 127, f"could not start agent-browser: {exc}")
     out = proc.stdout + (("\n" + proc.stderr) if proc.stderr.strip() else "")
+    if proc.returncode and ("engine_not_installed" in out or "Chrome not found" in out):
+        out = f"Browser control has no Chrome to use, so run `{_browser_step(binary)}` to download it."
     return ShellResult(line, proc.returncode, clip(out.strip()))

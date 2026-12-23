@@ -574,7 +574,7 @@ def cmd_doctor(args) -> int:
     print("Translating: " + {"": "Sarvam (speech into English, replies for 9 languages)",
                              "no": "no (English only: nothing is translated)"}.get(
         cfg.translate, f"{cfg.translate} (replies for 9 languages)"))
-    print("\nBrowser (agent-browser): " + ("found" if browser.available() else f"not installed. {browser.INSTALL_HINT}"))
+    print(f"\nBrowser (agent-browser): {browser.status()}")
     have = apps.installed()
     print("App CLIs found: " + (", ".join(sorted(have)) if have else "none"))
     plugins, problems = apps.load_plugins()
