@@ -155,18 +155,18 @@ def test_the_talkers_own_voice_stops_too(tmp_path, monkeypatch):
     assert time.monotonic() - begun < 1.9 and started and seen["echo"] is not None
 
 
-def test_no_listening_while_a_task_runs_or_with_barge_in_off(tmp_path, monkeypatch):
+def test_listening_while_a_task_runs_but_not_with_barge_in_off(tmp_path, monkeypatch):
     played, calls = [], []
     monkeypatch.setattr(tts, "say", lambda text, language, config, stop=None, echo=None: played.append(text)
                         or tts.Spoken(text, text))
     monkeypatch.setattr(tts, "can_say", lambda language, cfg: True)
-    live, _ = make(tmp_path, talking(calls))
-    live._task = object()  # a task runs in the foreground: the talker hears the microphone
+    live, _ = make(tmp_path, quiet(calls))
+    live._task = object()  # a task runs in the foreground: its own microphone is deaf during a line
     live._speak_plain("Kaam chal raha hai.", "hi")
     live._task = None
     off, _ = make(tmp_path, talking(calls), barge_in=False)
     off._speak_plain("Ho gaya.", "hi")
-    assert played == ["Kaam chal raha hai.", "Ho gaya."] and calls == []
+    assert played == ["Kaam chal raha hai.", "Ho gaya."] and len(calls) == 1
 
 
 def test_speech_over_a_line_while_the_last_task_ends_comes_next(tmp_path, monkeypatch):

@@ -264,3 +264,35 @@ def test_the_doer_gives_each_task_its_own_hold(made, monkeypatch, background):
     assert got["hold"]() is False
     lanes.tasks["2"].corrections.append("blue")
     assert got["hold"]() is (not background)
+
+
+# ------------------------------------------------------------ K: a line spoken while the task already runs
+def test_the_microphone_is_open_over_a_line_while_a_task_runs(made):
+    live, _, _, _ = made()
+    live.barge_in, live.overhear, live._task = True, lambda cut, until: None, object()
+    assert live._can_overhear()
+    live._task = None
+
+
+def test_no_step_runs_while_they_talk_over_a_line(made, monkeypatch):
+    live, _, _, _ = made()
+    seen = []
+
+    class Cut:
+        cut_in = True
+
+        def __init__(self, **kw):
+            pass
+
+        def audio(self):
+            seen.append(live._lock.held)  # still held while the recording ends
+            return b"\1\0" * 100
+
+    monkeypatch.setattr("flitli.voice.barge.BargeIn", Cut)
+    live.overhear = lambda cut, until: None
+    pcm = live._overheard(lambda echo: None, threading.Event())
+    assert seen == [True] and live._lock.held
+    monkeypatch.setattr(live, "_recognise", lambda pcm: Heard("nahi, Documents mein", "hi", calls=[
+        call("correct_task", text="Put it in Documents")]))
+    live._false_alarm(pcm, LINE, threading.Event())
+    assert not live._lock.held and live._lock.take() == "Put it in Documents"

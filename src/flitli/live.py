@@ -282,6 +282,7 @@ class Live:
         self._pending: bytes = b""  # speech over a reply, waiting to become the next task
         self._cut: tuple[str, str] | None = None  # (earlier task, what they heard of its reply)
         self._heard_over: tuple | None = None  # (audio, transcript): speech over a reply, already recognised
+        self._over_hold = None  # the task's lock, held since they began to talk over a line
         self._discarded: threading.Event | None = None  # the hush of the lines thrown away last
         self._unsaid: tuple | None = None  # (rest, language, whole line) of the doer's line that was cut
         self._recognising = False  # checking that a sound over a reply held words
@@ -1653,11 +1654,10 @@ class Live:
                 self._hush = None
 
     def _can_overhear(self) -> bool:
-        """Listen over a talker's line: barge-in is on, there is a microphone,
-        and no task runs in the foreground (then the microphone already goes to
-        the talker, as a correction)."""
-        return bool(self.barge_in and self.overhear is not None and self._task is None
-                    and not self._stopped.is_set())
+        """Listen over a talker's line: barge-in is on and there is a microphone.
+        Also while a task runs: the task's own microphone is deaf during a line
+        (_quiet_now), so nobody else would hear a correction said over it."""
+        return bool(self.barge_in and self.overhear is not None and not self._stopped.is_set())
 
     def _overheard(self, play: Callable, hush: threading.Event) -> bytes:
         """Run `play(echo)` (one spoken line) while overhear() feeds the
@@ -1677,6 +1677,10 @@ class Live:
         if not cut.cut_in:
             ear.join(1.0)
             return b""
+        if self.busy and not self._asking and self._task_running():
+            self._link_for_task()
+            self._over_hold = self._lock  # no step while they talk; _false_alarm lets it go
+            self._over_hold.hold()
         self.post(("state", "listening", "", ""))
         ear.join(MAX_SECONDS + 2)  # until they pause
         return cut.audio()
@@ -1686,6 +1690,14 @@ class Live:
         request (False), or while a task runs, said to it now. With no words in
         it, or only flitli's own, the line goes on: `hush` is cleared and this
         is True."""
+        held, self._over_hold = self._over_hold, None
+        try:
+            return self._after_cut(pcm, line, hush)
+        finally:
+            if held is not None:
+                held.release()
+
+    def _after_cut(self, pcm: bytes, line: str, hush: threading.Event) -> bool:
         if not pcm:
             return False
         mid = self.busy and not self._asking and self._task_running()
@@ -1783,8 +1795,11 @@ class Live:
 
     @staticmethod
     def _said_in(task: str, language: str) -> str:
-        """The task with its language at the end: the results of earlier tasks in it may be in another."""
-        return f"{task}\n\n(Write say and done in {languages.name(language)}.)" if language and "\n\n" in task else task
+        """The task with its language at the end: the talker's brief is in English,
+        and the results of earlier tasks in it may be in another."""
+        if not language or (language == "en" and "\n\n" not in task):
+            return task
+        return f"{task}\n\n(Write say and done in {languages.name(language)}.)"
 
     def _with_cut(self, task: str) -> str:
         """The task for the model, with a note when it was said over an earlier reply."""
