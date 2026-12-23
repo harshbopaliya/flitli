@@ -38,7 +38,7 @@ from . import apps, browser, shell
 from .filetree import FileTree, user_folders
 from .program import PRINTED
 
-VERBS = ("run", "write", "app", "browser", "find", "tree", "gui", "camera", "wait", "trash", "excel", "start", "window", "ask", "say", "done",
+VERBS = ("run", "write", "app", "browser", "find", "tree", "gui", "camera", "wait", "trash", "excel", "start", "window", "draw", "ask", "say", "done",
          "cannot")
 # A result that says the action did not do its job, so a "done" written with it is not true.
 FAILED = re.compile(r"^(?:exit -?[1-9]\d*$|error: |nothing was written|could not |the screen agent (?:could not|can't|stopped)"
@@ -104,7 +104,7 @@ def parse(text: str) -> list[Action]:
         rest = rest.strip()
         if rest.startswith(":"):
             rest = rest[1:].strip()
-        heredoc = HEREDOC.search(rest) if verb in ("run", "write", "excel") else None
+        heredoc = HEREDOC.search(rest) if verb in ("run", "write", "excel", "draw") else None
         if heredoc:  # a block: take the following lines verbatim
             end, body, closed = heredoc.group(2), [], False
             while i < len(lines):
@@ -117,7 +117,7 @@ def parse(text: str) -> list[Action]:
             head = unquote(rest[:heredoc.start()])
             block = "\n".join(body)
             raw = f"{line}  ({len(body)} lines)"
-            if verb in ("write", "excel"):
+            if verb in ("write", "excel", "draw"):
                 actions.append(Action(verb, head, raw, block + "\n", cut_off=not closed))
             else:
                 actions.append(Action(verb, block, raw, cut_off=not closed))
@@ -186,6 +186,7 @@ class Hooks:
     wait: Callable[[str], str] | None = None
     # The open windows (screen/windows.py): "read w2" -> what came of it. None: not on this computer.
     window: Callable[[str], str] | None = None
+    draw: Callable[[str, bool], str] | None = None  # draw.py: (shapes, on the open drawing) -> what came of it
     # The status pill (#42): before each step, wait while paused; False when stopping, so no step starts.
     gate: Callable[[], bool] = lambda: True
     progress: Callable[[int, int], None] = lambda step, total: None  # "Step 3 of 6"
@@ -335,6 +336,15 @@ CAMERA_ON = """  camera "what to look at" one picture from the user's webcam, on
 WINDOW_ON = """  window read w2           what an open window shows, as JSON, without bringing it to the front or touching it.
                            window front w2 brings it to the front; window side w1 w2 puts them side by side.
 """
+DRAW_ON = """  draw <<EOF               draw a picture in Paint while the user watches, then a line EOF. Use it for every "draw
+                           ...", never gui. The page is x 0 to 150, y 0 to 100 (0 0 is the top left). One shape a line:
+                           color red | line x y x y | path x y x y ... | rect x y w h fill blue | circle x y r fill red
+                           | shape x y x y ... fill green (closed) | text x y height WORDS (A-Z, 0-9)
+                           | chess 25 0 100 (x y size: a whole chess board with its pieces).
+                           Big, simple shapes that fill the page. A fill stops at every line, so shapes may
+                           touch or lie wholly inside another, but never cross its edge. It opens Paint itself; draw here <<EOF adds to the
+                           drawing already open.
+"""
 EXCEL_ON = """  excel read               the sheet open in Excel now: its name and cells.
   excel "A1" <<EOF         write cells into the open sheet from A1: one row per line, a tab between columns, then a
                            line EOF. Write every value out, one to ten as ten lines. excel new "A1" <<EOF does
@@ -345,7 +355,8 @@ EXCEL_ON = """  excel read               the sheet open in Excel now: its name a
 def system_prompt(language: str, found_apps: dict[str, str], has_browser: bool, tree_summary: str, cwd: str,
                   has_screen: bool = False, has_camera: bool = False, has_wait: bool = False,
                   instructions: str = "", new_place: str = "", words: list[str] | None = None,
-                  told: bool = False, has_windows: bool = False) -> str:
+                  told: bool = False, has_windows: bool = False,
+                  has_draw: bool = False) -> str:
     from ..instructions import block
     from .names import words_block
 
@@ -387,10 +398,11 @@ Write actions, one per line, and nothing else. Use the first one that can do the
   find "words or *.ext"    search by name, or use "photos from yesterday" or "PDFs from last week".
   tree "folder"            list a folder from the index.
   gui "goal"               {GUI_ON if has_screen else GUI_OFF}
-{WINDOW_ON if has_windows else ""}{CAMERA_ON if has_camera else ""}{WAIT_ON if has_wait else ""}  ask "question"           a yes/no question to the user. Ask BEFORE anything that sends, posts, buys, pays,
+{WINDOW_ON if has_windows else ""}{DRAW_ON if has_draw else ""}{CAMERA_ON if has_camera else ""}{WAIT_ON if has_wait else ""}  ask "question"           a yes/no question to the user. Ask BEFORE anything that sends, posts, buys, pays,
                            deletes, overwrites or installs, unless the user already asked for exactly that.
   say "text"               a short message to the user.
-  done "summary"           finish. One or two plain sentences: what you did and where the result is. Only when it is done.
+  done "summary"           finish. It is spoken aloud: one short sentence with the result, at most 15 words, unless they
+                           asked for more. Leave out what did not change. Only when it is done.
   cannot "reason"          give up, only after trying: why it could not be done.
 
 Rules:
@@ -470,6 +482,7 @@ class DoAgent:
         self.announced = announced
         self._spoke = self._acted = self._looked = self._unsaid = False
         self._nudged = self._pushed = False  # told to write actions; told that nothing was done yet
+        self._respoken = False  # asked once to write the last line in the person's language
         # what the task has done so far, kept when it is stopped or fails, for its report
         self.outcome = Outcome()
 
@@ -496,6 +509,10 @@ class DoAgent:
             return "this block had no end line (your reply may have been cut off), so nothing ran. Send it again, shorter if needed."
         if verb == "write":
             return self.write(arg, action.body or "")
+        if verb == "draw":
+            if self.hooks.draw is None:
+                return "could not draw: there is no screen to draw on here"
+            return self.hooks.draw(action.body or "", arg.strip().lower() == "here")
         if verb == "start":
             from . import program
 
@@ -556,6 +573,13 @@ class DoAgent:
         if verb in ("done", "cannot"):
             return None
         return f"unknown action {verb}"
+
+    def _other_script(self, text: str) -> bool:
+        """The text is written in a script the person's language doesn't use."""
+        from ..voice.turn_language import FAMILIES
+
+        want, script = self.hooks.language() or self.language, languages.guess(text)
+        return bool(want and script) and want not in FAMILIES.get(script, {script})
 
     def _say(self, text: str) -> None:
         self._said.append(text)
@@ -717,7 +741,7 @@ class DoAgent:
         cp = self.checkpoint
         self._task_text = task
         self.outcome = Outcome()
-        self._spoke = self._acted = self._looked = self._unsaid = self._nudged = self._pushed = False
+        self._spoke = self._acted = self._looked = self._unsaid = self._nudged = self._pushed = self._respoken = False
         if self.journal is not None:
             self.journal.begin(task, self.cwd)  # lists the folders while the model plans the first step
         try:
@@ -772,7 +796,8 @@ class DoAgent:
                                    has_wait=self.hooks.wait is not None, instructions=self.instructions,
                                    new_place=self.new_place if self.new_place != self.cwd else "", words=self.words,
                                    told=self.announced is not None and self.announced(),
-                                   has_windows=self.hooks.window is not None)
+                                   has_windows=self.hooks.window is not None,
+                                   has_draw=self.hooks.draw is not None)
             messages = [Message("system", system), Message("user", task)]
             if cp is not None:  # held, written at the first step: a drop in turn 1 can resume too
                 cp.task, cp.messages, cp.turn = task, list(messages), 0
@@ -895,6 +920,11 @@ class DoAgent:
                 if action.verb == "done" and any(PRINTED in r for r in results):
                     results.append(f"[{i}] done was not said yet: the user should hear what it printed. Write done again "
                                    "with the answer in it.")
+                    break
+                if action.verb in ("done", "cannot") and not self._respoken and self._other_script(action.arg):
+                    self._respoken = True  # it copied the language of an earlier task's result
+                    results.append(f"[{i}] this was not said: it is not in the user's language. Write {action.verb} again "
+                                   f"with the same facts, all of it in {languages.name(self.hooks.language() or self.language)}.")
                     break
                 self._unsaid = action.verb == "say" and self._extra_line(actions[i:])
                 acted = time.perf_counter()

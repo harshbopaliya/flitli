@@ -642,7 +642,7 @@ def test_guard_delete_button_waits_for_confirm_and_blocks_passwords():
 def test_agent_prompt_announces_first_and_shows_programs_in_vs_code():
     text = system_prompt("gu", {}, False, "", ".")
     assert "Begin your first reply with one short say" in text
-    assert "app vscode" in text and "start it so they" in text
+    assert 'app vscode -n' in text and 'start "file"' in text
     assert "Gujarati" in text
     unknown = system_prompt("", {}, False, "", ".")
     assert "same script" in unknown

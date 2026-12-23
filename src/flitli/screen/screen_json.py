@@ -221,6 +221,10 @@ class LiveScreen:
             snap = self._answer(lambda reader: reader.snapshot(of=hwnd), wait_s) or snap
         return snap
 
+    def controls(self, hwnd: int, wait_s: float = 6.0) -> list[dict] | None:
+        """Every control of a window with its place, unsorted; None when that can't be told."""
+        return self._answer(lambda reader: reader._controls(hwnd), wait_s)
+
     def _answer(self, call: Callable, wait_s: float):
         """What `call(reader)` gives on the reading thread, or None."""
         answers: list = []

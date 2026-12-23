@@ -917,6 +917,14 @@ class Live:
         windows = self._windows()
         if windows is not None:
             hooks.window = windows.run
+        if self.screen and not self.dry_run and sys.platform == "win32":
+            from .hands import draw
+
+            def draw_it(shapes: str, here: bool) -> str:
+                live = self._screen_json
+                return draw.run(shapes, here, live.controls if live is not None and live.alive else None, stopped)
+
+            hooks.draw = draw_it
         if not background:  # the pill's "Step 3 of 6"
 
             def progress(step: int, total: int) -> None:
