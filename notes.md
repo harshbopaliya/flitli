@@ -25,3 +25,19 @@ Branch: `claude/openai-codex-plugin-add-4f8841`. Flitli Live works. All 1,297 of
 - `src/flitli/hands/program.py` has no offline tests.
 - Speed: the first answer takes about 2.5 to 5 s after the person stops speaking.
 - The other Indian languages, Gemini Live and OpenAI Live are mostly untested.
+
+## Skydive goal: where it stands (23 December 2026, branch feat/skydive-gaps, not pushed)
+
+By reading the code, of 27 Skydive points: 14 work, 12 partly, 1 missing (live video and games). Not yet scored by voice.
+
+Done here, offline tests pass: corrections reach the running task; moving the mouse pauses the work; marks on the
+screen; plain commands in ten more languages; the answer starts before the final transcript (about 0.4 s sooner when
+the guess is right: 2 of 3 test sentences).
+
+Left:
+1. Try by real voice: corrections mid-task, marks, mouse pause, two windows side by side, Tamil, Bengali, Marathi.
+2. Long file lists are read aloud in full (most of the cost): make the last line short.
+3. "Yaad rakho" (remember this) by voice; plain commands on partial speech; cached fixed lines; browser setup in
+   the installer; offline tests for hands/program.py.
+4. The new phrases need a check by native speakers. No phrases yet: as, brx, doi, kok, ks, mai, mni, sa, sat, sd.
+5. Score all 27 points, then a pull request to main.
