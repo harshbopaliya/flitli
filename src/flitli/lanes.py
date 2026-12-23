@@ -256,6 +256,8 @@ class Task:
     background: bool = False  # started while another task ran: its finish is said by the talker
     announced: bool = False
     told: bool = False  # the person has heard the talker say what is being done
+    closing: bool = False  # saying its last line: it can't take a change any more
+    reminded: bool = False  # the talker was told, mid-task, that a change to it is correct_task
 
     def line(self) -> str:
         steps = "; ".join(self.steps[-STATUS_STEPS:]) or "planning"
@@ -524,8 +526,14 @@ class Lanes:
             else:
                 chosen = active
             if name == "correct_task":
+                if len(chosen) > 1 and not wanted:  # no number: the one in the foreground
+                    front = [t for t in chosen if not t.background]
+                    chosen = front if len(front) == 1 else chosen
                 if len(chosen) > 1:
                     return f"which task? running: {self._names(active)}; call correct_task again with its number"
+                if chosen[0].closing:
+                    return (f"task {chosen[0].id} is already finishing and can't take a change: call do_task "
+                            "now with a full brief for the change")
                 text = str(args.get("text", "")).strip()
                 if text:
                     chosen[0].corrections.append(text)
@@ -634,6 +642,35 @@ class Lanes:
             said, task.corrections = task.corrections, []
         return " ".join(said)
 
+    def has_correction(self, task_id: str = "") -> bool:
+        """True when a correction waits for this running task; it stays there."""
+        with self._lock:
+            task = self._find(task_id)
+            return task is not None and not task.finished and bool(task.corrections)
+
+    def open_foreground(self) -> bool:
+        """True while a foreground task can still take a change."""
+        with self._lock:
+            return any(not t.background and not t.closing for t in self.active())
+
+    def closing(self, task_id: str = "") -> None:
+        """The doer is about to say its last line."""
+        with self._lock:
+            task = self._find(task_id)
+            if task is not None:
+                task.closing = True
+
+    def remind(self) -> None:
+        """The person is talking mid-task: tell the talker, once per task, that a
+        change to it is correct_task, not a new task."""
+        with self._lock:
+            due = [t for t in self.active() if not t.reminded and not t.closing]
+            for task in due:
+                task.reminded = True
+        for task in due:
+            self.ask("note", f"[task] task {task.id} ({task.label}) is running: a change to it is correct_task "
+                             "for that task, not do_task")
+
     def progress(self, step: str, task_id: str = "") -> None:
         """The doer did a step: the talker gets it as a note, and now and then
         says one short line about it (never two lines at once)."""
@@ -654,11 +691,12 @@ class Lanes:
         self._say_heard(heard)
 
     def wait(self, what: str, until_changed: Callable[[float, Callable[[], bool]], bool], task_id: str = "",
-             limit_s: float = WAIT_LIMIT_S) -> str:
+             limit_s: float = WAIT_LIMIT_S, pending: Callable[[], bool] | None = None) -> str:
         """The doer's next step depends on something slow outside Flitli (a
         generation, a download, an app loading): mark the task waiting, so the
         other tasks work meanwhile, and wait for its window to change (no model
-        call) or `limit_s`. Returns what the doer is told."""
+        call), a correction (`pending`: one held elsewhere) or `limit_s`.
+        Returns what the doer is told."""
         task = self._find(task_id)
         if task is None:
             return "nothing to wait for"
@@ -669,8 +707,12 @@ class Lanes:
         self.post(("task", task.id, "waiting", what))
         self.ask("note", f"[progress] task {task.id} is waiting for {what}")
         start = self.clock()
+
+        def said() -> bool:
+            return bool(task.corrections) or bool(pending is not None and pending())
+
         try:
-            changed = until_changed(limit_s, lambda: task.stopped)
+            changed = until_changed(limit_s, lambda: task.stopped or said())
         finally:
             with self._lock:
                 if task.state == "waiting":
@@ -678,6 +720,8 @@ class Lanes:
         self.post(("task", task.id, "working", what))
         if task.stopped:
             return "stopped while waiting"
+        if said():
+            return f"the user said something while you were waiting for {what}: follow it, then look again"
         took = max(0.0, self.clock() - start)
         if changed:
             return f"the screen changed after {took:.0f} s of waiting for {what}: look again and go on"

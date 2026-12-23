@@ -272,6 +272,7 @@ def test_stop_everything_stops_both_before_their_next_step(tmp_path):
 
 def test_correct_task_asks_which_one_when_several_run():
     lanes, _, _ = two_tasks()
+    lanes.foreground("2")  # two in the foreground: no one task to take it by default
     assert lanes.run(call("correct_task", text="Use the blue one")).startswith("which task?")
     assert lanes.run(call("correct_task", text="Use the blue one", task="1")) == "passed to the task"
     assert lanes.take_correction("1") == "Use the blue one" and lanes.take_correction("2") == ""

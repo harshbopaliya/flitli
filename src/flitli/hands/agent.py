@@ -192,6 +192,8 @@ class Hooks:
     progress: Callable[[int, int], None] = lambda step, total: None  # "Step 3 of 6"
     # the language to write in now, when the person may change it while the task runs ("": as at the start)
     language: Callable[[], str] = lambda: ""
+    # the task's last line is about to be said: a change said from now on needs a new task
+    closing: Callable[[], None] = lambda: None
 
 
 @dataclass
@@ -295,10 +297,15 @@ def _translate_cost(usage) -> float | None:
     return total
 
 
+SAID_HEAD = 'While you were working, the user said: "'
+SAID_TAIL = "If they ask for nothing new, go on with the task as it was."
+SAID_NOTE = re.compile(re.escape(SAID_HEAD) + ".*?" + re.escape(SAID_TAIL), re.DOTALL)
+
+
 def said_note(said: str) -> str:
     """How words the user said mid-task reach the model."""
-    return (f'While you were working, the user said: "{said}". Treat it as a correction to the task: '
-            "change your plan to follow it, and do not undo their earlier work unless they asked.")
+    return (f'{SAID_HEAD}{said}". If these words ask for a change, treat them as a correction to the task: '
+            f"change your plan to follow them, and do not undo their earlier work unless they asked. {SAID_TAIL}")
 
 
 def compact(messages: list[Message], full_turns: int = FULL_TURNS, keep_chars: int = OLD_RESULT_CHARS) -> list[Message]:
@@ -309,7 +316,8 @@ def compact(messages: list[Message], full_turns: int = FULL_TURNS, keep_chars: i
     out = []
     for i, m in enumerate(messages):
         if i in old and len(m.content) > keep_chars:
-            out.append(Message(m.role, m.content[:keep_chars] + "\n[older output shortened]"))
+            said = "".join("\n" + n.group(0) for n in SAID_NOTE.finditer(m.content) if n.end() > keep_chars)
+            out.append(Message(m.role, m.content[:keep_chars] + "\n[older output shortened]" + said))
         else:
             out.append(m)
     return out
@@ -943,6 +951,7 @@ class DoAgent:
                     out.done = action.verb == "done"
                     out.summary = action.arg
                     self._finalize(out)  # done from here on, even if a stop lands while it is said
+                    self.hooks.closing()
                     self.hooks.say(action.arg)
                     self._finalize(out)
                     return out

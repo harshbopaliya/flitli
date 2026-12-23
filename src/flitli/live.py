@@ -69,6 +69,24 @@ def _own_words(heard: str, line: str) -> bool:
     return len(said) >= 4 and set(said) <= set(mine)
 
 
+# mid-task words that change nothing: yes, no, thanks and the like
+_SMALL_TALK = frozenset(languages.YES_WORDS) | frozenset(
+    "no nope nahi nahin na नहीं नही ना ના નહીં thanks thank you shukriya dhanyavad धन्यवाद शुक्रिया આભાર hmm hm "
+    "accha acha achha अच्छा hai है છે good great nice cool fine".split())
+
+
+def _small_talk(said: str) -> bool:
+    from .voice.session import _words
+
+    return all(w in _SMALL_TALK for w in _words(said))
+
+
+def _has_stop_word(said: str) -> bool:
+    from .voice.session import STOP_WORDS, _words
+
+    return any(w in STOP_WORDS for w in _words(said))
+
+
 def _finish_loop(loop: asyncio.AbstractEventLoop) -> None:
     """Close a task's event loop, first ending what a stop left running on it."""
     try:
@@ -907,7 +925,8 @@ class Live:
 
             gui = make_gui(self.cfg, replies.model_language, confirm, log=screen_log, point=self._point,
                            stopped=stopped, show=lambda e: self.post(("show", e)),
-                           dry_run=self.dry_run, hold=self._hold if not background else (lambda: False),
+                           dry_run=self.dry_run,
+                           hold=self._hold if not background else (lambda: lanes.has_correction(task_id)),
                            hide_overlay=self._hide_overlay if self.cfg.show_in_recordings else None,
                            gate=lambda: self.run_state.gate(stopped), live_screen=self._screen_json)
             if lanes is not None:  # one mouse and keyboard: one task's screen step at a time (#131)
@@ -938,10 +957,12 @@ class Live:
                 hooks.note = link.note
         if lanes is not None:
             hooks.note = lambda s: None  # progress notes already reach the talker
+            hooks.closing = lambda: lanes.closing(task_id)
             if background:
                 hooks.interject = lambda: lanes.take_correction(task_id)
             if self.screen or self.until_changed is not None:
-                hooks.wait = lambda what: lanes.wait(what, self._until_changed, task_id)
+                typed_or_held = None if background else (lambda: self._lock.pending() or bool(self._typed))
+                hooks.wait = lambda what: lanes.wait(what, self._until_changed, task_id, pending=typed_or_held)
         # no place named: new folders go in the folder open in front, else the Desktop (#160)
         here = self._front()
         agent = DoAgent(model, hooks,
@@ -1048,13 +1069,24 @@ class Live:
 
     def _barged(self, pcm: bytes, finished: bool) -> None:
         """A sound stopped the doer's line. Words are the next task, and stop
-        this one unless it is already done; anything else changes nothing."""
+        this one unless it is already done; anything else changes nothing. With
+        lanes, words with no stop word in them are a change to the running task."""
+        if not finished and self._task_running():
+            self._remind_talker()
         heard = self._recognise(pcm)
         if heard is None or _own_words(heard.text, self._unsaid[2] if self._unsaid else ""):
             self._cut = None
             rest, self._unsaid = self._unsaid, None
             if rest is not None and rest[0] and not self._stopped.is_set():
                 self._finish_line(rest[0], rest[1])
+            self.post(("state", "thinking", "Thinking…", ""))
+            return
+        if not finished and self._task_running() and not _has_stop_word(heard.text):
+            self._unsaid = self._cut = None
+            correction = self._heard_mid_task(heard)
+            lock = self._lock
+            lock.hold()
+            lock.release(correction)  # the doer takes it before its next step
             self.post(("state", "thinking", "Thinking…", ""))
             return
         self._heard_over = (pcm, heard)
@@ -1086,7 +1118,9 @@ class Live:
             self._link = live_session.Link(
                 make, self._lock, on_heard=self._heard_mid_task, idle_s=self.cfg.session_idle_s, max_s=max_s,
                 silence_s=mic.turn_silence(self.cfg), floor_db=self._floor, busy=self._quiet_now,
-                on_status=lambda text: self.post(("session", text)), clock=self.clock)
+                on_status=lambda text: self.post(("session", text)), clock=self.clock,
+                before_hear=self._remind_talker,
+                on_error=lambda exc: self.post(("state", "listening", "Please say that again", "")))
             if self.lanes_on and self._lanes is not None:
                 self._link.seed(self._lanes.transcript())  # a new talker hears the conversation so far
         return self._link
@@ -1127,6 +1161,8 @@ class Live:
         if hasattr(talker, "on_partial"):
             talker.on_partial = lambda text: self.post(("partial", text) if self.cfg.stream_input
                                                        else ("state", "hearing", text, "partial"))
+        if hasattr(talker, "voice_config"):  # its line is made into speech while the rest of the answer arrives
+            talker.voice_config = self.cfg if self.speak_enabled else None
         if hasattr(talker, "on_audio") and getattr(talker, "own_voice", False):
             from .voice import indic
             if os.getenv("FLITLI_INDIC_ALL") == "1" and indic.enabled(self.language):
@@ -1539,7 +1575,17 @@ class Live:
     def _hold(self) -> bool:
         """Before each screen step: wait while the person talks; True when they said a change."""
         self._lock.wait(stopped=self._stopped.is_set)
-        return self._lock.pending() or bool(self._typed)
+        lanes = self._lanes
+        return (self._lock.pending() or bool(self._typed)
+                or (lanes is not None and lanes.has_correction(self._fg_id)))  # passed on by the talker
+
+    def _task_running(self) -> bool:
+        """True while a foreground task the talker started can still take a change."""
+        return self.lanes_on and self._lanes is not None and self._lanes.open_foreground()
+
+    def _remind_talker(self) -> None:
+        if self._lanes is not None:
+            self._lanes.remind()
 
     def _heard_mid_task(self, heard) -> str:
         """Something said mid-task, understood: stop, answer it, or return it as a correction."""
@@ -1554,10 +1600,24 @@ class Live:
         if self.lanes_on and self._lanes is not None:  # the talker decides: correct, stop, answer, act
             lanes = self._lanes
             language = self._turn_language(heard.text, heard.language) or self._task_language
+            said = heard.text
+            if getattr(heard, "deferred", False):  # a plain command the talker has not seen yet
+                heard = lanes.ask("say", said)
+                if heard is None:
+                    return ""
+                heard.text = said
+            mine = [line[len("flitli: "):] for line in lanes.said_lines if line.startswith("flitli: ")]
+            mine.append(self._unsaid[2] if self._unsaid else "")
+            echo = any(_own_words(said, line) for line in mine)
+            # the talker only talked (no call, and it asks nothing back): their words must not be lost
+            only_talked = not heard.calls and not (heard.reply or "").strip().endswith(("?", "？", "؟"))
             brief = lanes.turn(heard, language)
             if brief is not None and lanes.started_id:  # "meanwhile, do this": a second task (#131)
                 self._start_background(brief, language, lanes.started_id)
-            return lanes.take_correction(self._fg_id)
+            correction = lanes.take_correction(self._fg_id)
+            if only_talked and not echo and not _small_talk(said) and self._task_running():
+                correction = " ".join(filter(None, [correction, said]))  # the doer judges them
+            return correction
         what = kind(heard)
         language = self._turn_language(heard.text, heard.language) or self._task_language
         if what == "question":  # answered while the task waits, then the task goes on
@@ -1623,15 +1683,34 @@ class Live:
 
     def _false_alarm(self, pcm: bytes, line: str, hush: threading.Event) -> bool:
         """After `line` was cut by the sound in `pcm`: words are the next
-        request (False). With no words in it, or only flitli's own, the line
-        goes on: `hush` is cleared and this is True."""
+        request (False), or while a task runs, said to it now. With no words in
+        it, or only flitli's own, the line goes on: `hush` is cleared and this
+        is True."""
         if not pcm:
             return False
-        heard = self._recognise(pcm)
-        if heard is not None and not _own_words(heard.text, line):
-            self._heard_over = (pcm, heard)
-            self._next_turn(pcm)
-            return False
+        mid = self.busy and not self._asking and self._task_running()
+        correction = ""
+        if mid:  # the next step waits for their words, as when they talk while it works
+            self._link_for_task()
+            lock = self._lock
+            lock.hold()
+        try:
+            if mid:
+                self._remind_talker()
+            heard = self._recognise(pcm)
+            if heard is not None and not _own_words(heard.text, line):
+                if mid and self._task_running():
+                    self._discard_lines()
+                    if self._hush is hush:
+                        self._hush = None  # that line is over: the microphone is not shut for it
+                    correction = self._heard_mid_task(heard)
+                else:
+                    self._heard_over = (pcm, heard)
+                    self._next_turn(pcm)
+                return False
+        finally:
+            if mid:
+                lock.release(correction)
         with self._lines_lock:  # stopped meanwhile, or its lines thrown away: stay quiet
             if self._stopped.is_set() or self._discarded is hush:
                 return False
