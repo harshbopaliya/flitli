@@ -38,7 +38,7 @@ from .openai_live import WAIT_S as OPENAI_WAIT_S
 from .openai_realtime import NOT_TRANSCRIBED, TEXT_DELTAS, TRANSCRIBED, OpenAIRealtimeSession
 from .reply_audio import ReplyAudio, rate_of
 from .stt import STTError
-from .turn_language import turn_language
+from .turn_language import answered_in, turn_language
 
 # OpenAI Realtime's spoken reply and its transcript (GA names first, then the beta's)
 AUDIO_DELTAS = ("response.output_audio.delta", "response.audio.delta")
@@ -577,7 +577,7 @@ class SarvamTalker:
             """Overlap translation, or making the speech, with the remaining
             tool arguments. No action or speech is dispatched until the full
             response is parsed."""
-            nonlocal early, pending
+            nonlocal early, pending, lang
             if early or not (self.bridge or self.voice_config) or not ("," in chunk or "}" in chunk):
                 return
             early = _first_line(answer)
@@ -588,6 +588,7 @@ class SarvamTalker:
             else:
                 from . import tts
 
+                lang = self._answered_in(said, lang, early)
                 tts.prepare(early, lang, self.voice_config)
 
         answer, first_token_at = "", 0.0
@@ -633,6 +634,8 @@ class SarvamTalker:
             self._remember(Message("assistant", again))
             second, calls = parse_reply(again)
             reply = second or reply
+        if not self.bridge and said:
+            lang = self._answered_in(said, lang, reply)
         if not self.bridge and reply != early:  # another line is said: the audio made ahead is dropped
             self._forget_speech(early, lang)
         if self.bridge and reply:
@@ -641,6 +644,15 @@ class SarvamTalker:
             else:
                 reply = await asyncio.to_thread(self.bridge.text, reply)
         return Heard(said, lang, reply, calls, first_token_at=first_token_at)
+
+    def _answered_in(self, said: str, lang: str, reply: str) -> str:
+        """`lang`, or the language the reply shows this turn was in."""
+        if languages.normalize(self.language):  # set by hand
+            return lang
+        found = answered_in(said, lang, reply)
+        if found != lang:
+            self.spoken = found
+        return found
 
     def _forget_speech(self, line: str, lang: str) -> None:
         if line and self.voice_config:

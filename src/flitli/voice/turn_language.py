@@ -22,19 +22,28 @@ ROMANIZED: dict[str, frozenset[str]] = {
                     "sakte sakta raha rahi aap karna banao batao mere kaun kaunsi kaunsa kitne kitni kitna abhi khuli "
                     "khula kholiye likhiye mein sabhi yeh woh kuch chalao saamne hun hoon gaya kaise bataiye "
                     "dekho suno wala wali".split()),
-    "mr": frozenset("aahe mala kasa ughad ughda dakhva pahije".split()),
-    "bn": frozenset("koro khulun khulo amar ache dao".split()),
-    "pa": frozenset("mainu chahida tusi".split()),
-    "ta": frozenset("pannu pannunga thira enna venum".split()),
-    "te": frozenset("cheyyi cheyandi teruvu naaku enti".split()),
-    "kn": frozenset("maadi nanage beku".split()),
-    "ml": frozenset("thurakku cheyyu enikku".split()),
+    "mr": frozenset("aahe aahet mala majha majhi majhya kasa kiti kuthe sanga nako ughad ughda dakhva pahije".split()),
+    "bn": frozenset("koro khulun khulo amar ache achhe dao koyta kothay kemon bolo dekhao".split()),
+    "pa": frozenset("mainu chahida tusi kinne kithe kiven dasso".split()),
+    "ta": frozenset("pannu pannunga thira enna venum ethanai ullana irukku enga eppadi sollu sollunga kattu ennoda".split()),
+    "te": frozenset("cheyyi cheyandi teruvu naaku enti enni unnaayi unnayi ekkada cheppu choopinchu kavali".split()),
+    "kn": frozenset("maadi nanage beku eshtu yelli hege nanna helu thorisu".split()),
+    "ml": frozenset("thurakku cheyyu enikku ethra evide engane ente parayu kaanikku".split()),
 }
 SHARED = frozenset("kholo karo bandh".split())  # used by more than one of them
 ENGLISH = frozenset("open close start stop the is are my please can could you what how why where when show search "
                     "find make create write send delete play switch turn increase decrease and with this that".split())
 # Scripts that more than one language writes in: the label or the conversation says which.
 FAMILIES = {"hi": {"hi", "mr", "ne", "kok", "mai", "sa", "brx", "doi"}, "bn": {"bn", "as"}, "ur": {"ur", "ks", "sd"}}
+
+
+def answered_in(said: str, lang: str, reply: str) -> str:
+    """The language of a turn labelled English whose words are not: the model
+    that answered it understood them, so the script of its reply tells."""
+    script = languages.guess(reply)
+    if lang != "en" or not script or not said or languages.guess(said):
+        return lang
+    return lang if any(w in ENGLISH for w in re.findall(r"[a-z]+", said.lower())) else script
 
 
 def _code(code: str) -> str:

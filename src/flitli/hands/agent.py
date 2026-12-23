@@ -43,6 +43,9 @@ VERBS = ("run", "write", "app", "browser", "find", "tree", "gui", "camera", "wai
 # A result that says the action did not do its job, so a "done" written with it is not true.
 FAILED = re.compile(r"^(?:exit -?[1-9]\d*$|error: |nothing was written|could not |the screen agent (?:could not|can't|stopped)"
                     r"|stopped after \d+ screen steps|the user said no|refused: |unknown action |this block had no end line)", re.M)
+# an action that only looks something up: what it found is the answer, so nothing is reported before it is read
+LOOKUP = re.compile(r"""^(?:tree|find|window\s+["']?read|browser\s+(?:snapshot|get)"""
+                    r"""|run\s+["'(]*(?:get-(?:child|content|item|process|volume|date)|dir|ls|cat|type|gci)\b)""", re.I)
 MAX_TURNS = 15
 MAX_ACTIONS_PER_TURN = 8
 # Room for a whole program in one reply (a small game is ~3,000 tokens).
@@ -404,13 +407,14 @@ Write actions, one per line, and nothing else. Use the first one that can do the
 {EXCEL_ON if "excel" in found_apps and platform.system() == "Windows" else ""}  trash "path"             delete a file or folder: it goes to Flitli's bin, so the user can undo it. Use this,
                            never rm, del or Remove-Item, and ask first as for any delete.
   find "words or *.ext"    search by name, or use "photos from yesterday" or "PDFs from last week".
-  tree "folder"            list a folder from the index.
+  tree "folder"            list a folder: how many folders and files are in it, and their names. Use it to count them too.
   gui "goal"               {GUI_ON if has_screen else GUI_OFF}
 {WINDOW_ON if has_windows else ""}{DRAW_ON if has_draw else ""}{CAMERA_ON if has_camera else ""}{WAIT_ON if has_wait else ""}  ask "question"           a yes/no question to the user. Ask BEFORE anything that sends, posts, buys, pays,
                            deletes, overwrites or installs, unless the user already asked for exactly that.
   say "text"               a short message to the user.
   done "summary"           finish. It is spoken aloud: one short sentence with the result, at most 15 words, unless they
-                           asked for more. Leave out what did not change. Only when it is done.
+                           asked for more. Asked which or what is there: the number and always the first three
+                           names, and that you can read the rest; all of them only if they asked for all. Leave out what did not change. Only when it is done.
   cannot "reason"          give up, only after trying: why it could not be done.
 
 Rules:
@@ -583,10 +587,15 @@ class DoAgent:
         return f"unknown action {verb}"
 
     def _other_script(self, text: str) -> bool:
-        """The text is written in a script the person's language doesn't use."""
-        from ..voice.turn_language import FAMILIES
+        """The text is written in a script the person's language doesn't use,
+        or in English for someone who spoke an Indian language. A bare name or
+        a number is neither."""
+        from ..voice.turn_language import ENGLISH, FAMILIES
 
         want, script = self.hooks.language() or self.language, languages.guess(text)
+        if not script and want in languages.INDIAN:
+            words = text.lower().replace(".", " ").replace(",", " ").split()
+            return len(words) >= 3 and any(w in ENGLISH for w in words)
         return bool(want and script) and want not in FAMILIES.get(script, {script})
 
     def _say(self, text: str) -> None:
@@ -799,7 +808,7 @@ class DoAgent:
                 messages.append(Message("user", note))
             cp.started = ""
         else:
-            system = system_prompt(self.language, self.found_apps, self.has_browser, self.tree.summary(), self.cwd,
+            system = system_prompt(self.language, self.found_apps, self.has_browser, self.tree.summary(counts=False), self.cwd,
                                    has_screen=self.hooks.gui is not None, has_camera=self.camera is not None,
                                    has_wait=self.hooks.wait is not None, instructions=self.instructions,
                                    new_place=self.new_place if self.new_place != self.cwd else "", words=self.words,
@@ -928,6 +937,10 @@ class DoAgent:
                 if action.verb == "done" and any(PRINTED in r for r in results):
                     results.append(f"[{i}] done was not said yet: the user should hear what it printed. Write done again "
                                    "with the answer in it.")
+                    break
+                if action.verb in ("done", "cannot") and any(LOOKUP.match(a.raw.strip()) for a in actions[:i - 1]):
+                    results.append(f"[{i}] {action.verb} was not said yet: you wrote it before you saw what the lookup "
+                                   "above found. Now answer from it.")
                     break
                 if action.verb in ("done", "cannot") and not self._respoken and self._other_script(action.arg):
                     self._respoken = True  # it copied the language of an earlier task's result
