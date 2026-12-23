@@ -11,8 +11,15 @@
       "ਜ਼ੂਮ ਆਊਟ"
     ],
     "maximize": [
-      "ਫੁੱਲ ਸਕਰੀਨ"
+      "ਫੁੱਲ ਸਕਰੀਨ",
+      "ਫੁੱਲ ਸਕਰੀਨ ਕਰੋ"
     ],
-    "open_app": ["{app} kholo", "{app} ਖੋਲ੍ਹੋ", "{app} ਖੋਲ੍ਹ ਸਕਦੇ ਹੋ", "{app} ਖੋਲ੍ਹ ਦਿਓ", "{app} khol deo"]
+    "open_app": ["{app} kholo", "{app} ਖੋਲ੍ਹੋ", "{app} ਖੋਲ੍ਹ ਸਕਦੇ ਹੋ", "{app} ਖੋਲ੍ਹ ਦਿਓ", "{app} khol deo"],
+    "new_window": ["ਨਵੀਂ {app} ਵਿੰਡੋ ਖੋਲ੍ਹੋ"],
+    "web_search": ["ਗੂਗਲ ਤੇ {query} ਸਰਚ ਕਰੋ", "ਗੂਗਲ 'ਤੇ {query} ਸਰਚ ਕਰੋ", "ਗੂਗਲ ਤੇ {query} ਲੱਭੋ", "google te {query} search karo"],
+    "minimize": ["ਮਿਨੀਮਾਈਜ਼ ਕਰੋ"],
+    "volume_up": ["ਆਵਾਜ਼ ਵਧਾਓ", "ਵਾਲੀਅਮ ਵਧਾਓ"],
+    "volume_down": ["ਆਵਾਜ਼ ਘਟਾਓ", "ਆਵਾਜ਼ ਘੱਟ ਕਰੋ"],
+    "mute": ["ਆਵਾਜ਼ ਬੰਦ ਕਰੋ"]
   }
 }

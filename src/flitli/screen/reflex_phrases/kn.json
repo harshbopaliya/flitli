@@ -11,8 +11,15 @@
       "ಜೂಮ್ ಔಟ್"
     ],
     "maximize": [
-      "ಫುಲ್ ಸ್ಕ್ರೀನ್"
+      "ಫುಲ್ ಸ್ಕ್ರೀನ್",
+      "ಫುಲ್ ಸ್ಕ್ರೀನ್ ಮಾಡಿ"
     ],
-    "open_app": ["{app} ತೆರೆ", "{app} tere", "{app} tereyiri", "{app} ತೆರೆಯಿರಿ", "{app} ತೆರೆಯಬಹುದೇ", "{app} ತೆರೆದು ಕೊಡಿ", "{app} teredu kodi"]
+    "open_app": ["{app} ತೆರೆ", "{app} tere", "{app} tereyiri", "{app} ತೆರೆಯಿರಿ", "{app} ತೆರೆಯಬಹುದೇ", "{app} ತೆರೆದು ಕೊಡಿ", "{app} teredu kodi", "{app} ಓಪನ್ ಮಾಡಿ", "{app} open maadi"],
+    "new_window": ["ಹೊಸ {app} ವಿಂಡೋ ತೆರೆಯಿರಿ", "ಹೊಸ {app} ವಿಂಡೋ ಓಪನ್ ಮಾಡಿ"],
+    "web_search": ["ಗೂಗಲ್‌ನಲ್ಲಿ {query} ಹುಡುಕಿ", "ಗೂಗಲ್ನಲ್ಲಿ {query} ಹುಡುಕಿ", "ಗೂಗಲ್‌ನಲ್ಲಿ {query} ಸರ್ಚ್ ಮಾಡಿ", "google nalli {query} search maadi"],
+    "minimize": ["ಮಿನಿಮೈಸ್ ಮಾಡಿ"],
+    "volume_up": ["ಸೌಂಡ್ ಜಾಸ್ತಿ ಮಾಡಿ", "ವಾಲ್ಯೂಮ್ ಜಾಸ್ತಿ ಮಾಡಿ"],
+    "volume_down": ["ಸೌಂಡ್ ಕಡಿಮೆ ಮಾಡಿ", "ವಾಲ್ಯೂಮ್ ಕಡಿಮೆ ಮಾಡಿ"],
+    "mute": ["ಮ್ಯೂಟ್ ಮಾಡಿ"]
   }
 }
