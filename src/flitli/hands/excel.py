@@ -191,7 +191,7 @@ def run(arg: str, body: str | None, confirm: Callable[[str], bool], connect: Cal
     if reading and words and words[0].lower() != "read":
         return 'excel takes: read, or a cell and the rows to write, e.g. excel "A1" <<EOF'
     if connect is _app and sys.platform != "win32":
-        return "excel works on Windows only; make a file instead"
+        return "nothing was written: excel works on Windows only; make a file instead"
     new = bool(words) and words[0].lower() == "new"
     cell = next((w for w in words if w.lower() not in ("new", "read", "write")), "A1")
     out: list[str] = []

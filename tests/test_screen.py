@@ -4,6 +4,7 @@ scripted model: nothing real is clicked or sent."""
 from __future__ import annotations
 
 import json
+import sys
 
 import pytest
 
@@ -179,7 +180,9 @@ def test_gui_explains_when_the_screen_cannot_be_used(monkeypatch):
     from flitli.screen.setup import make_gui
 
     gui = make_gui(_cfg(monkeypatch, SARVAM_API_KEY="s"), "hi", confirm=lambda q: False)
-    assert "can't run" in gui("type in Notepad")
+    said = gui("type in Notepad")
+    # a Mac has a control list but no permission to read it there: it stops before any click
+    assert "can't run" in said or (sys.platform == "darwin" and "accessibility access unavailable" in said)
 
 
 def test_agent_prompt_mentions_the_screen_agent_only_when_on():

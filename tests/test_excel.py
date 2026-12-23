@@ -176,6 +176,12 @@ def test_done_beside_a_failed_action_is_held_back(tmp_path):
     assert re.search(r"^\[2\] done was not said", model.seen[1][-1].content, re.M)
 
 
+def test_off_windows_nothing_is_said_to_be_written(monkeypatch):
+    monkeypatch.setattr(excel.sys, "platform", "linux")
+    out = excel.run('"A1"', "1", lambda q: False)
+    assert out.startswith("nothing was written: excel works on Windows only")
+
+
 def test_a_plain_answer_needs_no_action(tmp_path):
     out, said, model = work(tmp_path, 'done "Gandhinagar."')
     assert out.done and said == ["Gandhinagar."] and len(model.seen) == 1

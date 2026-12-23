@@ -596,6 +596,8 @@ def cmd_doctor(args) -> int:
         print('Microphone support: yes')
     except ImportError:
         print('Microphone support: no (pip install -e ".[voice]")')
+    except OSError as exc:  # the package is there, the system's sound library is not (Linux)
+        print(f'Microphone support: no ({exc}; on Linux: sudo apt install libportaudio2)')
     return 0
 
 

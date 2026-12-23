@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import builtins
 import json
 
 import httpx
@@ -313,6 +314,19 @@ def test_cli_errors_and_info(capsys):
     out = capsys.readouterr().out
     assert "Santali" in out and "Tamil *" in out
     assert cli.main(["doctor"]) == 0
+
+
+def test_doctor_without_the_systems_sound_library(monkeypatch, capsys):
+    real = builtins.__import__
+
+    def missing(name, *args, **kwargs):
+        if name == "sounddevice":
+            raise OSError("PortAudio library not found")
+        return real(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", missing)
+    assert cli.main(["doctor"]) == 0
+    assert "Microphone support: no (PortAudio library not found" in capsys.readouterr().out
 
 
 def test_env_file(tmp_path, monkeypatch):
