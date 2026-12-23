@@ -59,7 +59,8 @@ def turn_language(text: str, detected: str = "", current: str = "", fixed: str =
             return next((c for c in (current, detected) if c in top), top[0])
         if any(w in SHARED for w in words):
             return next((c for c in (current, detected) if c in languages.INDIAN), "hi")
-    if current and len(words) < 2:  # one word ("ok", an app name) never switches the conversation
+    # One real word ("ok", an app name, "એ 10 ટક") never switches the conversation: a scrap is often misheard.
+    if current and sum(len(w) > 1 and not w.isdigit() for w in words) < 2:
         return current
     if script:
         family = FAMILIES.get(script, {script})

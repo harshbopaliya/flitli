@@ -336,12 +336,24 @@ async def _blocks(pcm, size):
 PROTOCOL = (
     "\n\nAnswer every message with one JSON object and nothing else:\n"
     '{{"say": "<what to say aloud: one short sentence in the user\'s language, or empty>", '
-    '"calls": [{{"name": "<tool>", "args": {{...}}}}]}}\n'
-    "Use an empty list when no tool is needed. Tools you can call:\n{tools}"
+    '"calls": [{{"name": "<tool>", "args": {{...}}}}], "acts": <true when say tells them you will do or are doing something>}}\n'
+    "Use an empty list when no tool is needed; acts true always needs a call. Tools you can call:\n{tools}"
 )
 
 
 _SAY_FIRST = re.compile(r'^\s*\{\s*"say"\s*:\s*(?=")')
+
+
+# "I'll draw it", in the languages tried so far; the others are told by "acts" alone.
+_PROMISE = re.compile(r"\b(?:i['’]?ll|i will|i['’]?m going to|let me)\b|(?:ીશ|ું છું|રહ્યો છું|રહી છું)\s*[.।!]?\s*$"
+                      r"|(?:ूँगा|ूंगा|ूँगी|ूंगी|ऊँगा|ऊंगा|रहा हूँ|रही हूँ|रहा हूं|रही हूं)\s*[.।!]?\s*$", re.I)
+
+
+def promises(answer: str, reply: str) -> bool:
+    """The talker's answer says it will do something."""
+    if not reply or reply.rstrip().endswith(("?", "؟")):
+        return False
+    return bool(re.search(r'"acts"\s*:\s*true', answer) or _PROMISE.search(reply))
 
 
 def _first_line(text: str) -> str:
@@ -460,6 +472,17 @@ class SarvamTalker:
         self._model_used_at = time.monotonic()
         self._remember(Message("assistant", answer))
         reply, calls = parse_reply(answer)
+        if said and not calls and promises(answer, reply):  # words alone do nothing: once more, with the call
+            self._remember(Message("user", "[check] You said you will do it, but you called no tool, so nothing happens. "
+                                   "Answer again: the same short line with the tool call that does it (do_task, or "
+                                   "correct_task for a running task). If you need something from the user first, ask."))
+            again = ""
+            async for chunk in self.model.stream(self.history, max_tokens=400):
+                again += chunk
+            add_talker_call(self.model)
+            self._remember(Message("assistant", again))
+            second, calls = parse_reply(again)
+            reply = second or reply
         if self.bridge and reply:
             if pending is not None and reply == early:
                 reply = await pending

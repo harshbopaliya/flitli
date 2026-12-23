@@ -16,6 +16,7 @@ action closes, deletes, types or sends anything: every step is one of
 
 from __future__ import annotations
 
+import re
 import sys
 import time
 from dataclasses import dataclass, field
