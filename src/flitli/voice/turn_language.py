@@ -15,9 +15,13 @@ from .. import languages
 # Words that mark an Indian language written in Latin letters. None of them is an English word.
 ROMANIZED: dict[str, frozenset[str]] = {
     "gu": frozenset("sakho sako shako shakho kholi chhe tame mane nathi kem karvu karjo aapo joie joiye banavo "
-                    "banavi tamaru mari ane".split()),
+                    "banavi tamaru mari ane atyare hamna khulli khullo khulla kai kayi che shu lakho lakhi samne "
+                    "saamne badha badhi ketla ketli mara maru muko ahiya tyare pachi juo chalavo gothvo "
+                    "kadhi nakho rakho thai gayu karyu".split()),
     "hi": frozenset("hai hain kya kaise nahi nahin kijiye kijie mujhe mera meri chahiye dikhao bhejo likho dijiye "
-                    "sakte sakta raha rahi aap karna banao batao".split()),
+                    "sakte sakta raha rahi aap karna banao batao mere kaun kaunsi kaunsa kitne kitni kitna abhi khuli "
+                    "khula kholiye likhiye mein sabhi yeh woh kuch chalao saamne hun hoon gaya kaise bataiye "
+                    "dekho suno wala wali".split()),
     "mr": frozenset("aahe mala kasa ughad ughda dakhva pahije".split()),
     "bn": frozenset("koro khulun khulo amar ache dao".split()),
     "pa": frozenset("mainu chahida tusi".split()),

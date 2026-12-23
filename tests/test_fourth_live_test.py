@@ -57,3 +57,10 @@ def test_the_last_line_is_written_again_in_the_language_spoken(tmp_path):
 def test_a_misheard_scrap_does_not_switch_the_language():
     assert turn_language("એ 10 ટક.", "gu", "hi") == "hi"
     assert turn_language("તમે અહીં લખી શકો", "gu", "hi") == "gu"
+
+
+def test_indian_words_in_english_letters_keep_their_language():
+    assert turn_language("Atyare kai kai window khulli che?", "en") == "gu"
+    assert turn_language("Mere desktop par kaun si filein hain?", "en", "gu") == "hi"
+    assert turn_language("How many folders are on my desktop?", "en", "gu") == "en"
+    assert turn_language("Draw the chess game in Paint.", "en", "hi") == "en"
