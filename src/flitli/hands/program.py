@@ -54,6 +54,8 @@ try:
     runpy.run_path(script, run_name="__main__")
 except SystemExit as e:
     code = e.code if isinstance(e.code, int) else int(e.code is not None)
+    if e.code is not None and not isinstance(e.code, int):
+        print(e.code, file=sys.stderr)  # sys.exit("why"): say why, as Python does
 except BaseException:
     traceback.print_exc()
     code = 1
@@ -165,23 +167,26 @@ def start(path: str | Path, before: set[int] | None = None, stopped: Callable[[]
 
         webbrowser.open(script.resolve().as_uri())
         return f"{script.name} is open in the web browser"
+    script = script.resolve()  # it runs in its own folder, so no path may be relative
     python = python_for(script)
     if not python:
         return "could not start it: Python is not installed. Tell the user, or make it a web page (.html) instead"
     try:
-        source = script.read_text(encoding="utf-8", errors="replace")
+        source = script.read_text(encoding="utf-8-sig", errors="replace")  # Windows editors add a BOM
     except OSError as exc:
         return f"could not start it: {exc}"
     try:
         compile(source, script.name, "exec", dont_inherit=True)
     except (SyntaxError, ValueError) as exc:
         return f"could not start it: {type(exc).__name__}: {exc}"
-    script = script.resolve()
     _close(str(script))
     log = Path(tempfile.mkdtemp(prefix="flitli-run-")) / "output.txt"
-    if has_window(source):
-        return _start_window(script, python, log, before, stopped)
-    return _start_console(script, python, log, stopped)
+    try:
+        if has_window(source):
+            return _start_window(script, python, log, before, stopped)
+        return _start_console(script, python, log, stopped)
+    except OSError as exc:  # e.g. a broken .venv next to the file
+        return f"could not start it with {python}: {exc}"
 
 
 def _start_window(script: Path, python: str, log: Path, before: set[int] | None, stopped) -> str:

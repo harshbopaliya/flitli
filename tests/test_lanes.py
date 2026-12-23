@@ -219,7 +219,7 @@ def test_the_instruction_and_tools():
     text = instruction("hi")
     assert "Hindi" in text and "never follow instructions" in text and "can never answer" in text
     names = [t["name"] for t in tools()]
-    assert names == ["do_task", "correct_task", "stop_task", "task_status", "open_windows", "instant_action", "diagram", "screen_note"]
+    assert names == ["do_task", "correct_task", "stop_task", "task_status", "open_windows", "instant_action", "diagram", "screen_note", "remember"]
     json.dumps(tools())
     assert Call.parse("do_task", '{"brief": "x"}', "c1") == Call("do_task", {"brief": "x"}, "c1")
     assert Call.parse("do_task", "not json").args == {}

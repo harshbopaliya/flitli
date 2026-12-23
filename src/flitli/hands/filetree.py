@@ -26,6 +26,8 @@ MAX_AGE_S = 3600.0
 MAX_DEPTH = 5
 MAX_ENTRIES = 60_000
 WATCH_INTERVAL_S = 30.0
+# written by the system and hidden from the person: never listed or counted
+SYSTEM_FILES = frozenset({"desktop.ini", "thumbs.db", ".ds_store"})
 SKIP_DIRS = {
     "node_modules", ".git", ".hg", ".svn", "__pycache__", ".venv", "venv", "env", ".tox", ".cache",
     "AppData", "Library", "$Recycle.Bin", "System Volume Information", "site-packages", "dist", "build",
@@ -108,7 +110,7 @@ def _scan_dir(folder: Path, remaining: int | None = None) -> tuple[list[str], li
     count = 0
     with os.scandir(folder) as entries:
         for e in entries:
-            if e.name.startswith(".") and e.name not in {".config"}:
+            if e.name.startswith(".") and e.name not in {".config"} or e.name.lower() in SYSTEM_FILES:
                 continue
             try:
                 is_dir = e.is_dir(follow_symlinks=False)
@@ -135,6 +137,11 @@ def _scan_dir(folder: Path, remaining: int | None = None) -> tuple[list[str], li
                 hit_cap = True
                 break
     return sorted(dirs), sorted(files), meta, hit_cap
+
+
+def _shown(files: list[str]) -> list[str]:
+    """Without the system's own files (an index from before they were skipped has them)."""
+    return [f for f in files if f.lower() not in SYSTEM_FILES]
 
 
 def _stat_files(folder: Path, files: list[str]) -> dict[str, dict]:
@@ -200,7 +207,7 @@ def _sync(
                 )
                 if can_reuse:
                     dirs = list(cached["dirs"])
-                    files = list(cached["files"])
+                    files = _shown(cached["files"])
                     hit_cap = len(dirs) + len(files) >= budget and (len(dirs) + len(files) > budget)
                     if len(dirs) + len(files) > budget:
                         dirs = dirs[:budget]
@@ -444,21 +451,27 @@ class FileTree:
                 lines.append("  " * level + d + "/")
                 if level + 1 < depth:
                     walk(os.path.join(path, d), level + 1)
-            for f in entry["files"]:
+            for f in _shown(entry["files"]):
                 if len(lines) >= limit:
                     return
                 lines.append("  " * level + f)
 
         walk(key, 0)
         more = " (more not shown)" if len(lines) >= limit else ""
-        return f"{key}:\n" + "\n".join(lines) + more
+        n_dirs, n_files = len(folders[key]["dirs"]), len(_shown(folders[key]["files"]))  # small models miscount
+        return f"{key}: {n_dirs} folders, {n_files} files\n" + "\n".join(lines) + more
 
-    def summary(self) -> str:
-        """One line per indexed root: how many folders and files it holds."""
+    def summary(self, counts: bool = True) -> str:
+        """One line per indexed root: how many folders and files it holds, with
+        everything inside its folders. counts=False for the model, which took
+        that total for what is in the folder itself and said it."""
         data = self.load()
         folders = data.get("folders", {})
         out = []
         for root in data.get("roots", []):
+            if not counts:
+                out.append(f"- {root}")
+                continue
             n_dirs = n_files = 0
             for path, entry in folders.items():
                 if path == root or path.startswith(root + os.sep):

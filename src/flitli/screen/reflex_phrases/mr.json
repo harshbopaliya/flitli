@@ -5,14 +5,24 @@
   "open_polite": {"leading": ["तुम्ही", "कृपया"], "trailing": [], "article": []},
   "actions": {
     "zoom_in": [
-      "झूम इन"
+      "झूम इन",
+      "झूम इन करा"
     ],
     "zoom_out": [
-      "झूम आउट"
+      "झूम आउट",
+      "झूम आउट करा"
     ],
     "maximize": [
-      "फुल स्क्रीन"
+      "फुल स्क्रीन",
+      "फुल स्क्रीन करा",
+      "विंडो मोठी करा"
     ],
-    "open_app": ["{app} ughada", "{app} उघडा", "{app} उघडू शकता", "{app} उघडून द्या", "{app} ughadun dya"]
+    "open_app": ["{app} ughada", "{app} उघडा", "{app} उघडू शकता", "{app} उघडून द्या", "{app} ughadun dya"],
+    "new_window": ["{app} ची नवीन विंडो उघडा", "नवीन {app} विंडो उघडा"],
+    "web_search": ["गूगलवर {query} शोधा", "गुगलवर {query} शोधा", "गूगलवर {query} सर्च करा", "google var {query} search kara"],
+    "minimize": ["मिनिमाइज करा"],
+    "volume_up": ["आवाज वाढवा", "व्हॉल्यूम वाढवा"],
+    "volume_down": ["आवाज कमी करा", "व्हॉल्यूम कमी करा"],
+    "mute": ["आवाज बंद करा", "म्यूट करा"]
   }
 }

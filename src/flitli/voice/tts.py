@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from dataclasses import dataclass
 from typing import Callable
 
@@ -35,6 +36,11 @@ VOICES = ("bn", "en", "gu", "hi", "kn", "ml", "mr", "or", "pa", "ta", "te")
 MAX_CHARS = 2500
 _pool = None
 _pool_lock = threading.Lock()
+_used_at = 0.0  # when the speech connection was last used (time.monotonic)
+WARM_IDLE_S = 25.0  # the pool drops an idle connection after 30 s
+PREPARED_S = 20.0  # audio made ahead that nobody asked for by now is forgotten
+_prepared: dict = {}  # (language, sentence) -> (_Ahead, made at): see prepare()
+_prepared_lock = threading.Lock()
 
 
 def _speech_client():
@@ -74,7 +80,9 @@ def synthesize(text: str, language: str, api_key: str | None, base_url: str, cli
         raise TTSError("no Sarvam key (set SARVAM_API_KEY)")
     if not can_speak(language):
         raise TTSError(f"Sarvam has no voice for {languages.name(language)}")
+    global _used_at
     client = client or _speech_client()
+    _used_at = time.monotonic()
     resp = client.post(
         f"{base_url}/text-to-speech",
         headers={"api-subscription-key": api_key, "content-type": "application/json"},
@@ -217,6 +225,70 @@ class _Ahead:
         return self._value
 
 
+def warm(config) -> None:
+    """Open the Sarvam speech connection in the background when it has been idle,
+    so the first sentence skips the TLS handshake. Sends no key; never raises."""
+    global _used_at
+    try:
+        if local_input(config) or config.voice() in ("gemini-live", "openai-live"):
+            return
+        if time.monotonic() - _used_at < WARM_IDLE_S:
+            return
+        url = config.base_url("sarvam")
+        _used_at = time.monotonic()
+
+        def head() -> None:
+            try:
+                _speech_client().head(url, timeout=5.0)
+            except Exception:
+                pass
+
+        threading.Thread(target=head, daemon=True).start()
+    except Exception:
+        pass
+
+
+def _key(language: str, part: str) -> tuple[str, str]:
+    return languages.normalize(language) or "en", part
+
+
+def _first_part(text: str) -> str:
+    """The first piece say() would make of `text`, or ""."""
+    from .spoken_paths import speakable
+
+    parts = sentences(speakable(text))
+    return parts[0] if parts else ""
+
+
+def prepare(text: str, language: str, config) -> None:
+    """Start making the audio of a line's first sentence now, without playing
+    it: a say() of the same line soon after picks it up. Never raises."""
+    try:
+        part = _first_part(text)
+        if not part or not can_say(language, config):
+            return
+        now = time.monotonic()
+        with _prepared_lock:
+            for key in [k for k, (_, at) in _prepared.items() if now - at > PREPARED_S]:
+                del _prepared[key]
+            if _key(language, part) not in _prepared:
+                _prepared[_key(language, part)] = (_Ahead(_voice(language, config), part), now)
+    except Exception:  # say() makes it itself, and reports what is wrong
+        pass
+
+
+def unprepare(text: str, language: str) -> None:
+    """The line will not be said: forget its audio."""
+    with _prepared_lock:
+        _prepared.pop(_key(language, _first_part(text)), None)
+
+
+def _take(language: str, part: str) -> "_Ahead | None":
+    with _prepared_lock:
+        ahead, at = _prepared.pop(_key(language, part), (None, 0.0))
+    return ahead if ahead is not None and time.monotonic() - at <= PREPARED_S else None
+
+
 def say(text: str, language: str, config, stop: threading.Event | None = None, echo=None) -> Spoken:
     """Speak `text` with the chosen voice layer (Sarvam, Gemini Live or OpenAI live).
 
@@ -234,9 +306,15 @@ def say(text: str, language: str, config, stop: threading.Event | None = None, e
     if stop is not None and stop.is_set():
         return Spoken(text, "", cut=True)
     one = _voice(language, config)
-    ahead = _Ahead(one, parts[0])
+    made = _take(language, parts[0])  # already on its way (prepare): not made or counted twice
+    ahead = made or _Ahead(one, parts[0])
     for i, part in enumerate(parts):
-        wav = ahead.result(stop)
+        try:
+            wav = ahead.result(stop)
+        except Exception:
+            if i or made is None:
+                raise
+            wav = _Ahead(one, part).result(stop)  # making it ahead failed: once more
         if wav is None or stop is not None and stop.is_set():
             return Spoken(text, " ".join(heard), cut=True)
         if i + 1 < len(parts):

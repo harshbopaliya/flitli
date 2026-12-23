@@ -13,6 +13,11 @@
     "maximize": [
       "फुल स्क्रिन"
     ],
-    "open_app": ["{app} kholnuhos", "{app} खोल्नुहोस्", "{app} खोल्न सक्नुहुन्छ", "{app} खोलिदिनुहोस्", "{app} kholidinuhos"]
+    "open_app": ["{app} kholnuhos", "{app} खोल्नुहोस्", "{app} खोल्न सक्नुहुन्छ", "{app} खोलिदिनुहोस्", "{app} kholidinuhos"],
+    "new_window": ["नयाँ {app} विन्डो खोल्नुहोस्"],
+    "web_search": ["गुगलमा {query} खोज्नुहोस्", "गुगलमा {query} सर्च गर्नुहोस्"],
+    "volume_up": ["आवाज बढाउनुहोस्"],
+    "volume_down": ["आवाज घटाउनुहोस्"],
+    "mute": ["आवाज बन्द गर्नुहोस्"]
   }
 }

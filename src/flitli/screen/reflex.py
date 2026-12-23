@@ -37,7 +37,13 @@ from .control import key_codes
 
 DOWN = ("down", "neeche", "niche", "नीचे", "નીચે")
 UP = ("up", "upar", "oopar", "ऊपर", "ઉપર")
-SCROLL = ("scroll", "स्क्रॉल", "સ્ક્રોલ")
+SCROLL = ("scroll", "स्क्रॉल", "स्क्रोल", "સ્ક્રોલ", "স্ক্রোল", "স্ক্রল", "ਸਕ੍ਰੋਲ", "ସ୍କ୍ରୋଲ", "ஸ்க்ரோல்", "స్క్రోల్", "ಸ್ಕ್ರೋಲ್",
+          "സ്ക്രോൾ", "اسکرول", "سکرول")
+# Only beside a scroll word: alone, some of these mean more than a direction. Not yet checked by native speakers.
+SCROLL_DOWN = DOWN + ("खाली", "নিচে", "নীচে", "ਹੇਠਾਂ", "ਥੱਲੇ", "ତଳକୁ", "கீழே", "కిందకి", "కిందికి", "ಕೆಳಗೆ", "താഴേക്ക്", "താഴെ", "نیچے")
+SCROLL_UP = UP + ("वर", "উপরে", "ওপরে", "ਉੱਪਰ", "ਉੱਤੇ", "ଉପରକୁ", "மேலே", "పైకి", "ಮೇಲೆ", "മുകളിലേക്ക്", "മുകളിൽ", "اوپر")
+SCROLL_DO = ("करा", "কর", "করো", "করুন", "ਕਰੋ", "କର", "କରନ୍ତୁ", "செய்", "செய்யவும்", "பண்ணு", "చెయ్యి", "చేయండి", "ಮಾಡು", "ಮಾಡಿ",
+             "ചെയ്യൂ", "ചെയ്യുക", "کرو", "کریں")
 PRESS = ("press", "hit", "dabao", "dabaao", "daba", "dabavo", "दबाओ", "दबाएं", "દબાવો")
 POLITE = r"(please|plz|karo|kar do|kardo|kijiye|करो|कर दो|कीजिए|કરો|કરી દો|thoda|zara|aur|more|a bit|little)"
 # key combinations a reflex may press; nothing that closes, deletes or sends
@@ -68,7 +74,7 @@ def _clean(text: str) -> str:
     # one spelling for one sound: drop nukta dots and invisible joiners
     text = unicodedata.normalize("NFC", text).replace("\u093c", "").replace("\u0abc", "")
     text = text.replace("\u200c", "").replace("\u200d", "")
-    text = re.sub(r"[.!?।,]", " ", text.lower())
+    text = re.sub(r"[.!?।,۔؟،]", " ", text.lower())
     text = re.sub(rf"\b{POLITE}\b", " ", text)
     return " ".join(text.split())
 
@@ -203,10 +209,10 @@ def match(text: str) -> Reflex | None:
     if len(words) > 5:
         return _instant(text)
     if any(w in SCROLL for w in words) or (len(words) <= 2 and words[0] in DOWN + UP):
-        rest = [w for w in words if w not in SCROLL]
-        if rest and all(w in DOWN for w in rest):
+        rest = [w for w in words if w not in SCROLL and w not in SCROLL_DO]
+        if rest and all(w in SCROLL_DOWN for w in rest):
             return Reflex("scroll", amount=-5, why="scroll down")
-        if rest and all(w in UP for w in rest):
+        if rest and all(w in SCROLL_UP for w in rest):
             return Reflex("scroll", amount=5, why="scroll up")
         return None
     if words[0] in PRESS or words[-1] in PRESS:

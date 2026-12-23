@@ -262,8 +262,12 @@ class Link:
                  idle_s: float = IDLE_S, max_s: float | None = None, rate: int = RATE,
                  silence_s: float = 1.0, floor_db: float | None = None,
                  busy: Callable[[], bool] = lambda: False, on_status: Callable[[str], None] = lambda s: None,
-                 clock: Callable[[], float] = time.monotonic, max_speech_s: float = MAX_SPEECH_S) -> None:
+                 clock: Callable[[], float] = time.monotonic, max_speech_s: float = MAX_SPEECH_S,
+                 before_hear: Callable[[], None] = lambda: None,
+                 on_error: Callable[[Exception], None] = lambda exc: None) -> None:
         self.make, self.lock, self.on_heard = make, lock or OnsetLock(), on_heard
+        # before_hear: just before mid-task speech is sent; on_error: it could not be understood
+        self.before_hear, self.on_error = before_hear, on_error
         self.idle_s, self.max_s, self.rate = idle_s, max_s, rate
         self.silence_s, self.busy, self.on_status, self.clock = silence_s, busy, on_status, clock
         self.max_speech_s = max_speech_s
@@ -548,6 +552,10 @@ class Link:
             finally:
                 self._count(s, before, sid)
 
+        try:
+            self.before_hear()
+        except Exception:  # a note that can't be sent never loses what they said
+            pass
         future = self._submit(hear, session, hearing=True)
         thread = threading.Thread(target=self._understood, args=(future,), daemon=True)
         self._threads[:] = [t for t in self._threads if t.is_alive()]
@@ -559,8 +567,10 @@ class Link:
         try:
             try:
                 heard = future.result(WAIT_S)
-            except Exception:  # not understood: the task goes on as it was
+            except Exception as exc:  # not understood: the task goes on as it was, and they are told
                 heard = None
+                if not self._ended:
+                    self.on_error(exc)
             correction = self.on_heard(heard) or ""
         except Exception:
             correction = ""

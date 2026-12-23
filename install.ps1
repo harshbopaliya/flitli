@@ -9,7 +9,9 @@
 #   3. puts a "Flitli" shortcut in your own Start menu that runs `flitli live`;
 #   4. makes ~/.config/flitli/.env from .env.example if you have none yet
 #      (empty values only: your keys are never read, printed or asked for);
-#   5. runs `flitli doctor` and prints what to do next.
+#   5. asks whether to set up browser control (optional; skipped when nobody
+#      can answer, and a failure there does not fail the install);
+#   6. runs `flitli doctor` and prints what to do next.
 #
 # Running it again upgrades Flitli in place and replaces the one shortcut.
 # Set FLITLI_INSTALL_DRY_RUN=1 to print each step without changing anything.
@@ -53,6 +55,47 @@
             }
         }
         return $null
+    }
+
+    # No console to answer on (a script, a pipe, -NonInteractive) means no.
+    function Confirm-Optional([string]$Question) {
+        try {
+            if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) { return $false }
+            $choices = [System.Management.Automation.Host.ChoiceDescription[]]@('&Yes', '&No')
+            return ($Host.UI.PromptForChoice('', $Question, $choices, 1) -eq 0)
+        } catch {
+            return $false
+        }
+    }
+
+    # Optional: nothing here may stop the install.
+    function Install-Browser {
+        $steps = 'npm install -g agent-browser; agent-browser install'
+        try {
+            if (Get-Command agent-browser -CommandType Application -ErrorAction SilentlyContinue) {
+                Write-Host '    agent-browser is already installed; flitli doctor below says if it is ready.'
+                return
+            }
+            $npm = Get-Command npm -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $npm) {
+                Write-Host "    skipped: npm was not found. Install Node.js, then run: $steps"
+                return
+            }
+            if (-not (Confirm-Optional 'Let Flitli use websites? This installs agent-browser with npm and downloads a Chrome browser.')) {
+                Write-Host "    skipped. To set it up later, run: $steps"
+                return
+            }
+            & $npm.Path install -g agent-browser
+            if ($LASTEXITCODE -ne 0) { throw "npm ended with exit code $LASTEXITCODE" }
+            $found = Get-Command agent-browser -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $found) { throw 'agent-browser was not found after npm installed it' }
+            & $found.Path install
+            if ($LASTEXITCODE -ne 0) { throw "agent-browser install ended with exit code $LASTEXITCODE" }
+            Write-Host '    browser control is set up.'
+        } catch {
+            Write-Host "    could not set up browser control: $($_.Exception.Message)" -ForegroundColor Yellow
+            Write-Host "    Flitli works without it. To try again later, run: $steps" -ForegroundColor Yellow
+        }
     }
 
     try {
@@ -163,7 +206,15 @@
             }
         }
 
-        # 5. Check what Flitli can use.
+        # 5. Websites, only if wanted.
+        Write-Step 'Browser control (optional)'
+        if ($DryRun) {
+            Write-DryRun 'ask, then run: npm install -g agent-browser; agent-browser install'
+        } else {
+            Install-Browser
+        }
+
+        # 6. Check what Flitli can use.
         Write-Step 'flitli doctor'
         if ($DryRun) {
             Write-DryRun "run: `"$flitli`" doctor"

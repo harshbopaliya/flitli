@@ -129,13 +129,14 @@ def test_yes_to_a_risky_step_clicks_even_if_the_mouse_moved_to_answer():
     assert asked == ["Send"] and len(control.calls) == 2
 
 
-def test_moving_the_mouse_takes_over():
-    control = FakeControl(cursor_after=(900, 900))
+def test_moving_the_mouse_pauses_and_a_stop_then_ends_it():
+    control, stop = FakeControl(cursor_after=(900, 900)), []
     a, _, _, _ = agent([
         {"action": "click", "x": 5, "y": 5, "why": "one"},
         {"action": "click", "x": 50, "y": 5, "why": "two"},
-    ], control)
-    assert "took over" in a.run("x")
+    ], control, stopped=lambda: bool(stop))
+    a.hooks.log = lambda line: stop.append(line) if "you have the mouse" in line else None
+    assert a.run("x") == "stopped by the user"
     assert len(control.calls) == 1  # the second click never happened
 
 

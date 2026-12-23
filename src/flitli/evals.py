@@ -195,7 +195,8 @@ def scripted_replies(task: EvalTask) -> list[str]:
             path, content = step["write"]
             out.append(f'write "{path}" <<EOF\n{content}\nEOF')
         elif "done" in step:
-            out.append("done " + json.dumps(step["done"]))
+            # twice: an English answer to an Indian language is asked for again
+            out += ["done " + json.dumps(step["done"])] * 2
     return out or ['done "ok"']
 
 

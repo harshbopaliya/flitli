@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import re
 import time
@@ -37,7 +38,7 @@ from .openai_live import WAIT_S as OPENAI_WAIT_S
 from .openai_realtime import NOT_TRANSCRIBED, TEXT_DELTAS, TRANSCRIBED, OpenAIRealtimeSession
 from .reply_audio import ReplyAudio, rate_of
 from .stt import STTError
-from .turn_language import turn_language
+from .turn_language import answered_in, turn_language
 
 # OpenAI Realtime's spoken reply and its transcript (GA names first, then the beta's)
 AUDIO_DELTAS = ("response.output_audio.delta", "response.audio.delta")
@@ -368,6 +369,40 @@ def _first_line(text: str) -> str:
     return line.strip() if text[end:].lstrip().startswith((",", "}")) else ""
 
 
+def _same_words(text: str) -> str:
+    """A transcript without what a final one may change: spaces, case, end punctuation."""
+    return " ".join((text or "").casefold().split()).rstrip(".,!?;:।॥،۔؟… ")
+
+
+class _Guess:
+    """A model request started on a partial transcript. It only gathers text:
+    nothing is said, done or remembered until the final transcript accepts it."""
+
+    def __init__(self, said: str, language: str, history: list) -> None:
+        self.said, self.language, self.history = said, language, history
+        self.answer, self.first_token_at = "", 0.0
+        self.failed = self.taken = False
+        self.watch = None  # once accepted: told of each chunk
+        self.task = None
+
+    async def run(self, model) -> None:
+        try:
+            async with contextlib.aclosing(model.stream(self.history, max_tokens=400)) as chunks:
+                async for chunk in chunks:
+                    if chunk and not self.first_token_at:
+                        self.first_token_at = time.perf_counter()
+                    self.answer += chunk
+                    if self.watch is not None:
+                        self.watch(self.answer, chunk)
+        except Exception:  # the normal request is made instead, and reports its own error
+            self.failed = True
+
+    def fits(self, said: str, language: str, history: list) -> bool:
+        """The final request is the one that was guessed."""
+        return (_same_words(said) == _same_words(self.said) and language == self.language
+                and history[:-1] == self.history[:-1])
+
+
 def parse_reply(text: str) -> tuple[str, list]:
     """(what to say, tool calls) from the Sarvam talker's JSON answer; a reply
     that is not JSON is said as it is, with no calls."""
@@ -387,6 +422,23 @@ def parse_reply(text: str) -> tuple[str, list]:
     return str(data.get("say") or "").strip(), calls
 
 
+class _Quiet:
+    """Passes the microphone's blocks on, and knows how long it has been quiet
+    in them: a sentence is only worth guessing once the person stopped."""
+
+    def __init__(self, blocks) -> None:
+        self.blocks, self.loudest, self.quiet_s, self.heard = blocks, 0, 0.0, False
+
+    async def __aiter__(self):
+        import array
+
+        async for block in self.blocks:
+            level = max(map(abs, array.array("h", block[:len(block) // 2 * 2])[::8]), default=0)
+            self.heard, self.loudest = True, max(self.loudest, level)
+            self.quiet_s = self.quiet_s + len(block) / 2 / RATE if level < self.loudest * 0.12 else 0.0
+            yield block
+
+
 class SarvamTalker:
     """The Sarvam lane's talker (#126): Sarvam streaming speech-to-text, a
     small fast chat model holding the conversation with the same tools as
@@ -401,6 +453,10 @@ class SarvamTalker:
     instructions = ""  # the person's standing instructions (#132)
     spoken = ""  # the conversation's language when none was set by hand: it follows the person
     warm_interval = 30.0  # the loop's model connection pool stays warm across short voice pauses
+    speculate = True  # start the answer on a partial transcript that stopped changing
+    guess_after = 0.02  # seconds without a change before that
+    guess_quiet = 0.2  # and the microphone quiet for this long: before, the sentence is not over
+    voice_config = None  # set (the Config) when replies are spoken: their audio is made early
 
     def __init__(self, model, stt, language: str = "", on_partial=None) -> None:
         self.model, self.stt, self.language = model, stt, language
@@ -427,10 +483,23 @@ class SarvamTalker:
 
     def _remember(self, message):
         self.history.append(message)
-        if len(self.history) > self.history_limit + 1:
-            del self.history[1:-self.history_limit]
-            while len(self.history) > 1 and self.history[1].role == "assistant":
-                del self.history[1]
+        self._trim(self.history)
+
+    def _trim(self, history: list) -> None:
+        if len(history) > self.history_limit + 1:
+            del history[1:-self.history_limit]
+            while len(history) > 1 and history[1].role == "assistant":
+                del history[1]
+
+    def _in_language(self, history: list, lang: str) -> None:
+        """Make `history` ask for a reply in `lang`, the language of this turn."""
+        from ..llm.base import Message
+
+        if history and not self.bridge and lang and lang != self._system_language:
+            history[0] = self._system(lang)
+            last = history[-1]
+            if last.role == "user" and len(history) > 2:  # else it copies the language of its earlier lines
+                history[-1] = Message(last.role, f"{last.content}\n(Reply in {languages.name(lang)}.)", images=last.images)
 
     async def open(self, notes=()) -> None:
         self.history = [self._system()]
@@ -442,31 +511,113 @@ class SarvamTalker:
 
         self._remember(Message("user", _note(step)))
 
-    async def _ask(self, said: str, language: str = ""):
+    def _guess(self, partial: str):
+        """Start the answer to `partial` on a copy of the conversation, or None
+        when it is not one the model would be asked. Changes nothing here."""
+        from ..llm.base import Message, Usage
+        from ..screen.reflex import match
+        from .opener import KEEP_S, is_opener, join
+        from .session import is_stop
+
+        if not self.history or len(partial.split()) < 3 or is_opener(partial):
+            return None
+        start, at = self._held
+        text = join(start, partial) if start and time.monotonic() - at <= KEEP_S else partial
+        if is_opener(text) or is_stop(text) or match(text) is not None:
+            return None
+        detected = languages.normalize(self.language) or languages.guess(text) or "en"  # as the final one is labelled
+        spoken = turn_language(text, detected, self.spoken, self.language)
+        lang = spoken or languages.normalize(self.language) or languages.guess(text)
+        history = [*self.history, Message("user", text)]
+        self._trim(history)
+        kept = self._system_language  # _system notes its language: a guess must not
+        self._in_language(history, lang)
+        self._system_language = kept
+        if hasattr(self.model, "client"):
+            self.model.client = None
+        if hasattr(self.model, "usage"):
+            self.model.usage = Usage()  # so a cancelled guess is not billed with the last call's tokens
+        guess = _Guess(text, lang, history)
+        guess.task = asyncio.create_task(guess.run(self.model))
+        return guess
+
+    async def _discard(self, guess) -> None:
+        """Stop a guess that was not used. The provider still bills it."""
+        if guess is None or guess.taken:
+            return
+        guess.taken = True
+        guess.task.cancel()
+        await asyncio.gather(guess.task, return_exceptions=True)
+        self._count_guess(guess)
+
+    def _count_guess(self, guess) -> None:
+        """A stream stopped early often reports no tokens: estimate them (4 letters a token)."""
+        from types import SimpleNamespace
+
+        from ..llm.base import Usage
+        from .usage import add_talker_call
+
+        usage = getattr(self.model, "usage", None)
+        if not getattr(usage, "input_tokens", 0):
+            usage = Usage()
+            usage.input_tokens = sum(len(m.content) for m in guess.history) // 4
+            usage.output_tokens = len(guess.answer) // 4
+        add_talker_call(SimpleNamespace(name=getattr(self.model, "name", ""), usage=usage))
+
+    async def _ask(self, said: str, language: str = "", guess=None):
         from ..llm.base import Message
         from .session import Heard
         from .usage import add_talker_call
 
         lang = language or languages.normalize(self.language) or self.spoken or languages.guess(said)
-        if self.history and not self.bridge and lang and lang != self._system_language:
-            self.history[0] = self._system(lang)  # reply in the language of this turn
-            last = self.history[-1]
-            if last.role == "user" and len(self.history) > 2:  # else it copies the language of its earlier lines
-                self.history[-1] = Message(last.role, f"{last.content}\n(Reply in {languages.name(lang)}.)", images=last.images)
-        if hasattr(self.model, "client"):
-            self.model.client = None  # a connection belongs to one event loop
-        answer, early, pending = "", "", None
-        first_token_at = 0.0
-        async for chunk in self.model.stream(self.history, max_tokens=400):
-            if chunk and not first_token_at:
+        self._in_language(self.history, lang)
+        early, pending = "", None
+
+        def watch(answer: str, chunk: str) -> None:
+            """Overlap translation, or making the speech, with the remaining
+            tool arguments. No action or speech is dispatched until the full
+            response is parsed."""
+            nonlocal early, pending, lang
+            if early or not (self.bridge or self.voice_config) or not ("," in chunk or "}" in chunk):
+                return
+            early = _first_line(answer)
+            if not early:
+                return
+            if self.bridge:
+                pending = asyncio.create_task(asyncio.to_thread(self.bridge.text, early))
+            else:
+                from . import tts
+
+                lang = self._answered_in(said, lang, early)
+                tts.prepare(early, lang, self.voice_config)
+
+        answer, first_token_at = "", 0.0
+        if guess is not None and not guess.taken and guess.fits(said, lang, self.history):
+            guess.taken = True
+            if guess.answer:
                 first_token_at = time.perf_counter()
-            answer += chunk
-            # Overlap translation with the remaining tool arguments. No action
-            # or speech is dispatched until the full response is parsed.
-            if self.bridge and pending is None and ("," in chunk or "}" in chunk):
-                early = _first_line(answer)
-                if early:
-                    pending = asyncio.create_task(asyncio.to_thread(self.bridge.text, early))
+                watch(guess.answer, guess.answer)
+            guess.watch = watch
+            await guess.task
+            if guess.failed:
+                self._count_guess(guess)
+                first_token_at = 0.0
+                self._forget_speech(early, lang)
+                early = ""
+                guess = None
+            else:
+                answer, first_token_at = guess.answer, first_token_at or guess.first_token_at
+        else:
+            await self._discard(guess)  # first: the model's usage holds one stream at a time
+            guess = None
+        if guess is None:
+            if hasattr(self.model, "client"):
+                self.model.client = None  # a connection belongs to one event loop
+            async for chunk in self.model.stream(self.history, max_tokens=400):
+                if chunk and not first_token_at:
+                    first_token_at = time.perf_counter()
+                answer += chunk
+                watch(answer, chunk)
         add_talker_call(self.model)
         self._model_loop = asyncio.get_running_loop()
         self._model_used_at = time.monotonic()
@@ -483,12 +634,31 @@ class SarvamTalker:
             self._remember(Message("assistant", again))
             second, calls = parse_reply(again)
             reply = second or reply
+        if not self.bridge and said:
+            lang = self._answered_in(said, lang, reply)
+        if not self.bridge and reply != early:  # another line is said: the audio made ahead is dropped
+            self._forget_speech(early, lang)
         if self.bridge and reply:
             if pending is not None and reply == early:
                 reply = await pending
             else:
                 reply = await asyncio.to_thread(self.bridge.text, reply)
         return Heard(said, lang, reply, calls, first_token_at=first_token_at)
+
+    def _answered_in(self, said: str, lang: str, reply: str) -> str:
+        """`lang`, or the language the reply shows this turn was in."""
+        if languages.normalize(self.language):  # set by hand
+            return lang
+        found = answered_in(said, lang, reply)
+        if found != lang:
+            self.spoken = found
+        return found
+
+    def _forget_speech(self, line: str, lang: str) -> None:
+        if line and self.voice_config:
+            from . import tts
+
+            tts.unprepare(line, lang)
 
     async def say(self, text: str):
         from ..llm.base import Message
@@ -525,8 +695,43 @@ class SarvamTalker:
         loop = asyncio.get_running_loop()
         needs_warm = self._model_loop is not loop or time.monotonic() - self._model_used_at >= self.warm_interval
         job = asyncio.create_task(warm()) if needs_warm and asyncio.iscoroutinefunction(warm) else None
+        if self.voice_config:  # the speech connection too, on its own thread
+            from . import tts
+
+            tts.warm(self.voice_config)
+        guess, timer, last = None, None, ""
+        listening = _Quiet(blocks)
+
+        def start(text: str) -> None:
+            nonlocal guess
+            if guess is None:  # one guess an utterance
+                try:
+                    guess = self._guess(text)
+                except Exception:  # only a head start: the normal request still comes
+                    pass
+
+        def partial(text: str) -> None:
+            nonlocal timer, last
+            self.on_partial(text)
+            if not self.speculate or guess is not None or _same_words(text) == last:
+                return
+            last = _same_words(text)
+            if timer is not None:
+                timer.cancel()
+                timer = None
+            # The live text runs about half a second behind the voice: only one that
+            # came after the person stopped can be the whole sentence.
+            if listening.heard and listening.quiet_s < self.guess_quiet:
+                return
+            timer = loop.call_later(self.guess_after, start, " ".join(text.split()))
+
         try:
-            heard = await self.stt.realtime(blocks, on_partial=self.on_partial)
+            heard = await self.stt.realtime(listening, on_partial=partial)
+        except BaseException:
+            if timer is not None:
+                timer.cancel()
+            await self._discard(guess)
+            raise
         finally:
             if job:
                 if not job.done():
@@ -535,10 +740,15 @@ class SarvamTalker:
                 if not isinstance(result, BaseException):
                     self._model_loop = loop
                     self._model_used_at = time.monotonic()
+        if timer is not None:
+            timer.cancel()
         self.seconds += blocks.sent / (RATE * 2)
-        return await self._transcribed(heard, foreground=True)
+        try:
+            return await self._transcribed(heard, foreground=True, guess=guess)
+        finally:
+            await self._discard(guess)  # an opener, a stop word, a reflex: never asked
 
-    async def _transcribed(self, heard, foreground=False):
+    async def _transcribed(self, heard, foreground=False, guess=None):
         from .session import Heard, is_stop
 
         if not heard.text:  # nothing understood: nothing for the model
@@ -567,7 +777,7 @@ class SarvamTalker:
                 return Heard(heard.text, heard.language or self.language,
                              transcript_at=transcript_at, deferred=True)
         self._remember(Message("user", heard.text))
-        result = await self._ask(heard.text, heard.language)
+        result = await self._ask(heard.text, heard.language, guess)
         result.transcript_at = transcript_at
         return result
 

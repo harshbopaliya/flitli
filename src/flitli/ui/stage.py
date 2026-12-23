@@ -11,6 +11,10 @@ import tkinter as tk
 KEY = "#010203"  # painted, then made see-through (Windows)
 WDA_NONE = 0x00  # visible to capture, so screen recorders can see it
 WDA_EXCLUDEFROMCAPTURE = 0x11  # hidden from all capture (Windows 10 2004 and later)
+MARK_COLOR = "#FF517F"
+MARK_MS = 12000  # marks leave by themselves after this
+MAX_MARKS = 5
+ARROW_PX = 60  # how far an arrow's tail is from its control, across and down
 
 
 def _ghost(win: tk.Misc, exclude_from_capture: bool = True, user32=None) -> None:
@@ -51,6 +55,57 @@ def _monitors() -> list:  # pragma: no cover - needs a display
         return []
 
 
+class Marks:
+    """A few circles, arrows and underlines around controls, given as screen
+    boxes (left, top, width, height). The next set replaces them, clear()
+    removes them, and after MARK_MS they leave by themselves."""
+
+    def __init__(self, stage) -> None:
+        self.stage = stage
+        self.items: list = []
+        self.timer = None
+
+    def clear(self) -> None:
+        canvas = self.stage.canvas
+        if self.timer is not None:
+            canvas.after_cancel(self.timer)
+            self.timer = None
+        for item in self.items:
+            canvas.delete(item)
+        self.items = []
+
+    def show(self, marks: list) -> None:
+        self.clear()
+        for mark in marks[:MAX_MARKS]:
+            self._draw(mark["box"], mark.get("shape", "circle"), mark.get("label", ""))
+        if self.items:
+            self.timer = self.stage.canvas.after(MARK_MS, self.clear)
+
+    def _draw(self, box, shape: str, label: str) -> None:
+        canvas = self.stage.canvas
+        x, y, w, h = box
+        x, y = self.stage.to_canvas(x, y)
+        at, anchor = (x + w / 2, y - 14), "s"  # the label: above the control
+        if shape == "arrow":  # from below and left, or the other way near an edge
+            left = x - ARROW_PX >= 0
+            below = y + h + ARROW_PX <= self.stage.height
+            tip = (x if left else x + w, y + h if below else y)
+            tail = (tip[0] + (-ARROW_PX if left else ARROW_PX), tip[1] + (ARROW_PX if below else -ARROW_PX))
+            self.items.append(canvas.create_line(*tail, *tip, fill=MARK_COLOR, width=5, arrow="last",
+                                                 arrowshape=(18, 22, 8)))
+            at, anchor = tail, "n" if below else "s"
+        elif shape == "underline":
+            self.items.append(canvas.create_line(x, y + h + 4, x + w, y + h + 4, fill=MARK_COLOR, width=4))
+        else:
+            self.items.append(canvas.create_oval(x - 8, y - 8, x + w + 8, y + h + 8, outline=MARK_COLOR, width=4))
+        if label:
+            text = canvas.create_text(*at, text=label, anchor=anchor, fill="white", font=("Segoe UI", 11, "bold"))
+            x1, y1, x2, y2 = canvas.bbox(text)
+            back = canvas.create_rectangle(x1 - 5, y1 - 2, x2 + 5, y2 + 2, fill="#202333", outline=MARK_COLOR)
+            canvas.tag_raise(text, back)
+            self.items += [back, text]
+
+
 class Stage:  # pragma: no cover - a window
     KEY = KEY
 
@@ -69,6 +124,7 @@ class Stage:  # pragma: no cover - a window
         self.canvas = tk.Canvas(win, width=self.width, height=self.height, bg=KEY, highlightthickness=0, bd=0)
         self.canvas.pack(fill="both", expand=True)
         self.win = win
+        self.marks = Marks(self)
         self._visible = False
         _ghost(win, exclude_from_capture=exclude_from_capture)
 

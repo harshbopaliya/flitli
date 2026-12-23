@@ -8,9 +8,9 @@ full-screen click-through stage (ui/stage.py) shows an agent pointer that
 glides to each spot, clicks with a ripple and types visibly, a caption saying
 what it does, and a glowing screen edge; none of it shows up in Flitli's own
 screenshots. `flitli live --demo` replays a scripted tour. When it needs a yes or no it asks
-aloud and listens (clicking the butterfly also means yes). To stop: move the
-mouse while it works on screen, press Esc twice in any app, or click the
-butterfly. Drag it anywhere. Right-click: type a task, turn Always listen on or
+aloud and listens (clicking the butterfly also means yes). To stop: press
+Esc twice in any app, or click the butterfly. Moving the mouse while it works
+on screen makes it wait until the mouse rests. Drag it anywhere. Right-click: type a task, turn Always listen on or
 off (just speak between tasks, no click: --always-listen), or quit.
 
 Everything here runs on Tk's own thread (a 40 ms tick, plus a 16 ms loop for
@@ -406,6 +406,7 @@ class Overlay:  # pragma: no cover - a window
                 x, y, w, h = d["box"]
                 x, y = self.stage.to_canvas(x, y)
                 self.guide = self.stage.canvas.create_oval(x-8, y-8, x+w+8, y+h+8, outline="#FF517F", width=4)
+                self.stage.marks.show(d.get("marks", []))
             self._say(d["why"], for_s=6, dock=True)
             return
         if self.stage is None:
@@ -554,6 +555,7 @@ class Overlay:  # pragma: no cover - a window
         self._update_pill()
 
     def _stop_clicked(self) -> None:
+        self._clear_marks(clear_note=False)
         self.live.stop()
 
     # ------------------------------------------------------------ input
@@ -759,6 +761,7 @@ class Overlay:  # pragma: no cover - a window
         self.answer_rec = None
         if self.live.busy:
             self.live.stop()
+        self._clear_marks(clear_note=False)
         self._land()
         self._set("idle")
 
@@ -769,6 +772,8 @@ class Overlay:  # pragma: no cover - a window
         if self.guide:
             self.stage.canvas.delete(self.guide)
             self.guide = None
+        if self.stage:
+            self.stage.marks.clear()
 
     def _type(self) -> None:
         from .ui.notes import draggable, note_options

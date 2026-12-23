@@ -88,7 +88,7 @@ def test_live_adds_nothing_when_the_words_do_not_point(tmp_path, monkeypatch):
     live.prepare()
     assert eventually(lambda: live._pointed is not None)
     live.work(pcm=first_words())
-    assert model.seen[0][1].content == "Chrome kholo"
+    assert model.seen[0][1].content == "Chrome kholo\n\n(Write say and done in Hindi.)"
 
 
 def test_a_typed_task_ignores_where_the_pointer_was(tmp_path, monkeypatch):
