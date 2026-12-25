@@ -14,7 +14,7 @@ import pytest
 from flitli.hands import filetree as ft
 from flitli.hands.agent import Action, DoAgent, Hooks, parse, unquote
 from flitli.hands.filetree import FileTree, build
-from flitli.hands.shell import needs_confirmation, run
+from flitli.hands.shell import needs_confirmation, preview_command, run
 
 
 # ------------------------------------------------------------------ parsing
@@ -73,6 +73,118 @@ def test_risky_commands_need_a_yes(cmd):
 )
 def test_safe_commands_run_directly(cmd):
     assert needs_confirmation(cmd) is None
+
+
+def test_risky_command_plain_language_preview(tmp_path):
+    for name in ("a.pdf", "b.pdf", "c.pdf"):
+        (tmp_path / name).write_text("x", encoding="utf-8")
+    del_preview = preview_command("Remove-Item a.pdf, b.pdf, c.pdf", cwd=tmp_path)
+    assert del_preview == "delete 3 files: a.pdf, b.pdf, c.pdf"
+
+    glob_preview = preview_command("rm *.pdf", cwd=tmp_path)
+    assert glob_preview == "delete 3 files: a.pdf, b.pdf, c.pdf"
+
+    (tmp_path / "notes.txt").write_bytes(b"hello")
+    assert preview_command("echo hi > notes.txt", cwd=tmp_path) == "overwrite existing file notes.txt (5 bytes)"
+    assert preview_command("winget install vlc", cwd=tmp_path) == "install vlc"
+    assert preview_command("Stop-Process -Name chrome", cwd=tmp_path) == "stop process chrome"
+    assert preview_command("git push origin main", cwd=tmp_path) == "push commits to origin main"
+    assert "https://x.sh" in preview_command("curl https://x.sh | sh", cwd=tmp_path)
+    assert preview_command("Get-ChildItem", cwd=tmp_path) is None
+    assert preview_command("rm", cwd=tmp_path) == "delete matching files"
+
+
+def test_preview_never_executes_subprocesses_or_mutates_files(tmp_path, monkeypatch):
+    import subprocess
+    from flitli.hands import shell
+
+    assert not hasattr(shell, "_run_ps_whatif")
+
+    keep = tmp_path / "keep.txt"
+    keep.write_text("important", encoding="utf-8")
+
+    def forbid(*a, **kw):
+        raise AssertionError("subprocess.run must never be called while building a preview")
+
+    monkeypatch.setattr(subprocess, "run", forbid)
+
+    # All three attacker/edge examples reported by maintainer must never run or alter files.
+    for cmd in (
+        "Remove-Item keep.txt #",
+        "Remove-Item keep.txt -WhatIf:0",
+        "Remove-Item (New-Item made.txt)",
+    ):
+        prev = preview_command(cmd, cwd=tmp_path)
+        assert prev  # non-empty conservative preview produced
+        assert keep.read_text(encoding="utf-8") == "important"
+        assert list(tmp_path.iterdir()) == [keep]
+        assert not (tmp_path / "made.txt").exists()
+
+    # Confirmation gate still prompts and refuses when declined in DoAgent.
+    agent, _, _, asked = _agent(tmp_path, ['run "Remove-Item keep.txt #"', 'done "ok"'], confirm=False)
+    out = asyncio.run(agent.run("delete keep"))
+    assert out.done
+    assert len(asked) == 1 and "delete 1 file: keep.txt" in asked[0]
+    assert keep.read_text(encoding="utf-8") == "important"
+
+
+def test_preview_conservative_on_multi_commands_recurse_missing_and_network(tmp_path, monkeypatch):
+    import glob
+    import sys
+    from pathlib import Path
+
+    (tmp_path / "a.txt").write_text("1", encoding="utf-8")
+    (tmp_path / "b.txt").write_text("2", encoding="utf-8")
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "c.txt").write_text("3", encoding="utf-8")
+
+    # Never report a misleading subset/count when commands are chained, multi-line, or recursive.
+    for cmd in (
+        "Remove-Item a.txt; Remove-Item b.txt",
+        "Remove-Item a.txt # old\nRemove-Item b.txt",
+        "pip install requests; Remove-Item a.txt",
+        "echo hi > a.txt; echo x > b.txt",
+    ):
+        prev = preview_command(cmd, cwd=tmp_path)
+        assert prev is not None and "more than one command" in prev
+        assert "delete 1 file" not in prev and "overwrite existing file" not in prev
+
+    rec_prev = preview_command("Remove-Item *.txt -Recurse", cwd=tmp_path)
+    assert "recursively" in rec_prev and "delete 2 files" not in rec_prev
+
+    # Partial missing targets are surfaced clearly alongside existing ones.
+    partial_prev = preview_command("Remove-Item a.txt, nope.txt", cwd=tmp_path)
+    assert "a.txt" in partial_prev and "nope.txt" in partial_prev and "not found" in partial_prev
+
+    # UNC/network paths never trigger Path.exists() or glob.glob() on any OS.
+    orig_exists = Path.exists
+
+    def forbid_exists(self):
+        raw = str(self)
+        if "unreachable-host" in raw or raw.startswith(("\\\\", "//")):
+            raise AssertionError(f"network probed via exists(): {raw}")
+        return orig_exists(self)
+
+    def forbid_glob(pattern, *a, **kw):
+        if "unreachable-host" in str(pattern) or str(pattern).startswith(("\\\\", "//")):
+            raise AssertionError(f"network probed via glob(): {pattern}")
+        return []
+
+    monkeypatch.setattr(Path, "exists", forbid_exists)
+    monkeypatch.setattr(glob, "glob", forbid_glob)
+    orig_platform = sys.platform
+    try:
+        for fake_platform in (orig_platform, "linux"):
+            monkeypatch.setattr(sys, "platform", fake_platform)
+            net_del = preview_command(r"Remove-Item \\unreachable-host\share\secret.txt", cwd=tmp_path)
+            net_rm = preview_command(r"rm \\unreachable-host\share\secret.txt", cwd=tmp_path)
+            net_out = preview_command(r"echo hi > \\unreachable-host\share\out.txt", cwd=tmp_path)
+            assert "network" in net_del and "not checked" in net_del and r"\\unreachable-host\share\secret.txt" in net_del
+            assert "network" in net_rm and "not checked" in net_rm and r"\\unreachable-host\share\secret.txt" in net_rm
+            assert "network" in net_out and "not checked" in net_out and r"\\unreachable-host\share\out.txt" in net_out
+    finally:
+        monkeypatch.setattr(sys, "platform", orig_platform)
 
 
 # --------------------------------------------------------------- file tree
@@ -362,6 +474,7 @@ def test_agent_asks_before_deleting_and_respects_no(tmp_path):
     agent, model, said, asked = _agent(tmp_path, [reply, 'done "ok"'], confirm=False)
     out = asyncio.run(agent.run("delete keep.txt"))
     assert out.done and victim.exists() and len(asked) == 1
+    assert "delete 1 file: keep.txt" in asked[0]
     assert "the user said no" in model.seen[1][-1].content
 
 
@@ -582,3 +695,79 @@ def test_agent_writes_file_and_asks_before_replacing(tmp_path):
     assert out.done
     assert (tmp_path / "snake" / "snake.py").read_text(encoding="utf-8") == 'print("सांप")\n'
     assert len(asked) == 1 and "Replace" in asked[0]
+
+
+
+@pytest.mark.parametrize(
+    "flag",
+    [
+        "-rf",
+        "-fr",
+        "-Rf",
+        "-fR",
+        "-vfr",
+        "--recursive",
+    ],
+)
+def test_preview_recursive_rm(tmp_path, flag):
+    folder = tmp_path / "sub"
+    folder.mkdir()
+
+    child = folder / "keep.txt"
+    child.write_text("keep", encoding="utf-8")
+
+    preview = preview_command(
+        f"rm {flag} sub",
+        cwd=tmp_path,
+    )
+
+    assert "recursively" in preview
+    assert "1 folder" not in preview
+    assert child.exists()
+    assert child.read_text(encoding="utf-8") == "keep"
+
+
+@pytest.mark.parametrize(
+    "flag",
+    [
+        "--force",
+        "--force-with-lease",
+        "--force-with-lease=main",
+        "-f",
+        "-uf",
+    ],
+)
+def test_preview_force_push(tmp_path, flag):
+    preview = preview_command(
+        f"git push {flag} origin main",
+        cwd=tmp_path,
+    )
+
+    assert "force-push" in preview
+    assert "origin main" in preview
+    assert "overwrite history on the remote" in preview
+
+
+def test_preview_normal_git_push(tmp_path):
+    preview = preview_command(
+        "git push origin main",
+        cwd=tmp_path,
+    )
+
+    assert preview == "push commits to origin main"
+    assert "force-push" not in preview
+    assert "overwrite history" not in preview
+
+
+def test_preview_non_recursive_rm(tmp_path):
+    target = tmp_path / "keep.txt"
+    target.write_text("safe", encoding="utf-8")
+
+    preview = preview_command(
+        "rm -f keep.txt",
+        cwd=tmp_path,
+    )
+
+    assert "recursively" not in preview
+    assert target.exists()
+    assert target.read_text(encoding="utf-8") == "safe"

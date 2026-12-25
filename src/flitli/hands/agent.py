@@ -504,8 +504,11 @@ class DoAgent:
         verb, arg = action.verb, action.arg
         if verb == "run":
             why = shell.needs_confirmation(arg)
-            if why and not self.hooks.confirm(f"This command {why}:\n  {arg}\nRun it?"):
-                return "the user said no; do not run it. Find another way or ask what they want."
+            if why:
+                preview = shell.preview_command(arg, cwd=self.cwd)
+                summary = f"This command {why}" + (f" ({preview})" if preview else "")
+                if not self.hooks.confirm(f"{summary}:\n  {arg}\nRun it?"):
+                    return "the user said no; do not run it. Find another way or ask what they want."
             from .names import made_folders
 
             for folder in made_folders(arg):
