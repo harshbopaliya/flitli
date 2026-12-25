@@ -7,6 +7,7 @@ import sys
 import time
 from typing import Callable
 
+HUMAN_MS = 50  # input this long after the agent's own is the person's: its own is stamped within a few ms
 DRAG_STEPS = 16  # moves between button down and up, so apps see the pointer travel
 DRAG_PAUSE_S = 0.02  # between those moves: some apps ignore a drag that is too fast (the drag_pause_ms setting)
 
@@ -188,7 +189,7 @@ class Windows:  # pragma: no cover - drives the real mouse and keyboard
         info = LASTINPUTINFO(self.ctypes.sizeof(LASTINPUTINFO), 0)
         if not self.user32.GetLastInputInfo(self.ctypes.byref(info)):
             return True
-        return (info.dwTime - getattr(self, "last_sent", 0)) & 0xFFFFFFFF > 150
+        return HUMAN_MS < (info.dwTime - getattr(self, "last_sent", 0)) & 0xFFFFFFFF < 0x80000000
 
     def _key(self, vk: int = 0, scan: int = 0, flags: int = 0):
         inp = self.INPUT(type=1)
@@ -230,8 +231,8 @@ class Windows:  # pragma: no cover - drives the real mouse and keyboard
         self.move(x, y)
         time.sleep(0.05)
         down, up = (0x0008, 0x0010) if button == "right" else (0x0002, 0x0004)
-        for _ in range(times):
-            self._send(self._mouse(down), self._mouse(up))
+        for _ in range(times):  # the place goes with the click: a hand may have moved the pointer meanwhile
+            self._send(self._to(x, y), self._mouse(down), self._mouse(up))
             time.sleep(0.06)
 
     def glide(self, x: int, y: int) -> None:
@@ -264,7 +265,7 @@ class Windows:  # pragma: no cover - drives the real mouse and keyboard
 
     def scroll(self, x: int, y: int, amount: int) -> None:
         self.move(x, y)
-        self._send(self._mouse(0x0800, (amount * 120) & 0xFFFFFFFF))
+        self._send(self._to(x, y), self._mouse(0x0800, (amount * 120) & 0xFFFFFFFF))
 
     def type_text(self, text: str, on_progress=None, cps: float = 45.0, stopped=None) -> None:
         """Type visibly: one character at a time (1/cps apart); long text goes

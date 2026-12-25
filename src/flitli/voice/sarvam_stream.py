@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import time
 from contextlib import AsyncExitStack
 from typing import Callable
 from urllib.parse import urlencode
@@ -38,6 +39,9 @@ QUIET_S = 0.8  # after the flush, no new transcript for this long: it is final
 WAIT_S = 2.5  # after the flush, no transcript at all for this long: there were no words
 TOTAL_S = 6.0  # the longest wait for words after the person stops, retry included
 FINAL_S = 3.0  # realtime: the final transcript is due this soon, else the recording is sent again
+CONNECT_S = 8.0  # realtime: the connection is made while they speak, so a slow one costs little
+SLOW_CONNECT_S = 1.2  # a connection that took longer: the internet is slow
+SLOW_TIMES = 2.5  # then the waits above are this much longer: their words are on the way, asking again loses them
 REPEAT = "Speech recognition took too long. Please say that again."
 
 
@@ -71,6 +75,7 @@ class SarvamStreamSTT:
                  mode: str = "transcribe", connect: Callable | None = None, quiet_s: float = QUIET_S) -> None:
         self.api_key, self.language, self.model, self.mode = api_key, language, model, mode
         self.connect, self.quiet_s = connect, quiet_s
+        self.slow = False  # the last connection took long: see _wait
         self._closing = set()
 
     async def _shutdown(self, ws, stack):
@@ -107,6 +112,9 @@ class SarvamStreamSTT:
     def name(self) -> str:
         return f"sarvam-stream:{self.model}"
 
+    def _wait(self, seconds: float) -> float:
+        return seconds * SLOW_TIMES if self.slow else seconds
+
     def realtime_url(self):
         language = languages.normalize(self.language)
         code = f"{language}-IN" if language in languages.INDIAN or language == "en" else "auto"
@@ -133,7 +141,7 @@ class SarvamStreamSTT:
                 recording.extend(block)
                 yield block
             submitted = True
-            limit.reschedule(asyncio.get_running_loop().time() + TOTAL_S)
+            limit.reschedule(asyncio.get_running_loop().time() + self._wait(TOTAL_S))
 
         audio = remember()
         try:
@@ -160,8 +168,10 @@ class SarvamStreamSTT:
             raise STTError("no Sarvam key (set SARVAM_API_KEY)")
         stack = AsyncExitStack()
         try:
-            async with asyncio.timeout(4):
+            began, self.slow = time.monotonic(), True  # until it connects in time
+            async with asyncio.timeout(CONNECT_S):
                 ws = await stack.enter_async_context((self.connect or _connect)(self.realtime_url(), self.api_key))
+            self.slow = time.monotonic() - began > SLOW_CONNECT_S
             ended = False
 
             async def read():
@@ -192,7 +202,7 @@ class SarvamStreamSTT:
                         await ws.send(block[i:i + CHUNK])
                 ended = True
                 await ws.send(json.dumps({"event": "speech_end"}))
-                result = await asyncio.wait_for(reader, FINAL_S)
+                result = await asyncio.wait_for(reader, self._wait(FINAL_S))
                 self._close_later(self._shutdown(ws, stack.pop_all()))
                 return result
             finally:
@@ -217,7 +227,7 @@ class SarvamStreamSTT:
             pcm = resample(pcm, rate, RATE)
         stack = AsyncExitStack()
         try:
-            async with asyncio.timeout(TOTAL_S):  # all of it is after they stopped speaking
+            async with asyncio.timeout(self._wait(TOTAL_S)):  # all of it is after they stopped speaking
                 return await self._stream(pcm, on_partial, stack)
         except TimeoutError as exc:
             raise STTTimeout(REPEAT) from exc

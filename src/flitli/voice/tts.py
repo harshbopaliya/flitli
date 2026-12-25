@@ -21,6 +21,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Callable
 
@@ -41,6 +42,11 @@ WARM_IDLE_S = 25.0  # the pool drops an idle connection after 30 s
 PREPARED_S = 20.0  # audio made ahead that nobody asked for by now is forgotten
 _prepared: dict = {}  # (language, sentence) -> (_Ahead, made at): see prepare()
 _prepared_lock = threading.Lock()
+KEEP_CHARS = 80  # only short lines come again ("Opening Paint")
+KEEP_BYTES = 16_000_000
+# (voice layer, language, line) -> its audio, oldest first. In memory only: replies can be private.
+_kept: OrderedDict[tuple[str, str, str], bytes] = OrderedDict()
+_kept_lock = threading.Lock()
 
 
 def _speech_client():
@@ -193,7 +199,23 @@ def _voice(language: str, config) -> Callable[[str], bytes]:
         def one(text: str) -> bytes:
             usage.add_tts_chars(len(text[:MAX_CHARS]), "sarvam")
             return synthesize(text, language, config.api_key("sarvam"), config.base_url("sarvam"))
-    return one
+    return lambda text: _once(config.voice(), language, text, one)
+
+
+def _once(voice: str, language: str, text: str, one: Callable[[str], bytes]) -> bytes:
+    """The line's audio: made and paid for the first time it is said only."""
+    key = (voice, language, text.strip())
+    with _kept_lock:
+        if key in _kept:
+            _kept.move_to_end(key)
+            return _kept[key]
+    wav = one(text)
+    if wav and len(key[2]) <= KEEP_CHARS:
+        with _kept_lock:
+            _kept[key] = wav
+            while sum(map(len, _kept.values())) > KEEP_BYTES:
+                _kept.popitem(last=False)
+    return wav
 
 
 class _Ahead:

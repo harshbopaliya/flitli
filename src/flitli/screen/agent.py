@@ -49,6 +49,7 @@ TIMING = os.environ.get("FLITLI_TIMING") == "1"  # print where each screen turn'
 MAX_BATCH = 6  # most steps run from one answer before looking again
 SETTLE_S = 0.7  # let the app redraw before the next look
 OVERLAY_HIDE_SETTLE_S = 0.08  # after hiding the overlay (show_in_recordings), let the screen repaint before the shot
+HAND_CHECK_S = 0.07  # a little more than control.HUMAN_MS
 TAKEOVER_PX = 40  # the pointer moved this far from where the agent left it: the person took over
 STILL_S = 2.0  # after a take-over, the mouse must rest this long before the task goes on
 TAKEOVER_WAIT_S = 60.0  # never resting this long: the task ends
@@ -933,6 +934,9 @@ class ScreenAgent:
             return False
         human = getattr(self.control, "human_input", None)
         person = human() if human else True
+        if not person:  # right after its own click it can't tell yet: a moving hand shows a moment later
+            time.sleep(HAND_CHECK_S)
+            person = human()
         if TIMING:
             print(f"  [timing] pointer left at {self._left_at}, now at ({x}, {y}); "
                   f"real input since: {'yes' if person else 'no'}", file=sys.stderr)

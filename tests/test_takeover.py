@@ -82,3 +82,48 @@ def test_a_spoken_correction_during_the_pause_ends_the_goal():
     agent, _ = make([CLICK, CLICK2], mouse, hold=lambda: mouse.reads > 0)
     assert "change" in agent.run("x")
     assert mouse.calls == [(5, 5)]
+
+
+class QuickHand(Mouse):
+    """The hand moves right after the agent's own click: Windows can't tell whose input it was yet."""
+
+    def __init__(self, person):
+        super().__init__(moves=4)
+        self.person, self.asked = person, 0
+
+    def human_input(self):
+        self.asked += 1
+        return self.person and self.asked > 1
+
+
+def test_a_hand_right_after_a_click_is_seen_a_moment_later():
+    mouse, logs = QuickHand(person=True), []
+    agent, _ = make([CLICK, CLICK2, DONE], mouse, log=logs.append)
+    assert agent.run("x") == "ok"
+    assert any("you have the mouse" in line for line in logs)
+
+
+def test_a_window_that_moves_the_pointer_is_not_a_hand():
+    mouse, logs = QuickHand(person=False), []
+    agent, _ = make([CLICK, CLICK2, DONE], mouse, log=logs.append)
+    assert agent.run("x") == "ok"
+    assert not any("you have the mouse" in line for line in logs)
+
+
+def test_the_place_goes_with_each_click():
+    from flitli.screen.control import Windows
+
+    sent = []
+
+    class Control(Windows):
+        def __init__(self):
+            pass
+
+        move = lambda self, x, y: None  # noqa: E731
+        _to = lambda self, x, y: ("to", x, y)  # noqa: E731
+        _mouse = lambda self, flags, data=0: flags  # noqa: E731
+        _send = lambda self, *inputs: sent.append(inputs)  # noqa: E731
+
+    Control().click(5, 6, times=2)
+    Control().scroll(7, 8, 1)
+    assert [batch[0] for batch in sent] == [("to", 5, 6), ("to", 5, 6), ("to", 7, 8)]
