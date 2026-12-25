@@ -37,10 +37,15 @@ Tried with recorded speech through the whole of Flitli Live (GPT-6 Luna, Sarvam)
 - Questions in English, Hindi, Gujarati, Tamil, Telugu, Bengali and Marathi, answered in the same language.
 - Reply text 1.2 to 2.5 s after the person stops speaking.
 
-Offline tests only: moving the mouse pauses the work, marks on the screen, the installer's browser step.
+Tried on a real Windows screen (a small test window, a scripted model): a moving hand pauses the work until it has
+rested 2 s, and clicks land where they were meant; circle, arrow with a label, and underline are drawn in place.
 
-Left:
-1. Try on a real screen: mouse pause, marks, two windows side by side. A real microphone with speakers on.
-2. Plain commands on partial speech; cached fixed lines (speech is most of the cost).
-3. The new phrases need a check by native speakers. No phrases yet: as, brx, doi, kok, ks, mai, mni, sa, sat, sd.
-4. Score all 27 points by trying them, then a pull request to main.
+Offline tests only: the installer's browser step, the longer wait on slow internet, reusing spoken lines, and the
+five-word opening line (its saving is not measured).
+
+Left (branch feat/skydive-score, not pushed):
+1. Needs good internet (on 25 December upload was about 5 KB/s, live speech needs about 32): measure the shorter
+   opening line, two windows side by side by voice, and score all 27 points by trying them.
+2. A real microphone with speakers on.
+3. Plain commands on partial speech.
+4. The new phrases need a check by native speakers. No phrases yet: as, brx, doi, kok, ks, mai, mni, sa, sat, sd.
