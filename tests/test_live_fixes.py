@@ -395,3 +395,41 @@ def test_an_app_that_would_not_open_goes_to_the_agent(tmp_path, monkeypatch):
 def test_the_talker_is_told_how_to_open_apps():
     text = instruction()
     assert "open_app" in text and "'not done'" in text and "gas code" in text
+
+
+@pytest.mark.parametrize("slow", [True, False])
+def test_slow_internet_gets_longer_to_answer(quick, monkeypatch, slow):
+    """The final transcript comes 0.2 s after the usual limit (0.1 s): kept only on a slow connection."""
+    monkeypatch.setattr(sarvam_stream, "SLOW_CONNECT_S", 0.05)
+    monkeypatch.setattr(sarvam_stream, "SLOW_TIMES", 10)
+
+    class Socket(Dead):
+        def __init__(self):
+            self.ended = asyncio.Event()
+
+        async def __aenter__(self):
+            await asyncio.sleep(0.15 if slow else 0)
+            return self
+
+        async def __aexit__(self, *exc):
+            pass
+
+        async def send(self, data):
+            if isinstance(data, str) and "speech_end" in data:
+                self.ended.set()
+
+        async def recv(self):
+            await self.ended.wait()
+            await asyncio.sleep(0.2)
+            return json.dumps({"event": "transcript.final", "text": "their words"})
+
+    async def again(self, pcm, rate=16000):
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(SarvamSTT, "transcribe", again)
+    stt = SarvamStreamSTT("key", connect=lambda *a: Socket())
+    if slow:
+        assert asyncio.run(stt.realtime(blocks())).text == "their words" and not stt.retried
+    else:
+        with pytest.raises(STTTimeout):
+            asyncio.run(stt.realtime(blocks()))
