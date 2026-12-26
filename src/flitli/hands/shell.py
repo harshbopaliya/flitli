@@ -111,16 +111,18 @@ def kill_tree(proc: subprocess.Popen) -> None:
         pass
 
 
-def run_argv(argv, cwd: str | Path | None, timeout_s: float, stopped=None, env: dict | None = None):
+def run_argv(argv, cwd: str | Path | None, timeout_s: float, stopped=None, env: dict | None = None,
+             tree: bool = True):
     """Run `argv` and collect what it prints, checking every POLL_S whether the
     user stopped the task: then, and at the time limit, the whole process tree
-    is ended at once. Returns (exit code, stdout, stderr, why) where why is
-    "stopped", "timeout" or "". Raises OSError when it can't start."""
+    is ended at once (with tree=False only the process itself: a client whose
+    helper must outlive it). Returns (exit code, stdout, stderr, why) where why
+    is "stopped", "timeout" or "". Raises OSError when it can't start."""
     import time
 
     proc = subprocess.Popen(argv, cwd=str(cwd) if cwd is not None else None, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
-                            errors="replace", env=env, start_new_session=sys.platform != "win32")
+                            errors="replace", env=env, start_new_session=tree and sys.platform != "win32")
     end = time.monotonic() + timeout_s
     why = ""
     while True:
@@ -133,7 +135,10 @@ def run_argv(argv, cwd: str | Path | None, timeout_s: float, stopped=None, env: 
             elif time.monotonic() >= end:
                 why = "timeout"
             if why:
-                kill_tree(proc)
+                if tree:
+                    kill_tree(proc)
+                else:
+                    proc.kill()
                 try:
                     out, err = proc.communicate(timeout=5)
                 except subprocess.TimeoutExpired:  # a grandchild still holds the pipe

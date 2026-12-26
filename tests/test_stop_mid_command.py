@@ -87,3 +87,28 @@ def test_the_task_stops_in_the_middle_of_a_step(tmp_path):
     assert time.monotonic() - start < 6
     assert not out.done and out.summary == "Stopped by the user."
     assert not any("finished" in s for s in said)
+
+
+# ---------------------------------------------------------------- browser steps (#192)
+def test_a_browser_step_ends_on_a_stop(tmp_path, monkeypatch):
+    from flitli.hands import browser
+
+    monkeypatch.setattr(browser, "find_binary", lambda: sys.executable)
+    monkeypatch.setattr(browser, "_direct", lambda binary: [sys.executable, "-c", "import time; time.sleep(30)", "--"])
+    start = time.monotonic()
+    res = browser.run(["open", "https://example.com"], stopped=stop_after(0.3))
+    assert time.monotonic() - start < 5
+    assert res.code == 130 and shell.STOPPED in res.output
+
+
+def test_a_browser_step_leaves_its_helper_running(tmp_path):
+    marker = tmp_path / "helper.txt"
+    helper = f"import time; time.sleep(1.5); open({str(marker)!r}, 'w').write('alive')"
+    client = (f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {helper!r}]); "
+              "time.sleep(30)")
+    _, _, _, why = shell.run_argv([sys.executable, "-c", client], tmp_path, 60, stop_after(0.5), tree=False)
+    assert why == "stopped"
+    deadline = time.monotonic() + 6
+    while not marker.exists() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert marker.read_text() == "alive"  # the browser's helper outlives the stopped command

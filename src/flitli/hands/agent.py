@@ -556,7 +556,8 @@ class DoAgent:
                 return "refused: never enter API keys or secrets into a web form; ask the user to sign in themselves."
             if args and args[0] == "eval" and not self.hooks.confirm(f"Run this script in the web page?\n  {arg}"):
                 return "the user said no."
-            return browser.run(args, auto_connect=self.browser_profile, cdp=self.browser_cdp).text()
+            return browser.run(args, auto_connect=self.browser_profile, cdp=self.browser_cdp,
+                               stopped=self.hooks.stopped).text()
         if verb == "find":
             hits = self.tree.find(arg)
             return "\n".join(hits) if hits else f"nothing named like {arg!r} in the index"
