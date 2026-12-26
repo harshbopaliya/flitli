@@ -108,3 +108,63 @@ def test_doctor_live_with_no_keys_says_so(monkeypatch, capsys):
     keys(monkeypatch)
     assert cli.main(["doctor", "--live"]) == 1
     assert "No live voice service has a key set." in capsys.readouterr().out
+
+
+# ------------------------------------------------------------ --hear (#182)
+class Hearer(Talker):
+    def __init__(self, text="chrome kholo", language="hi", **kw):
+        super().__init__(**kw)
+        self.text, self.language, self.heard_pcm = text, language, []
+
+    async def hear(self, pcm, rate=16000):
+        self.heard_pcm.append((len(pcm), rate))
+        return Heard(self.text, self.language, reply=self.reply)
+
+
+def test_hear_sends_the_same_recording_to_each_talker(monkeypatch, capsys):
+    keys(monkeypatch, "GEMINI_API_KEY", "OPENAI_API_KEY")
+    made = {}
+
+    def make(cfg, lane):
+        made[lane] = Hearer(text="chrome kholo" if lane == "gemini-live" else "", reply="Theek hai.")
+        return made[lane]
+
+    pcm = b"\0\0" * 16000
+    assert live_check.hear_main(load(None), make=make, listen=lambda: pcm) == 0
+    out = capsys.readouterr().out
+    assert "Recorded 1.0 s." in out
+    assert 'Gemini Live (gemini-4-live): heard "chrome kholo" (hi) in' in out and 'replied "Theek hai."' in out
+    assert "OpenAI Realtime (gemini-4-live): heard no words in" in out
+    assert "Sarvam: not tried" in out
+    assert all(t.heard_pcm == [(len(pcm), 16000)] for t in made.values())
+
+
+def test_hear_with_nothing_said_stops_early(monkeypatch, capsys):
+    keys(monkeypatch, "GEMINI_API_KEY")
+    made = []
+    assert live_check.hear_main(load(None), make=lambda cfg, lane: made.append(1), listen=lambda: b"") == 1
+    assert "Nothing was heard" in capsys.readouterr().out and made == []
+
+
+def test_hear_without_a_microphone_says_so(monkeypatch, capsys):
+    keys(monkeypatch, "GEMINI_API_KEY")
+
+    def broken():
+        raise RuntimeError('the microphone needs the voice extra: pip install -e ".[voice]"')
+
+    assert live_check.hear_main(load(None), listen=broken) == 1
+    assert "The microphone didn't record: the microphone needs the voice extra" in capsys.readouterr().out
+
+
+def test_hear_failure_shows_the_error(monkeypatch, capsys):
+    keys(monkeypatch, "GEMINI_API_KEY")
+    t = Hearer(fail="open")
+    assert live_check.hear_main(load(None), lanes=("gemini-live",), make=lambda cfg, lane: t,
+                                listen=lambda: b"\0\0" * 1600) == 1
+    assert "FAILED." in capsys.readouterr().out
+
+
+def test_doctor_hear_is_wired(monkeypatch):
+    called = []
+    monkeypatch.setattr(live_check, "hear_main", lambda cfg: called.append(cfg) or 0)
+    assert cli.main(["doctor", "--hear"]) == 0 and called

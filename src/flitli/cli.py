@@ -514,6 +514,10 @@ def cmd_search(args) -> int:
 def cmd_doctor(args) -> int:
     from .hands import apps, browser
 
+    if getattr(args, "hear", False):  # what each talker hears in one sentence (#182)
+        from .voice import live_check
+
+        return live_check.hear_main(load(args.config))
     if getattr(args, "live", False):  # the live voice services, for real (#174)
         from .voice import live_check
 
@@ -826,6 +830,8 @@ def build_parser() -> argparse.ArgumentParser:
     doc.add_argument("--runs", type=int, default=1, help="with --speed: calls per model; times are the median (default 1)")
     doc.add_argument("--live", action="store_true",
                      help="try each live voice service (Gemini Live, OpenAI Realtime, Sarvam) with one short turn")
+    doc.add_argument("--hear", action="store_true",
+                     help="say one sentence and see what each live voice service heard")
     doc.set_defaults(func=cmd_doctor)
 
     lang = sub.add_parser("languages", help="list the languages Flitli understands and speaks")
