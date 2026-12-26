@@ -419,7 +419,8 @@ def test_browser_profile_flags_and_consent(tmp_path, monkeypatch):
     agent_yes.browser_profile = True
     out_yes = asyncio.run(agent_yes.run("check mail"))
     assert out_yes.done and len(asked_yes) == 1
-    assert called == [(["open", "https://mail.example"], {"auto_connect": True, "cdp": ""})]
+    assert [(a, kw["auto_connect"], kw["cdp"]) for a, kw in called] == [(["open", "https://mail.example"], True, "")]
+    assert callable(called[0][1]["stopped"])  # a stop ends a running browser step (#192)
 
 
 def test_app_catalog_lookup(monkeypatch):

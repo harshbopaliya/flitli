@@ -19,6 +19,10 @@ def fake(monkeypatch, stdout="", code=0, binary="ab", on_path=("agent-browser", 
     monkeypatch.setattr(browser.shutil, "which", lambda name: name if name in on_path else None)
     monkeypatch.setattr(browser.subprocess, "run",
                         lambda argv, **kw: subprocess.CompletedProcess(argv, code, stdout, ""))
+    from flitli.hands import shell  # browser.run goes through shell.run_argv (#192)
+
+    monkeypatch.setattr(shell, "run_argv", lambda argv, cwd, timeout_s, stopped=None, env=None, tree=True:
+                        (code, stdout, "", ""))
 
 
 def checks(status):
@@ -73,7 +77,10 @@ def test_an_address_is_never_read_by_cmd_exe(tmp_path, monkeypatch):
     ran = []
     monkeypatch.setattr(browser, "find_binary", lambda: str(shim))
     monkeypatch.setattr(browser.shutil, "which", lambda name: "node" if name == "node" else None)
-    monkeypatch.setattr(browser.subprocess, "run", lambda argv, **kw: ran.append(argv) or browser.subprocess.CompletedProcess(argv, 0, "ok", ""))
+    from flitli.hands import shell
+
+    monkeypatch.setattr(shell, "run_argv", lambda argv, cwd, timeout_s, stopped=None, env=None, tree=True:
+                        ran.append(argv) or (0, "ok", "", ""))
     assert browser.run(["open", "https://x.test/?a=1&calc"]).code == 127 and ran == []  # nothing safe to start
 
     script = tmp_path / "node_modules" / "agent-browser" / "bin" / "agent-browser.js"
