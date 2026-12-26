@@ -497,7 +497,7 @@ def test_app_risky_commands_require_confirmation(tmp_path, monkeypatch):
     called = []
     monkeypatch.setattr(
         apps, "run",
-        lambda name, args, cwd=None: called.append((name, args)) or apps.ShellResult(name, 0, "ok"),
+        lambda name, args, cwd=None, **kw: called.append((name, args)) or apps.ShellResult(name, 0, "ok"),
     )
     agent, _, _, asked = _agent(
         tmp_path,

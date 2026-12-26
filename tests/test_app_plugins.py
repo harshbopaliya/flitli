@@ -105,10 +105,10 @@ def test_the_agent_runs_a_plugin_app(tmp_path, monkeypatch):
     fake_path(monkeypatch, {"audacity": "/fake/audacity"})
     ran = []
 
-    class Done:
-        returncode, stdout, stderr = 0, "exported", ""
+    from flitli.hands import shell
 
-    monkeypatch.setattr(apps.subprocess, "run", lambda argv, **kw: ran.append(argv) or Done())
+    monkeypatch.setattr(shell, "run_argv", lambda argv, cwd, timeout_s, stopped=None, env=None:
+                        ran.append(argv) or (0, "exported", "", ""))
     res = apps.run("Aud", ["--export", "a.mp3"])
     assert res.code == 0 and ran == [["/fake/audacity", "--export", "a.mp3"]]
 

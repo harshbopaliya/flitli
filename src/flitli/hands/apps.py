@@ -348,7 +348,7 @@ def describe(found: dict[str, str]) -> str:
     return "\n".join(lines) or "- (none found)"
 
 
-def run(name: str, args: list[str], cwd: str | None = None, timeout_s: float = 300.0) -> ShellResult:
+def run(name: str, args: list[str], cwd: str | None = None, timeout_s: float = 300.0, stopped=None) -> ShellResult:
     line = f"app {name} " + " ".join(args)
     app = lookup(name)
     if app is None:
@@ -370,13 +370,16 @@ def run(name: str, args: list[str], cwd: str | None = None, timeout_s: float = 3
             subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return ShellResult(line, 0, f"Started {app.name}")
-        proc = subprocess.run(
-            argv, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=timeout_s, stdin=subprocess.DEVNULL,
-        )
-    except subprocess.TimeoutExpired:
-        return ShellResult(line, 124, f"[{app.name} stopped after {timeout_s:.0f} s]")
+        from .shell import run_argv
+
+        code, stdout, stderr, why = run_argv(argv, cwd, timeout_s, stopped)  # a stop ends it at once (#190)
     except OSError as exc:
         return ShellResult(line, 127, f"could not start {app.name}: {exc}")
-    out = proc.stdout + (("\n" + proc.stderr) if proc.stderr.strip() else "")
-    return ShellResult(line, proc.returncode, clip(out.strip() or "(no output)"))
+    if why == "timeout":
+        return ShellResult(line, 124, f"[{app.name} stopped after {timeout_s:.0f} s]")
+    out = stdout + (("\n" + stderr) if stderr.strip() else "")
+    if why == "stopped":
+        from .shell import STOPPED
+
+        return ShellResult(line, 130, clip((out.strip() + "\n" + STOPPED).strip()))
+    return ShellResult(line, code, clip(out.strip() or "(no output)"))
