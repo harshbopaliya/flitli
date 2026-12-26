@@ -512,7 +512,7 @@ class DoAgent:
                 stop = self._before_making(folder, is_folder=True)
                 if stop:
                     return stop
-            return shell.run(arg, cwd=self.cwd).text()
+            return shell.run(arg, cwd=self.cwd, stopped=self.hooks.stopped).text()  # a stop ends it at once (#190)
         if verb == "window":
             if self.hooks.window is None:
                 return "could not do that: the open windows can't be read here"
@@ -545,7 +545,7 @@ class DoAgent:
             args, dropped = self._unasked_folders(parts[1:])
             note = (f"(left out {', '.join(dropped)}: the user named no folder, so the app opened on its own)\n"
                     if dropped else "")
-            return note + apps.run(parts[0], args, cwd=self.cwd).text()
+            return note + apps.run(parts[0], args, cwd=self.cwd, stopped=self.hooks.stopped).text()
         if verb == "browser":
             args = split_args(arg)
             if (self.browser_profile or self.browser_cdp) and self._browser_approved is None:
