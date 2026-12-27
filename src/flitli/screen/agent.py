@@ -41,6 +41,7 @@ from .elements import Numbering, Perception
 from .guard import RiskGuard, combine
 from .redact import DEFAULT_PRIVATE_APPS, is_private_app, match_window_title, password_boxes, redact_shot
 from .screen_json import encode, encode_changes
+from .skills import LEARNABLE, NEEDS_TARGET, Step
 from .stream import front_note
 from .watch import changed
 
@@ -150,6 +151,8 @@ class Action:
     to_label: str = ""
     marks: list = field(default_factory=list)  # guide: a few drawings on controls, by number
     expect: str = ""  # words that show on screen once the step worked; checked before the next step runs
+    control_kind: str = ""  # the target control's kind and name, kept apart for learned skills
+    control_name: str = ""
 
 
 class ActionStream:
@@ -333,6 +336,7 @@ class ScreenAgent:
     controls_only: bool = False
     guide_only: bool = False
     typing_cps: int = 45
+    skills: object = None  # a skills.SkillBook: a goal done before runs again with no model call
 
     def _tally_screen_usage(self) -> None:
         """Add this turn's screen-model tokens to the task totals. The adapters
@@ -456,6 +460,11 @@ class ScreenAgent:
         self._told = 0  # how many of done_steps the model has been told about
         self.planned_steps: list[str] = []
         self._front_mon: int | None = None  # the monitor the front window was on last turn
+        self._recipe: list[Step] | None = []  # this goal's steps, kept as a skill if it ends well
+        if self.skills is not None and not (self.dry_run or self.guide_only):
+            end = await self._replay(goal)
+            if end:
+                return end
         while self.steps < self.max_steps:
             if self.hooks.stopped():
                 return "stopped by the user"
@@ -538,6 +547,7 @@ class ScreenAgent:
                             if act.action == "done":
                                 if self.dry_run:
                                     return self._finish_dry_run(act.summary or "done")
+                                self._learn(goal, act.summary or "done", snap)
                                 return act.summary or "done"
                             if act.action == "fail":
                                 if self.dry_run:
@@ -801,6 +811,7 @@ class ScreenAgent:
             act.sx, act.sy = el.centre
             act.target_box = el.box
             act.control_label = f"{el.kind} {el.name}".strip()
+            act.control_kind, act.control_name = el.kind, el.name
             act.why = act.why or f"#{act.target} {el.name}"
         elif act.x is not None:
             act.sx, act.sy = shot.to_screen(act.x, act.y)
@@ -934,11 +945,95 @@ class ScreenAgent:
         missed = await asyncio.to_thread(self._expect_missed, act) if act.expect else False
         if missed:
             note += f' (expected "{act.expect}" to show, but it is not on screen)'
+        self._record(act, verdict.decision, note)
         self.done_steps.append(_describe(act) + note)
         self.steps += 1
         if note and verdict.decision == "ask":
             return "The confirmed screen action was sent, but its outcome could not be verified. Check the screen before continuing."
         return EXPECT_MISSED if missed else ""
+
+    def _record(self, act: Action, decision: str, note: str) -> None:
+        """Add a step that ran to this goal's would-be skill, or give up learning
+        it: a step by pixels, a drag, a risky step or one that changed nothing."""
+        if getattr(self, "_recipe", None) is None:
+            return
+        named = act.target is not None and bool(act.control_name)
+        if (act.action not in LEARNABLE or decision == "ask" or act.risky or note
+                or (act.action in NEEDS_TARGET and not named) or (act.action not in NEEDS_TARGET and act.target is not None and not named)):
+            self._recipe = None
+            return
+        self._recipe.append(Step(act.action, act.control_kind if named else "", act.control_name if named else "",
+                                 act.text, act.keys, act.amount, act.expect))
+
+    def _learn(self, goal: str, summary: str, snap) -> None:
+        recipe = getattr(self, "_recipe", None)
+        if self.skills is None or not recipe or snap is None:
+            return
+        try:
+            self.skills.learn(goal, app_name(snap.title), recipe, summary, end_title=snap.title)
+        except Exception:
+            pass  # never let a skill file stop a finished task
+
+    async def _replay(self, goal: str) -> str:
+        """Run a learned skill for this goal with no model call. Returns the
+        summary when it all worked, a reason to stop (the user said no, or
+        stopped), or "" to let the model go on from where the replay stopped."""
+        snap, _ = self._read()
+        if snap is None:
+            return ""
+        app = app_name(snap.title)
+        try:
+            skill = self.skills.find(goal, app)
+        except Exception:
+            return ""
+        if skill is None:
+            return ""
+        self.hooks.log(f"repeating what worked last time: {len(skill.steps)} steps, no model call")
+        for i, step in enumerate(skill.steps, 1):
+            if self.hooks.stopped():
+                return "stopped by the user"
+            if i > 1:
+                snap, _ = self._read()
+                if snap is None:
+                    return self._replay_stop(goal, app, "the window's controls could not be read")
+            act = Action(step.action, why=f"as last time: {step.name or step.keys or step.text[:30] or step.action}",
+                         text=step.text, keys=step.keys, amount=step.amount, expect=step.expect)
+            if step.kind:
+                want = (step.kind, step.name.casefold())
+                el = next((e for e in snap.items if (e.kind, e.name.casefold()) == want), None)
+                if el is None:
+                    return self._replay_stop(goal, app, f'step {i} found no {step.kind} "{step.name}"')
+                act.target = el.id
+                problem = self._resolve(act, None, snap)
+                if problem:
+                    return self._replay_stop(goal, app, problem)
+            end = await self._step(act, None, snap)
+            if end in (EXPECT_MISSED, STALE_TARGET, MOUSE_PAUSE):
+                return self._replay_stop(goal, app, f"step {i} did not go as last time")
+            if end:
+                return end  # stopped, blocked or the person said no: the task ends as it would have
+            if self.done_steps and self.done_steps[-1].endswith("(the screen did not change)"):
+                return self._replay_stop(goal, app, f"step {i} changed nothing")
+        snap, _ = self._read()
+        if skill.end_title and snap is not None and app_name(snap.title) != app_name(skill.end_title):
+            return self._replay_stop(goal, app, "it ended in a different app than last time")
+        try:
+            self.skills.worked(goal, app)
+        except Exception:
+            pass  # the steps ran; a skill file that can't be written changes nothing for the person
+        return skill.summary or "done"
+
+    def _replay_stop(self, goal: str, app: str, why: str) -> str:
+        """A learned skill went differently: count it against the skill and let the model take over."""
+        try:
+            self.skills.failed(goal, app)
+        except Exception:
+            pass
+        self.hooks.log(f"a saved way stopped ({why}); asking the model")
+        self.done_steps.append(f"(the steps above repeat what worked last time, but {why}; "
+                               "look at the screen and finish the goal)")
+        self._convo = None
+        return ""
 
     def _expect_missed(self, act: Action) -> bool:
         """True when the controls read after the step don't hold the words the
