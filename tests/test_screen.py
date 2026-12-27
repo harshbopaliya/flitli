@@ -878,3 +878,53 @@ def test_redact_image_keeps_the_format():
         assert count == 1 and image_format(out) == fmt
         with Image.open(io.BytesIO(out)) as back:
             assert max(back.getpixel((20, 20))) < 12
+
+
+# ------------------------------------------------------------ expected results: plan a screen, check each step locally
+def _press_changes(reader, after):
+    class Control(FakeControl):
+        def press(self, keys):
+            super().press(keys)
+            reader.snap = after
+    return Control()
+
+
+def test_a_step_whose_expected_words_show_lets_the_batch_go_on():
+    editor = Snapshot("notes - Notepad", pick([raw("Edit", "Text editor", (10, 40, 800, 400))]))
+    save_as = Snapshot("Save As", pick([raw("Edit", "File name", (10, 40, 300, 30)), raw("Button", "Save", (320, 40, 80, 30))]))
+    reader = FakeReader(editor)
+    c = _press_changes(reader, save_as)
+    a, model, _, _ = agent([
+        {"actions": [{"action": "key", "keys": "ctrl+s", "expect": "Save As", "why": "save"},
+                     {"action": "type", "text": "notes", "why": "name it"}]},
+        {"action": "done", "summary": "saved"},
+    ], c)
+    a.reader_factory = lambda: reader
+    assert a.run("save it") == "saved"
+    assert ("key", "ctrl+s") in c.calls and ("type", "notes") in c.calls  # both steps ran from one answer
+    assert len(model.seen) == 2
+
+
+def test_a_missing_expected_result_skips_the_rest_and_shows_the_screen():
+    editor = Snapshot("notes - Notepad", pick([raw("Edit", "Text editor", (10, 40, 800, 400))]))
+    popup = Snapshot("notes - Notepad", pick([raw("Text", "You don't have permission to save here", (10, 40, 300, 30)),
+                                               raw("Button", "OK", (320, 40, 80, 30))]))
+    reader = FakeReader(editor)
+    c = _press_changes(reader, popup)
+    a, model, _, _ = agent([
+        {"actions": [{"action": "key", "keys": "ctrl+s", "expect": "Save As", "why": "save"},
+                     {"action": "type", "text": "notes", "target": 1, "why": "name it"},
+                     {"action": "key", "keys": "enter", "why": "confirm"}]},
+        {"action": "fail", "summary": "no permission"},
+    ], c)
+    a.reader_factory = lambda: reader
+    assert "no permission" in a.run("save it")
+    assert c.calls == [("key", "ctrl+s")]  # the typing and enter never ran
+    second = model.seen[1][-1].content
+    assert 'expected "Save As" to show' in second and "permission" in second
+
+
+def test_expect_is_read_from_the_step():
+    act = parse_action('{"action": "key", "keys": "ctrl+s", "expect": "  Save As  ", "why": "save"}')
+    assert act.expect == "Save As"
+    assert parse_action('{"action": "key", "keys": "enter"}').expect == ""
