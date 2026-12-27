@@ -6,7 +6,7 @@ import contextlib
 import json
 from typing import AsyncIterator
 
-from .base import HTTPModel, Message, ModelError, b64, image_mime
+from .base import HTTPModel, Message, ModelError, b64, image_mime, split_system
 
 API_VERSION = "2023-06-01"
 # Prompt caching (issue #39): mark the stable start of the prompt so the next
@@ -73,7 +73,10 @@ class Anthropic(HTTPModel):
         size = len(system) + sum(len(json.dumps(t["content"])) for t in turns[:-1])
         if self.prompt_cache and size >= CACHE_MIN_CHARS:
             if system:
-                body["system"] = [{"type": "text", "text": system, "cache_control": CACHE}]
+                fixed, rest = split_system(system)  # only the fixed start is the same next task
+                body["system"] = [{"type": "text", "text": fixed, "cache_control": CACHE}]
+                if rest:
+                    body["system"].append({"type": "text", "text": rest})
             if len(turns) >= 3:  # the history before the newest turn stays the same next call
                 stable = turns[-2]
                 stable["content"] = [dict(b) for b in _blocks(stable["content"])]

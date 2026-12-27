@@ -105,7 +105,10 @@ def test_clicks_are_scaled_to_the_screen_and_shown_first():
     assert control.calls == [("click", 210, 100, "left", 1), ("type", "मैं फ्लितली हूँ"), ("key", "ctrl+s")]
     first = model.seen[0]
     assert first[1].images == [b"\x89PNG fake"]  # the model saw the screenshot
-    assert "Hindi" in first[0].content and "Never do these" in first[0].content
+    assert "Never do these" in first[0].content
+    # the goal and language ride in the first user turn, so the system prompt is the same for every task
+    assert "Hindi" in first[1].content and "Notepad में लिखो" in first[1].content
+    assert "Notepad में लिखो" not in first[0].content and "Hindi" not in first[0].content
 
 
 def test_risky_step_waits_for_yes():
