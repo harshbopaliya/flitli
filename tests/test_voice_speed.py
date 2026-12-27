@@ -32,13 +32,13 @@ def quiet(seconds: float) -> bytes:
 # ------------------------------------------------------------ mic
 def test_silence_wait_is_configurable(monkeypatch):
     monkeypatch.delenv("FLITLI_SILENCE_MS", raising=False)
-    assert mic.silence_s() == 1.0
+    assert mic.silence_s() == 0.75  # #197: was 1.0
     monkeypatch.setenv("FLITLI_SILENCE_MS", "700")
     assert mic.silence_s() == 0.7
     monkeypatch.setenv("FLITLI_SILENCE_MS", "50")  # too short cuts people off
     assert mic.silence_s() == 0.3
     monkeypatch.setenv("FLITLI_SILENCE_MS", "soon")
-    assert mic.silence_s() == 1.0
+    assert mic.silence_s() == 0.75
 
 
 def test_vad_reports_start_and_one_early_look_per_pause():

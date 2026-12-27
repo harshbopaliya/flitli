@@ -17,25 +17,41 @@ from .vad import SpeechGate, analyse
 
 MAX_SECONDS = 29.5  # Sarvam's limit per request is 30 s
 muted = threading.Event()  # live input gate, independent of speech playback
-SILENCE_MS = 1000  # a pause this long ends the task (was 1.3 s); FLITLI_SILENCE_MS changes it
+SILENCE_MS = 750  # a pause this long ends what you said (was 1000, before that 1.3 s); pause_ms or FLITLI_SILENCE_MS changes it
+FAST_PAUSE_MS = 700  # with speed "fast"; 500 ms cut people off between two words
 EARLY_S = 0.35  # a pause this long sends the audio so far to hooks.pause
 EARLY_MAX = 3  # most early looks per recording (each one may cost a speech-to-text call)
 
 
-def silence_s() -> float:
-    """Seconds of quiet after speech that end a recording. FLITLI_SILENCE_MS,
-    kept between 300 ms (cuts people off) and 5000 ms."""
+def _ms(value) -> int | None:
+    """A pause in ms from a setting, or None when it is not set or not a number."""
     try:
-        ms = int(os.environ.get("FLITLI_SILENCE_MS", "") or SILENCE_MS)
-    except ValueError:
-        ms = SILENCE_MS
-    return min(5000, max(300, ms)) / 1000
+        ms = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return ms if ms > 0 else None
+
+
+def _pause_ms(cfg=None) -> int:
+    """How long a pause ends what the person said, in ms: FLITLI_SILENCE_MS,
+    then the pause_ms setting (config.toml, FLITLI_PAUSE_MS or --pause-ms),
+    then the default for the speed setting. Kept between 300 ms (cuts people
+    off) and 5000 ms."""
+    ms = _ms(os.environ.get("FLITLI_SILENCE_MS")) or _ms(getattr(cfg, "pause_ms", None))
+    if ms is None:
+        ms = FAST_PAUSE_MS if getattr(cfg, "speed", "") == "fast" else SILENCE_MS
+    return min(5000, max(300, ms))
+
+
+def silence_s(cfg=None) -> float:
+    """Seconds of quiet after speech that end a recording (see _pause_ms)."""
+    return _pause_ms(cfg) / 1000
 
 
 def turn_silence(cfg):
-    if os.getenv("FLITLI_SILENCE_MS") or not getattr(cfg, "stream_input", False):
-        return silence_s()
-    return 0.7 if cfg.speed == "fast" else 0.75  # 0.5 s cut people off between two words
+    """The pause that ends a turn in flitli live: the same setting, with or
+    without --stream-input."""
+    return silence_s(cfg)
 
 
 def level(raw: bytes) -> float:
