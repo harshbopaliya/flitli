@@ -11,7 +11,7 @@ import hashlib
 import re
 from typing import AsyncIterator
 
-from .base import HTTPModel, Message, ModelError, Usage, b64, image_mime, origin
+from .base import HTTPModel, Message, ModelError, Usage, b64, image_mime, origin, split_system
 
 # What a server refused in a request (#80), so the next calls send what it takes:
 # (vendor, base_url, model) -> {"tokens": "max_tokens" | "max_completion_tokens", "temperature": False}
@@ -165,7 +165,7 @@ class OpenAIChat(HTTPModel):
         if self.prompt_cache and self.vendor == "openai" and self.base_url.startswith("https://api.openai.com/"):
             # OpenAI caches a repeated prompt start by itself (system prompt first,
             # byte-identical); the key sends calls with the same start to the same cache.
-            system = "".join(m.content for m in messages if m.role == "system")
+            system = split_system("".join(m.content for m in messages if m.role == "system"))[0]
             if system:
                 body["prompt_cache_key"] = "flitli-" + hashlib.sha256(system.encode("utf-8")).hexdigest()[:16]
         steps = self.reasoning_steps()

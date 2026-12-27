@@ -38,6 +38,18 @@ def image_mime(data: bytes) -> str:
     return "image/png"
 
 
+# A system prompt may hold this line between its fixed start and what changes
+# from task to task. Providers reuse a repeated prompt start from cache, so the
+# part before it is sent (and cached) on its own.
+CONTEXT_MARK = "\n\n# This task\n"
+
+
+def split_system(system: str) -> tuple[str, str]:
+    """(fixed start, the rest from CONTEXT_MARK on); the rest is "" when there is no mark."""
+    i = system.find(CONTEXT_MARK)
+    return (system, "") if i < 0 else (system[:i], system[i:])
+
+
 def b64(data: bytes) -> str:
     import base64
 

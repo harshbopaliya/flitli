@@ -153,6 +153,17 @@ def test_openai_system_first_and_cache_key(monkeypatch):
     assert body["reasoning_effort"] == "none"  # thinking off by default
 
 
+def test_openai_cache_key_ignores_the_task_part_of_the_prompt(monkeypatch):
+    from flitli.llm.base import CONTEXT_MARK
+
+    one, _ = openai_call("openai:gpt-6.1-terra", [Message("system", LONG + CONTEXT_MARK + "Working folder: C:/a"),
+                                                  Message("user", "a")], monkeypatch)
+    two, _ = openai_call("openai:gpt-6.1-terra", [Message("system", LONG + CONTEXT_MARK + "Working folder: C:/b"),
+                                                  Message("user", "b")], monkeypatch)
+    assert one["prompt_cache_key"] == two["prompt_cache_key"]  # same fixed start, same cache
+    assert one["messages"][0]["content"].startswith(LONG)  # the whole prompt is still sent, fixed part first
+
+
 def test_other_chat_completions_servers_get_no_cache_key(monkeypatch):
     body, _ = openai_call("mistral:mistral-large-latest", SHORT, monkeypatch)
     assert "prompt_cache_key" not in body
