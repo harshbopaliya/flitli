@@ -1673,7 +1673,7 @@ class Live:
         from .voice.barge import MAX_SECONDS, BargeIn, Echo
 
         echo, until = Echo(), threading.Event()
-        cut = BargeIn(echo=echo, stop=hush, floor_db=self._floor, silence_s=mic.silence_s())
+        cut = BargeIn(echo=echo, stop=hush, floor_db=self._floor, silence_s=mic.silence_s(self.cfg))
         overhear = self.overhear
         ear = threading.Thread(target=self._quietly, args=(lambda: overhear(cut, until),), daemon=True)
         ear.start()
@@ -1885,7 +1885,7 @@ class Live:
         from .voice.barge import MAX_SECONDS, BargeIn, Echo
 
         echo, until = Echo(), threading.Event()
-        cut = BargeIn(echo=echo, stop=hush, floor_db=self._floor, silence_s=mic.silence_s())
+        cut = BargeIn(echo=echo, stop=hush, floor_db=self._floor, silence_s=mic.silence_s(self.cfg))
         overhear = self.overhear
         ear = threading.Thread(target=self._quietly, args=(lambda: overhear(cut, until),), daemon=True)
         ear.start()
