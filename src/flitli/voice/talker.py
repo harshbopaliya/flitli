@@ -458,6 +458,8 @@ class SarvamTalker:
     guess_quiet = 0.2  # and the microphone quiet for this long: before, the sentence is not over
     voice_config = None  # set (the Config) when replies are spoken: their audio is made early
 
+    on_command = None  # set (a function of the text): told of the live text once the person is quiet, before the final one
+
     def __init__(self, model, stt, language: str = "", on_partial=None) -> None:
         self.model, self.stt, self.language = model, stt, language
         self.on_partial = on_partial or (lambda text: None)
@@ -713,6 +715,11 @@ class SarvamTalker:
         def partial(text: str) -> None:
             nonlocal timer, last
             self.on_partial(text)
+            if self.on_command is not None and listening.heard and listening.quiet_s >= self.guess_quiet and not self._held[0]:
+                try:
+                    self.on_command(text)
+                except Exception:  # only a head start: the final transcript still does it
+                    pass
             if not self.speculate or guess is not None or _same_words(text) == last:
                 return
             last = _same_words(text)
