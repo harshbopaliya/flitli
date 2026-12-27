@@ -164,6 +164,9 @@ class OpenAISTT:
         iso = languages.normalize(self.language)
         if iso:
             form["language"] = iso
+        terms = keyterms()
+        if terms:  # the same words as Sarvam's keyterms, as the prompt these services take for spelling (#203)
+            form["prompt"] = ", ".join(terms) + "."
         client = self.client or httpx.AsyncClient(headers={"user-agent": USER_AGENT}, trust_env=not local)
         try:
             resp = await client.post(
