@@ -46,6 +46,10 @@ FAILED = re.compile(r"^(?:exit -?[1-9]\d*$|error: |nothing was written|could not
 # an action that only looks something up: what it found is the answer, so nothing is reported before it is read
 LOOKUP = re.compile(r"""^(?:tree|find|window\s+["']?read|browser\s+(?:snapshot|get)"""
                     r"""|run\s+["'(]*(?:get-(?:child|content|item|process|volume|date)|dir|ls|cat|type|gci)\b)""", re.I)
+# what a screen step returns when it did not plainly finish: a done after it in the same reply waits (#207)
+GUI_UNSURE = re.compile(r"(?:could not|can't|cannot|blocked by safety guard|the user (?:said no|moved the mouse|started talking)"
+                        r"|outcome could not be verified|Desktop control stopped|No screenshot available|Guidance"
+                        r"|stopped by the user|^Stopped|the screen agent stopped|stopped after \d+ screen steps)", re.I | re.M)
 MAX_TURNS = 15
 MAX_ACTIONS_PER_TURN = 8
 # Room for a whole program in one reply (a small game is ~3,000 tokens).
@@ -431,6 +435,8 @@ Rules:
   is not behind. When several could be meant (two Excel windows), go by the title or the side they said, else
   take the front one and name it in done. Bring a window to the front before excel or gui works in it.
 - Prefer run and app over browser, and browser over gui. Never use gui for files, folders, documents or settings.
+- When a gui step is the last thing the task needs, write done after it in the same reply: it is said only when
+  the screen step finished, so you need not wait a turn to see its result.
 - Write files with write, in the folder the user named; if none, new folders and documents go in the folder for
   new things given under "This task".
 - Before you create a folder or a document, say its name and where it goes in one short line
@@ -956,6 +962,11 @@ class DoAgent:
                 if action.verb == "done" and any(FAILED.search(r) for r in results):
                     results.append(f"[{i}] done was not said: an action before it in this reply did not work. "
                                    "Put it right, or write cannot with the reason.")
+                    break
+                if action.verb == "done" and any(GUI_UNSURE.search(r.split("\n", 1)[-1]) for r in results
+                                                 if r.split("] ", 1)[-1].startswith("gui")):
+                    results.append(f"[{i}] done was not said: the screen step above did not plainly finish. Read what "
+                                   "it says, then write done or cannot.")
                     break
                 if action.verb == "done" and any(PRINTED in r for r in results):
                     results.append(f"[{i}] done was not said yet: the user should hear what it printed. Write done again "
