@@ -109,3 +109,31 @@ def test_other_errors_still_fail(terms):
     s = SarvamSTT("k", "https://api.sarvam.ai", client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     with pytest.raises(stt.STTError):
         asyncio.run(s.transcribe(_pcm()))
+
+
+def test_openai_style_services_get_them_as_the_prompt(terms):
+    seen = {}
+
+    def handler(req):
+        seen.update(_form(req.content))
+        return httpx.Response(200, json={"text": "open VS Code", "language": "en"})
+
+    s = stt.OpenAISTT("groq", "whisper-large-v3", "k", "https://api.groq.com/openai/v1",
+                      client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    assert asyncio.run(s.transcribe(_pcm())).text == "open VS Code"
+    assert seen["prompt"] == "Bopaliya, Morbi, VS Code, Google Chrome."
+
+
+def test_no_prompt_when_there_are_no_words(monkeypatch, tmp_path):
+    monkeypatch.setattr(names, "WORDS_FILE", tmp_path / "none.txt")
+    monkeypatch.setattr(open_app, "_index", None)
+    seen = {}
+
+    def handler(req):
+        seen.update(_form(req.content))
+        return httpx.Response(200, json={"text": "hi"})
+
+    s = stt.OpenAISTT("openai", "gpt-4o-transcribe", "k", "https://api.openai.com/v1",
+                      client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    asyncio.run(s.transcribe(_pcm()))
+    assert "prompt" not in seen
