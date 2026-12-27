@@ -61,6 +61,7 @@ class Checkpoint:
     steps: list[str] = field(default_factory=list)
     turn: int = 0  # the last turn whose results are saved
     started: str = ""  # a step that started and has not finished
+    ran: list[str] = field(default_factory=list)  # steps finished in the current, not-yet-saved turn (#82)
     saved_at: float = 0.0
 
     @property
@@ -78,14 +79,15 @@ class Checkpoint:
         data = json.loads(path.read_text(encoding="utf-8"))
         return cls(path, data.get("task", ""), [Message(m["role"], m["content"]) for m in data.get("messages", [])],
                    list(data.get("steps", [])), int(data.get("turn", 0)), data.get("started", ""),
-                   float(data.get("saved_at", 0.0)))
+                   list(data.get("ran", [])), float(data.get("saved_at", 0.0)))
 
     @property
     def resumable(self) -> bool:
         return bool(self.messages)
 
     def save(self, task: str, messages: list[Message], steps: list[str], turn: int) -> None:
-        self.task, self.messages, self.steps, self.turn = task, list(messages), list(steps), turn
+        # the turn is committed into messages, so its streamed steps are no longer pending
+        self.task, self.messages, self.steps, self.turn, self.ran = task, list(messages), list(steps), turn, []
         self._write()
 
     def start(self, step: str) -> None:
@@ -94,6 +96,7 @@ class Checkpoint:
 
     def finish(self, step: str) -> None:
         self.started = ""
+        self.ran.append(step)  # a streamed step that completed before the turn was saved (#82)
         self._write()
 
     def _write(self) -> None:
@@ -106,6 +109,7 @@ class Checkpoint:
             "steps": [_scrub(s) for s in self.steps],
             "turn": self.turn,
             "started": _scrub(self.started),
+            "ran": [_scrub(s) for s in self.ran],
             "saved_at": self.saved_at,
         }
         self.path.parent.mkdir(parents=True, exist_ok=True)

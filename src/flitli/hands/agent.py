@@ -144,6 +144,95 @@ def parse(text: str) -> list[Action]:
     return actions
 
 
+class StreamParser:
+    """parse() fed a reply chunk by chunk, so the agent can run each action the
+    moment its line (or its whole block) has arrived instead of waiting for the
+    end of the answer (#82). feed(chunk) returns the actions completed since the
+    last call; a block waits for its closing line and a line waits for its
+    newline. finish() flushes anything left when the stream ends, marking an
+    unterminated block cut_off as parse() does. The actions it yields, start to
+    end, are exactly parse() of the whole text."""
+
+    def __init__(self) -> None:
+        self._buf = ""
+        self._block: dict | None = None
+
+    @staticmethod
+    def _clean(raw_line: str) -> str:
+        return raw_line.strip().lstrip("-*0123456789.) ").strip("`").strip()
+
+    def feed(self, chunk: str) -> list[Action]:
+        self._buf += chunk
+        out: list[Action] = []
+        while True:
+            nl = self._buf.find("\n")
+            if nl == -1:
+                break  # only a partial line left; wait for its newline
+            raw_line, self._buf = self._buf[:nl], self._buf[nl + 1:]
+            self._consume(raw_line, out)
+        return out
+
+    def finish(self) -> list[Action]:
+        out: list[Action] = []
+        if self._buf:  # a final line that never got a newline
+            leftover, self._buf = self._buf, ""
+            self._consume(leftover, out)
+        if self._block is not None:  # a block whose closing line never came
+            out.append(self._emit_block(closed=False))
+            self._block = None
+        return out
+
+    def _consume(self, raw_line: str, out: list[Action]) -> None:
+        if self._block is not None:
+            b = self._block
+            if b["kind"] == "heredoc":
+                if raw_line.strip() == b["end"]:
+                    out.append(self._emit_block(closed=True))
+                    self._block = None
+                else:
+                    b["body"].append(raw_line)
+            else:  # a PowerShell here-string
+                b["body"].append(raw_line)
+                if raw_line.lstrip().startswith(b["close"]):
+                    out.append(self._emit_block(closed=True))
+                    self._block = None
+            return
+        line = self._clean(raw_line)
+        if not line:
+            return
+        verb, _, rest = line.partition(" ")
+        verb = verb.lower().rstrip(":")
+        if verb not in VERBS:
+            return
+        rest = rest.strip()
+        if rest.startswith(":"):
+            rest = rest[1:].strip()
+        heredoc = HEREDOC.search(rest) if verb in ("run", "write", "excel", "draw") else None
+        if heredoc:
+            self._block = {"kind": "heredoc", "verb": verb, "line": line,
+                           "head": unquote(rest[:heredoc.start()]),
+                           "end": heredoc.group(2), "body": []}
+            return
+        if verb == "run" and re.search(r"@['\"]\s*$", rest):
+            self._block = {"kind": "herestring", "verb": verb, "line": line,
+                           "close": rest.rstrip()[-1] + "@", "body": [rest]}
+            return
+        arg = rest if verb in ("app", "browser") else unquote(rest)
+        out.append(Action(verb, arg, line))
+
+    def _emit_block(self, closed: bool) -> Action:
+        b = self._block
+        assert b is not None
+        if b["kind"] == "herestring":
+            return Action(b["verb"], unquote("\n".join(b["body"])),
+                          f'{b["line"]}  ({len(b["body"]) - 1} lines)')
+        block = "\n".join(b["body"])
+        raw = f'{b["line"]}  ({len(b["body"])} lines)'
+        if b["verb"] in ("write", "excel", "draw"):
+            return Action(b["verb"], b["head"], raw, block + "\n", cut_off=not closed)
+        return Action(b["verb"], block, raw, cut_off=not closed)
+
+
 def _norm(path: Path) -> str:
     """A path to compare by: resolved, and in one case on Windows."""
     try:
@@ -523,6 +612,7 @@ class DoAgent:
         self._spoke = self._acted = self._looked = self._unsaid = False
         self._nudged = self._pushed = False  # told to write actions; told that nothing was done yet
         self._respoken = False  # asked once to write the last line in the person's language
+        self._already_ran: list[str] = []  # on resume, streamed steps that finished before the drop (#82)
         # what the task has done so far, kept when it is stopped or fails, for its report
         self.outcome = Outcome()
 
@@ -530,6 +620,8 @@ class DoAgent:
         """Run one action. Returns its result text for the model, or None for
         done (the loop ends)."""
         verb, arg = action.verb, action.arg
+        if action.cut_off:  # a block whose closing line never came: never run a half-written one (#82)
+            return "this block had no end line (your reply may have been cut off), so nothing ran. Send it again, shorter if needed."
         if verb == "run":
             why = shell.needs_confirmation(arg)
             if why and not self.hooks.confirm(f"This command {why}:\n  {arg}\nRun it?"):
@@ -545,8 +637,6 @@ class DoAgent:
             if self.hooks.window is None:
                 return "could not do that: the open windows can't be read here"
             return self.hooks.window(arg)
-        if action.cut_off:
-            return "this block had no end line (your reply may have been cut off), so nothing ran. Send it again, shorter if needed."
         if verb == "write":
             return self.write(arg, action.body or "")
         if verb == "draw":
@@ -819,6 +909,86 @@ class DoAgent:
         except Exception:
             pass
 
+    def _step(self, action: Action, i: int, actions: list[Action], results: list[str],
+              out: Outcome, cp, total: int) -> tuple[str, Action | None]:
+        """Run one action and record its result. `total` is how many actions
+        the reply holds, for the step count. Returns a control signal: 'stop'
+        (the user stopped or paused out), 'break' (a correction or a guard held
+        the turn), 'done' (done or cannot: the caller ends the task, with the
+        action), or 'go'. Shared by the streaming and the batch paths so both
+        apply the same guards and hold-backs."""
+        if self.hooks.stopped():
+            return ("stop", None)
+        if self.hooks.stopped() or not self.hooks.gate():  # Pause waits here; Stop ends here
+            return ("stop", None)
+        said = self.hooks.interject()  # include corrections typed during a pause
+        if self.hooks.stopped():
+            return ("stop", None)
+        if said:
+            self.task += "\n" + said
+            results.append(f"[{i}] and the actions after it did not run. " + said_note(said))
+            return ("break", None)
+        if self._already_ran:  # resuming after a drop: skip the streamed steps that already ran (#82)
+            if action.raw == self._already_ran[0]:
+                self._already_ran.pop(0)
+                out.steps.append(action.raw)
+                results.append(f"[{i}] {action.raw}\n(already ran before the connection dropped; not run again)")
+                return ("go", None)
+            self._already_ran = []  # the reply diverged from before; run the rest normally
+        self.hooks.progress(len(out.steps) + 1, len(out.steps) + total - i + 1)
+        self.hooks.log(action.raw)
+        out.steps.append(action.raw)
+        if self.journal is not None:
+            self.journal.ready()  # the folders are listed before anything changes
+        if cp is not None and action.verb != "done":
+            cp.start(action.raw)
+        if not self._acted and not self._pushed and (action.verb == "cannot" or action.verb == "done" and (self._nudged or self.announced is not None)):
+            self._pushed = True  # giving up, or "done", with nothing tried: once more
+            results.append(f"[{i}] {action.raw}\nNothing was done yet. You can act on this computer: use the "
+                           "actions above now. Only if the task was just a question, write done again with "
+                           "the answer. Write cannot only after trying.")
+            return ("break", None)
+        if action.verb == "done" and any(FAILED.search(r) for r in results):
+            results.append(f"[{i}] done was not said: an action before it in this reply did not work. "
+                           "Put it right, or write cannot with the reason.")
+            return ("break", None)
+        if action.verb == "done" and any(GUI_UNSURE.search(r.split("\n", 1)[-1]) for r in results
+                                         if r.split("] ", 1)[-1].startswith("gui")):
+            results.append(f"[{i}] done was not said: the screen step above did not plainly finish. Read what "
+                           "it says, then write done or cannot.")
+            return ("break", None)
+        if action.verb == "done" and any(PRINTED in r for r in results):
+            results.append(f"[{i}] done was not said yet: the user should hear what it printed. Write done again "
+                           "with the answer in it.")
+            return ("break", None)
+        if action.verb in ("done", "cannot") and any(LOOKUP.match(a.raw.strip()) for a in actions[:i - 1]):
+            results.append(f"[{i}] {action.verb} was not said yet: you wrote it before you saw what the lookup "
+                           "above found. Now answer from it.")
+            return ("break", None)
+        if action.verb in ("done", "cannot") and not self._respoken and self._other_script(action.arg):
+            self._respoken = True  # it copied the language of an earlier task's result
+            results.append(f"[{i}] this was not said: it is not in the user's language. Write {action.verb} again "
+                           f"with the same facts, all of it in {languages.name(self.hooks.language() or self.language)}.")
+            return ("break", None)
+        self._unsaid = action.verb == "say" and self._extra_line(actions[i:])
+        acted = time.perf_counter()
+        try:
+            result = self.execute(action)
+        finally:
+            took = (time.perf_counter() - acted) * 1000
+            out.act_ms += took
+            if action.verb == "gui":
+                out.screen_ms += took
+        self._acted = self._acted or action.verb not in ("say", "done", "cannot")
+        self._looked = self._looked or action.verb == "camera"
+        if cp is not None and action.verb != "done":
+            cp.finish(action.raw)
+        if result is None:
+            return ("done", action)
+        results.append(f"[{i}] {action.raw}\n{result}")
+        self.hooks.note(f"{action.raw} -> {result.strip().splitlines()[0][:120] if result.strip() else 'done'}")
+        return ("go", None)
+
     async def _run(self, task: str) -> Outcome:
         from .checkpoint import resumed_note
 
@@ -827,6 +997,7 @@ class DoAgent:
         first = 1
         if cp is not None and cp.resumable:  # "continue": the saved task, from its next turn
             task, messages, out.steps, first = cp.task, list(cp.messages), list(cp.steps), cp.turn + 1
+            self._already_ran = list(cp.ran)  # streamed steps that finished before the drop: don't run them again (#82)
             again = bool(cp.started) and self.hooks.confirm(
                 f"Before the connection dropped, this step had started and may not have finished:\n  {cp.started}\n"
                 "Run it again if it is still needed?")
@@ -884,10 +1055,33 @@ class DoAgent:
                 messages[-1] = Message(last.role, last.content + "\n\nThe user now speaks "
                                        f"{languages.name(now)}: write every say, ask and done text in it from now on.",
                                        images=last.images)
+            actions: list[Action] = []
+            results: list[str] = []
+            term: dict = {"ctrl": "", "action": None}  # the first terminal signal a step returned
+            streaming = self.announced is None  # one lane: act while the model still writes (#82)
+            sp = StreamParser() if streaming else None
+
+            def emit(new: list[Action]) -> None:
+                # Add the whole batch before running any of it, so a reply that
+                # arrives in one piece still shows the right "step N of total",
+                # and keep at most MAX_ACTIONS_PER_TURN like parse(reply)[:MAX].
+                base = len(actions)
+                take = new[:MAX_ACTIONS_PER_TURN - base] if base < MAX_ACTIONS_PER_TURN else []
+                actions.extend(take)
+                total = len(parse(reply)[:MAX_ACTIONS_PER_TURN])  # the reply's full step count so far
+                for k, action in enumerate(take):
+                    if term["ctrl"]:
+                        break  # the turn is already ending
+                    ctrl, act = self._step(action, base + k + 1, actions, results, out, cp, total)
+                    if ctrl != "go":
+                        term["ctrl"], term["action"] = ctrl, act
+
             asked = time.perf_counter()
             try:
                 async for chunk in self.provider.stream(compact(messages), max_tokens=MAX_REPLY_TOKENS):
                     reply += chunk
+                    if streaming:
+                        emit(sp.feed(chunk))  # run each action the moment its line is in
             finally:  # a call cut short by a stop or a failure still took time and tokens
                 took = (time.perf_counter() - asked) * 1000
                 out.model_ms += took
@@ -910,11 +1104,14 @@ class DoAgent:
                     else:
                         total_cost += turn_cost
                     out.model_cost_inr = total_cost if cost_known else None
+            if streaming:
+                emit(sp.finish())  # a block the reply left open, flushed as cut_off
             for m in messages:  # a webcam frame is sent once, then dropped (#129)
                 m.images = []
-            actions = parse(reply)[:MAX_ACTIONS_PER_TURN]
+            if not streaming:
+                actions = parse(reply)[:MAX_ACTIONS_PER_TURN]
             messages.append(Message("assistant", reply))
-            signature = tuple(a.raw for a in actions)
+            signature = tuple(a.raw for a in actions[:MAX_ACTIONS_PER_TURN])
             recent = (recent + [signature])[-REPEAT_LIMIT:]
             if actions and len(recent) == REPEAT_LIMIT and len(set(recent)) == 1:
                 out.summary = "Stopped: the same steps kept repeating without progress."
@@ -927,83 +1124,25 @@ class DoAgent:
                 if cp is not None:
                     cp.save(task, messages, out.steps, turn)
                 continue
-            results: list[str] = []
-            for i, action in enumerate(actions, 1):
-                if self.hooks.stopped():
-                    out.summary = "Stopped by the user."
-                    self._finalize(out)
-                    return out
-                if self.hooks.stopped() or not self.hooks.gate():  # Pause waits here; Stop ends here
-                    out.summary = "Stopped by the user."
-                    self._finalize(out)
-                    return out
-                said = self.hooks.interject()  # include corrections typed during a pause
-                if self.hooks.stopped():
-                    out.summary = "Stopped by the user."
-                    self._finalize(out)
-                    return out
-                if said:
-                    self.task += "\n" + said
-                    results.append(f"[{i}] and the actions after it did not run. " + said_note(said))
-                    break
-                self.hooks.progress(len(out.steps) + 1, len(out.steps) + len(actions) - i + 1)
-                self.hooks.log(action.raw)
-                out.steps.append(action.raw)
-                if self.journal is not None:
-                    self.journal.ready()  # the folders are listed before anything changes
-                if cp is not None and action.verb != "done":
-                    cp.start(action.raw)
-                if not self._acted and not self._pushed and (action.verb == "cannot" or action.verb == "done" and (self._nudged or self.announced is not None)):
-                    self._pushed = True  # giving up, or "done", with nothing tried: once more
-                    results.append(f"[{i}] {action.raw}\nNothing was done yet. You can act on this computer: use the "
-                                   "actions above now. Only if the task was just a question, write done again with "
-                                   "the answer. Write cannot only after trying.")
-                    break
-                if action.verb == "done" and any(FAILED.search(r) for r in results):
-                    results.append(f"[{i}] done was not said: an action before it in this reply did not work. "
-                                   "Put it right, or write cannot with the reason.")
-                    break
-                if action.verb == "done" and any(GUI_UNSURE.search(r.split("\n", 1)[-1]) for r in results
-                                                 if r.split("] ", 1)[-1].startswith("gui")):
-                    results.append(f"[{i}] done was not said: the screen step above did not plainly finish. Read what "
-                                   "it says, then write done or cannot.")
-                    break
-                if action.verb == "done" and any(PRINTED in r for r in results):
-                    results.append(f"[{i}] done was not said yet: the user should hear what it printed. Write done again "
-                                   "with the answer in it.")
-                    break
-                if action.verb in ("done", "cannot") and any(LOOKUP.match(a.raw.strip()) for a in actions[:i - 1]):
-                    results.append(f"[{i}] {action.verb} was not said yet: you wrote it before you saw what the lookup "
-                                   "above found. Now answer from it.")
-                    break
-                if action.verb in ("done", "cannot") and not self._respoken and self._other_script(action.arg):
-                    self._respoken = True  # it copied the language of an earlier task's result
-                    results.append(f"[{i}] this was not said: it is not in the user's language. Write {action.verb} again "
-                                   f"with the same facts, all of it in {languages.name(self.hooks.language() or self.language)}.")
-                    break
-                self._unsaid = action.verb == "say" and self._extra_line(actions[i:])
-                acted = time.perf_counter()
-                try:
-                    result = self.execute(action)
-                finally:
-                    took = (time.perf_counter() - acted) * 1000
-                    out.act_ms += took
-                    if action.verb == "gui":
-                        out.screen_ms += took
-                self._acted = self._acted or action.verb not in ("say", "done", "cannot")
-                self._looked = self._looked or action.verb == "camera"
-                if cp is not None and action.verb != "done":
-                    cp.finish(action.raw)
-                if result is None:
-                    out.done = action.verb == "done"
-                    out.summary = action.arg
-                    self._finalize(out)  # done from here on, even if a stop lands while it is said
-                    self.hooks.closing()
-                    self.hooks.say(action.arg)
-                    self._finalize(out)
-                    return out
-                results.append(f"[{i}] {action.raw}\n{result}")
-                self.hooks.note(f"{action.raw} -> {result.strip().splitlines()[0][:120] if result.strip() else 'done'}")
+            if not streaming:  # lanes: the whole reply is in, so run its actions now
+                for i, action in enumerate(actions, 1):
+                    ctrl, act = self._step(action, i, actions, results, out, cp, len(actions))
+                    if ctrl != "go":
+                        term["ctrl"], term["action"] = ctrl, act
+                        break
+            if term["ctrl"] == "stop":
+                out.summary = "Stopped by the user."
+                self._finalize(out)
+                return out
+            if term["ctrl"] == "done":
+                act = term["action"]
+                out.done = act.verb == "done"
+                out.summary = act.arg
+                self._finalize(out)  # done from here on, even if a stop lands while it is said
+                self.hooks.closing()
+                self.hooks.say(act.arg)
+                self._finalize(out)
+                return out
             frames, self._frames = self._frames, []
             messages.append(Message("user", "Results:\n\n" + "\n\n".join(results), images=frames))
             if cp is not None:  # this turn is kept: a dropped connection resumes from the next one
