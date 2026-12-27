@@ -4,6 +4,7 @@ screen can't be used right now."""
 
 from __future__ import annotations
 
+import os
 import sys
 from functools import partial
 from typing import Callable
@@ -14,6 +15,7 @@ from .agent import ScreenAgent, ScreenHooks
 from .audit import AuditLog
 from .guard import RiskGuard
 from .redact import DEFAULT_PRIVATE_APPS
+from .skills import SkillBook
 
 
 def screen_model(cfg: Config):
@@ -90,5 +92,7 @@ def make_gui(cfg: Config, language: str, confirm: Callable[[str], bool],
                         monitor_windows=windows_by_monitor,
                         drag_pause_s=max(0, int(getattr(cfg, "drag_pause_ms", 20))) / 1000,
                         instructions=cfg.standing().text if hasattr(cfg, "standing") else "",
-                        audit=AuditLog(cfg.data_dir, enabled=bool(getattr(cfg, "audit_log", True))))
+                        audit=AuditLog(cfg.data_dir, enabled=bool(getattr(cfg, "audit_log", True))),
+                        skills=None if dry_run or guide_only else
+                        SkillBook(cfg.data_dir, enabled=os.environ.get("FLITLI_SKILLS", "1") != "0"))
     return agent.run

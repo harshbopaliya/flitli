@@ -44,7 +44,16 @@ SCROLL_DOWN = DOWN + ("खाली", "নিচে", "নীচে", "ਹੇਠ
 SCROLL_UP = UP + ("वर", "উপরে", "ওপরে", "ਉੱਪਰ", "ਉੱਤੇ", "ଉପରକୁ", "மேலே", "పైకి", "ಮೇಲೆ", "മുകളിലേക്ക്", "മുകളിൽ", "اوپر")
 SCROLL_DO = ("करा", "কর", "করো", "করুন", "ਕਰੋ", "କର", "କରନ୍ତୁ", "செய்", "செய்யவும்", "பண்ணு", "చెయ్యి", "చేయండి", "ಮಾಡು", "ಮಾಡಿ",
              "ചെയ്യൂ", "ചെയ്യുക", "کرو", "کریں")
-PRESS = ("press", "hit", "dabao", "dabaao", "daba", "dabavo", "दबाओ", "दबाएं", "દબાવો")
+PRESS = ("press", "hit", "dabao", "dabaao", "daba", "dabavo", "dabavi", "दबाओ", "दबाएं", "दबाइए", "दबा", "દબાવો", "દબાવ", "દબાવી")
+# key names as speech-to-text writes them in Devanagari or Gujarati: "कंट्रोल एस दबाओ" is "ctrl s dabao" (#199)
+KEY_WORDS = {
+    "कंट्रोल": "ctrl", "કંટ્રોલ": "ctrl", "कंट्रोल्ल": "ctrl", "एंटर": "enter", "ऐंटर": "enter", "એન્ટર": "enter", "ઍન્ટર": "enter",
+    "टैब": "tab", "ટેબ": "tab", "ટૅબ": "tab", "एस्केप": "esc", "એસ્કેપ": "esc", "स्पेस": "space", "સ્પેસ": "space",
+    "बैकस्पेस": "backspace", "બેકસ્પેસ": "backspace", "होम": "home", "હોમ": "home", "एंड": "end", "એન્ડ": "end",
+    "प्लस": "plus", "પ્લસ": "plus", "माइनस": "minus", "માઇનસ": "minus", "ज़ीरो": "0", "जीरो": "0", "ઝીરો": "0",
+    "ए": "a", "એ": "a", "सी": "c", "સી": "c", "एस": "s", "એસ": "s", "जेड": "z", "ज़ेड": "z", "ઝેડ": "z",
+    "वाई": "y", "વાય": "y", "એફ": "f", "एफ": "f", "टी": "t", "ટી": "t", "एफ5": "f5", "એફ5": "f5",
+}
 POLITE = r"(please|plz|karo|kar do|kardo|kijiye|करो|कर दो|कीजिए|કરો|કરી દો|thoda|zara|aur|more|a bit|little)"
 # key combinations a reflex may press; nothing that closes, deletes or sends
 SAFE_KEYS = {"ctrl+s", "ctrl+c", "ctrl+z", "ctrl+y", "ctrl+a", "ctrl+f", "ctrl+t", "ctrl+plus", "ctrl+minus", "ctrl+0",
@@ -75,7 +84,9 @@ def _clean(text: str) -> str:
     text = unicodedata.normalize("NFC", text).replace("\u093c", "").replace("\u0abc", "")
     text = text.replace("\u200c", "").replace("\u200d", "")
     text = re.sub(r"[.!?।,۔؟،]", " ", text.lower())
-    text = re.sub(rf"\b{POLITE}\b", " ", text)
+    # spaces, not \b: an Indic word ends in a vowel sign, which \b doesn't count as part of a word,
+    # so "नीचे स्क्रॉल करो" kept its "करो" and missed the reflex (#199)
+    text = re.sub(rf"(?<!\S){POLITE}(?!\S)", " ", text)
     return " ".join(text.split())
 
 
@@ -216,7 +227,7 @@ def match(text: str) -> Reflex | None:
             return Reflex("scroll", amount=5, why="scroll up")
         return None
     if words[0] in PRESS or words[-1] in PRESS:
-        combo = "+".join(w for w in words if w not in PRESS and w != "+").replace("++", "+")
+        combo = "+".join(KEY_WORDS.get(w, w) for w in words if w not in PRESS and w != "+").replace("++", "+")
         combo = combo.replace("control", "ctrl").replace("escape", "esc")
         if combo not in SAFE_KEYS:
             return None

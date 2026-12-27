@@ -268,7 +268,7 @@ def cmd_live(args) -> int:
                talker=getattr(args, "talker", None), talker_voice=getattr(args, "talker_voice", None),
                show_in_recordings=args.show_in_recordings, reasoning=args.reasoning, speed=args.speed,
                translate=_translate(args), camera=getattr(args, "camera", None),
-               always_listen=getattr(args, "always_listen", None),
+               always_listen=getattr(args, "always_listen", None), pause_ms=getattr(args, "pause_ms", None),
                instructions_file=getattr(args, "instructions_file", None), **_route_args(args))
     from .ui.setup import configure, configure_local_input, validate_bridge
 
@@ -514,6 +514,10 @@ def cmd_search(args) -> int:
 def cmd_doctor(args) -> int:
     from .hands import apps, browser
 
+    if getattr(args, "hear", False):  # what each talker hears in one sentence (#182)
+        from .voice import live_check
+
+        return live_check.hear_main(load(args.config))
     if getattr(args, "live", False):  # the live voice services, for real (#174)
         from .voice import live_check
 
@@ -769,6 +773,9 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--always-listen", action="store_true", default=None,
                     help="keep the microphone open between tasks, so you just speak instead of clicking first; "
                          "audio stays local until the task ends unless --stream-input is enabled")
+    lv.add_argument("--pause-ms", type=int, default=None, metavar="MS",
+                    help="how long a pause ends what you said, in ms (default 750, 700 with --speed fast; "
+                         "1000 was the old wait; 300 to 5000)")
     lv.add_argument("--stream-input", action="store_true",
                     help="send microphone audio to the talker during speech, before the end of a request")
     lv.add_argument("--instructions-file", help=INSTRUCTIONS_HELP)
@@ -826,6 +833,8 @@ def build_parser() -> argparse.ArgumentParser:
     doc.add_argument("--runs", type=int, default=1, help="with --speed: calls per model; times are the median (default 1)")
     doc.add_argument("--live", action="store_true",
                      help="try each live voice service (Gemini Live, OpenAI Realtime, Sarvam) with one short turn")
+    doc.add_argument("--hear", action="store_true",
+                     help="say one sentence and see what each live voice service heard")
     doc.set_defaults(func=cmd_doctor)
 
     lang = sub.add_parser("languages", help="list the languages Flitli understands and speaks")

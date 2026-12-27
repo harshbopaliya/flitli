@@ -12,7 +12,7 @@ from flitli.hands import apps
 
 def run_app(tmp_path, monkeypatch, task: str, reply: str):
     ran = []
-    monkeypatch.setattr(apps, "run", lambda name, args, cwd=None: ran.append((name, args)) or apps.ShellResult(name, 0, "ok"))
+    monkeypatch.setattr(apps, "run", lambda name, args, cwd=None, **kw: ran.append((name, args)) or apps.ShellResult(name, 0, "ok"))
     agent, model, said, asked = _agent(tmp_path, [reply, 'done "VS Code khul gaya"'])
     out = asyncio.run(agent.run(task))
     return ran, out, model

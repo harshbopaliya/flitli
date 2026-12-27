@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, field
 
@@ -25,6 +26,37 @@ from . import usage
 from .audio import RATE, seconds, to_wav
 
 SARVAM_MAX_SECONDS = 30.0
+KEYTERMS_MAX, KEYTERM_CHARS = 50, 64  # Sarvam's limits for keyterms (saaras:v4 only)
+
+
+def keyterms() -> list[str]:
+    """Words speech-to-text should listen for (#201): your own names and places
+    (flitli words) first, then the names of the apps people open by voice that
+    this computer has. Sent to Sarvam's saaras:v4 as keyterms, which biases it
+    toward them; FLITLI_STT_HINTS=0 turns it off."""
+    if os.environ.get("FLITLI_STT_HINTS", "").strip().lower() in ("0", "false", "no", "off"):
+        return []
+    terms: list[str] = []
+    try:
+        from ..hands.names import load_words
+
+        terms += load_words()
+    except Exception:
+        pass
+    try:
+        from ..screen import open_app
+
+        index = open_app._index  # built in the background at start; none yet means no app names
+        if index is not None:
+            terms += [app.display_name for app in index.apps if app.name in open_app.ALIASES or app.name == "notepad"]
+    except Exception:
+        pass
+    out: list[str] = []
+    for term in terms:
+        term = " ".join(str(term).split())[:KEYTERM_CHARS]
+        if term and term.casefold() not in {t.casefold() for t in out}:
+            out.append(term)
+    return out[:KEYTERMS_MAX]
 
 
 # Live websockets (#163): keep pinging, so a quiet connection stays open through
@@ -56,6 +88,7 @@ class SarvamSTT:
     mode: str = SARVAM_STT_MODE
     client: httpx.AsyncClient | None = None
     last_form: dict = field(default_factory=dict)
+    hints: bool = True  # send keyterms (#201); turned off for good if Sarvam refuses them
 
     def __post_init__(self) -> None:
         self.model = self.model or SARVAM_STT_MODEL
@@ -73,16 +106,30 @@ class SarvamSTT:
         if seconds(pcm, rate) > SARVAM_MAX_SECONDS:
             raise STTError(f"Sarvam takes at most {SARVAM_MAX_SECONDS:.0f} seconds at a time; speak a shorter task")
         form = {"model": self.model, "mode": self.mode, "language_code": languages.to_sarvam(self.language)}
+        terms = keyterms() if self.hints and self.model.startswith("saaras:v4") else []
+        if terms:
+            form["keyterms"] = json.dumps(terms, ensure_ascii=False)  # one field holding a JSON array
         self.last_form = form
         client = self.client or httpx.AsyncClient(headers={"user-agent": USER_AGENT})
-        try:
-            resp = await client.post(
+        wav = to_wav(pcm, rate)
+
+        async def post(data: dict) -> httpx.Response:
+            return await client.post(
                 f"{self.base_url}/speech-to-text",
                 headers={"api-subscription-key": self.api_key},
-                data=form,
-                files={"file": ("speech.wav", to_wav(pcm, rate), "audio/wav")},
+                data=data,
+                files={"file": ("speech.wav", wav, "audio/wav")},
                 timeout=60.0,
             )
+
+        try:
+            resp = await post(form)
+            if terms and resp.status_code in (400, 422):  # refused with keyterms: once more without, and stop sending them
+                retry = {k: v for k, v in form.items() if k != "keyterms"}
+                again = await post(retry)
+                if again.status_code < 400:
+                    self.hints, self.last_form = False, retry
+                resp = again
         finally:
             if self.client is None:
                 await client.aclose()
@@ -117,6 +164,9 @@ class OpenAISTT:
         iso = languages.normalize(self.language)
         if iso:
             form["language"] = iso
+        terms = keyterms()
+        if terms:  # the same words as Sarvam's keyterms, as the prompt these services take for spelling (#203)
+            form["prompt"] = ", ".join(terms) + "."
         client = self.client or httpx.AsyncClient(headers={"user-agent": USER_AGENT}, trust_env=not local)
         try:
             resp = await client.post(

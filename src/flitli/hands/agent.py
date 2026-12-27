@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Callable
 
 from .. import languages
-from ..llm.base import Message
+from ..llm.base import CONTEXT_MARK, Message
 from ..llm.pricing import cost_inr, reported_cost_inr, stt_cost_inr, translate_cost_inr, tts_cost_inr
 from . import apps, browser, shell
 from .filetree import FileTree, user_folders
@@ -46,6 +46,10 @@ FAILED = re.compile(r"^(?:exit -?[1-9]\d*$|error: |nothing was written|could not
 # an action that only looks something up: what it found is the answer, so nothing is reported before it is read
 LOOKUP = re.compile(r"""^(?:tree|find|window\s+["']?read|browser\s+(?:snapshot|get)"""
                     r"""|run\s+["'(]*(?:get-(?:child|content|item|process|volume|date)|dir|ls|cat|type|gci)\b)""", re.I)
+# what a screen step returns when it did not plainly finish: a done after it in the same reply waits (#207)
+GUI_UNSURE = re.compile(r"(?:could not|can't|cannot|blocked by safety guard|the user (?:said no|moved the mouse|started talking)"
+                        r"|outcome could not be verified|Desktop control stopped|No screenshot available|Guidance"
+                        r"|stopped by the user|^Stopped|the screen agent stopped|stopped after \d+ screen steps)", re.I | re.M)
 MAX_TURNS = 15
 MAX_ACTIONS_PER_TURN = 8
 # Room for a whole program in one reply (a small game is ~3,000 tokens).
@@ -368,29 +372,24 @@ def system_prompt(language: str, found_apps: dict[str, str], has_browser: bool, 
                   instructions: str = "", new_place: str = "", words: list[str] | None = None,
                   told: bool = False, has_windows: bool = False,
                   has_draw: bool = False) -> str:
-    from ..instructions import block
-    from .names import words_block
+    """The doer's whole system prompt: fixed text first, then CONTEXT_MARK and
+    what changes from task to task (folders, date, language, the file tree).
+    Providers reuse a repeated prompt start from cache, so the fixed part is
+    byte-identical for every task in a session and only the tail is new."""
+    fixed = fixed_prompt(found_apps, has_browser, has_screen=has_screen, has_camera=has_camera,
+                         has_wait=has_wait, has_windows=has_windows, has_draw=has_draw)
+    return fixed + CONTEXT_MARK + task_context(language, tree_summary, cwd, instructions=instructions,
+                                               new_place=new_place, words=words, told=told)
 
-    lang = languages.name(language) if language else (
-        "the same language and the same script as the user's own message (first work out which language it is; "
-        "English when it is in English; an Indian language typed in Latin letters is answered in that language, "
-        "in Latin letters)")
-    places = "\n".join(f"  {name}: {path}" for name, path in user_folders().items())
-    os_name = f"{platform.system()} {platform.release()}"
-    begin = ("""- The user has already heard what you are about to do: do not announce it with say. The done text is the
-  one thing they hear at the end, so put the result or the answer in it, and do not say it first.""" if told else
-             """- Begin your first reply with one short say that tells the user what you are about to do, e.g. that you are
-  opening VS Code and writing the game, then the actions in the same reply. Do not wait for an answer.""")
+
+def fixed_prompt(found_apps: dict[str, str], has_browser: bool, has_screen: bool = False, has_camera: bool = False,
+                 has_wait: bool = False, has_windows: bool = False, has_draw: bool = False) -> str:
+    """The part of the prompt that is the same for every task: what Flitli is, its actions and rules."""
     return f"""You are Flitli. You run on the user's computer: every action line you write is carried out there at once, and you
 get its result. The user is not technical and only sees the result. Do the task with as few steps as possible.
 Your whole reply is action lines, never a sentence. For example, "make a folder called Bills on the Desktop":
   run "mkdir 'Desktop path\\Bills'"
   done "The folder Bills is on your Desktop."
-
-Computer: {os_name}. Shell: {shell.shell_name()}. Home: {Path.home()}. Working folder: {cwd}. Date: {time.strftime('%Y-%m-%d')}.
-The user's own folders. When they say Desktop, Documents and so on, use exactly these, even if a folder with
-the same name exists elsewhere:
-{places}
 
 Write actions, one per line, and nothing else. Use the first one that can do the job:
   run "command"            one {shell.shell_name()} command. Its output comes back to you.
@@ -418,8 +417,9 @@ Write actions, one per line, and nothing else. Use the first one that can do the
   cannot "reason"          give up, only after trying: why it could not be done.
 
 Rules:
-- Write every say, ask and done text in {lang}. Commands, paths and code stay as they are.
-{begin}
+- Write every say, ask and done text in the language given under "This task" at the end. Commands, paths and code
+  stay as they are.
+- Follow the rule on announcing given under "This task".
 - When the user asks for a program, script or game, do all of this in one reply:
   1. write it into a new folder named for it, e.g. write "Snake Game\\snake_game.py". Python, unless they ask for
      something else, with only what comes with Python (tkinter for a game or a window). Keep it short but complete.
@@ -435,8 +435,10 @@ Rules:
   is not behind. When several could be meant (two Excel windows), go by the title or the side they said, else
   take the front one and name it in done. Bring a window to the front before excel or gui works in it.
 - Prefer run and app over browser, and browser over gui. Never use gui for files, folders, documents or settings.
-- Write files with write, in the folder the user named; if none, new folders and documents go in
-  {new_place or cwd}.
+- When a gui step is the last thing the task needs, write done after it in the same reply: it is said only when
+  the screen step finished, so you need not wait a turn to see its result.
+- Write files with write, in the folder the user named; if none, new folders and documents go in the folder for
+  new things given under "This task".
 - Before you create a folder or a document, say its name and where it goes in one short line
   ("I am making a folder called Demo on your Desktop"). Spell names exactly as the user said them.
 - Start programs that keep running (a game, an app window, a server) without waiting for them:
@@ -448,7 +450,33 @@ Rules:
 - When a detail is missing (a name, a place), choose a sensible one yourself and say it in done; do not ask.
 
 Apps with a CLI on this computer:
-{apps.describe(found_apps)}
+{apps.describe(found_apps)}"""
+
+
+def task_context(language: str, tree_summary: str, cwd: str, instructions: str = "", new_place: str = "",
+                 words: list[str] | None = None, told: bool = False) -> str:
+    """The part of the prompt that changes from task to task. It comes last, after CONTEXT_MARK."""
+    from ..instructions import block
+    from .names import words_block
+
+    lang = languages.name(language) if language else (
+        "the same language and the same script as the user's own message (first work out which language it is; "
+        "English when it is in English; an Indian language typed in Latin letters is answered in that language, "
+        "in Latin letters)")
+    places = "\n".join(f"  {name}: {path}" for name, path in user_folders().items())
+    os_name = f"{platform.system()} {platform.release()}"
+    begin = ("""- The user has already heard what you are about to do: do not announce it with say. The done text is the
+  one thing they hear at the end, so put the result or the answer in it, and do not say it first.""" if told else
+             """- Begin your first reply with one short say that tells the user what you are about to do, e.g. that you are
+  opening VS Code and writing the game, then the actions in the same reply. Do not wait for an answer.""")
+    return f"""Computer: {os_name}. Shell: {shell.shell_name()}. Home: {Path.home()}. Working folder: {cwd}. Date: {time.strftime('%Y-%m-%d')}.
+The user's own folders. When they say Desktop, Documents and so on, use exactly these, even if a folder with
+the same name exists elsewhere:
+{places}
+- Language: write every say, ask and done text in {lang}.
+{begin}
+- The folder for new things: when the user names no place, new folders and documents go in
+  {new_place or cwd}.
 
 The user's folders (find and tree search these):
 {tree_summary}
@@ -512,7 +540,7 @@ class DoAgent:
                 stop = self._before_making(folder, is_folder=True)
                 if stop:
                     return stop
-            return shell.run(arg, cwd=self.cwd).text()
+            return shell.run(arg, cwd=self.cwd, stopped=self.hooks.stopped).text()  # a stop ends it at once (#190)
         if verb == "window":
             if self.hooks.window is None:
                 return "could not do that: the open windows can't be read here"
@@ -545,7 +573,7 @@ class DoAgent:
             args, dropped = self._unasked_folders(parts[1:])
             note = (f"(left out {', '.join(dropped)}: the user named no folder, so the app opened on its own)\n"
                     if dropped else "")
-            return note + apps.run(parts[0], args, cwd=self.cwd).text()
+            return note + apps.run(parts[0], args, cwd=self.cwd, stopped=self.hooks.stopped).text()
         if verb == "browser":
             args = split_args(arg)
             if (self.browser_profile or self.browser_cdp) and self._browser_approved is None:
@@ -556,7 +584,8 @@ class DoAgent:
                 return "refused: never enter API keys or secrets into a web form; ask the user to sign in themselves."
             if args and args[0] == "eval" and not self.hooks.confirm(f"Run this script in the web page?\n  {arg}"):
                 return "the user said no."
-            return browser.run(args, auto_connect=self.browser_profile, cdp=self.browser_cdp).text()
+            return browser.run(args, auto_connect=self.browser_profile, cdp=self.browser_cdp,
+                               stopped=self.hooks.stopped).text()
         if verb == "find":
             hits = self.tree.find(arg)
             return "\n".join(hits) if hits else f"nothing named like {arg!r} in the index"
@@ -933,6 +962,11 @@ class DoAgent:
                 if action.verb == "done" and any(FAILED.search(r) for r in results):
                     results.append(f"[{i}] done was not said: an action before it in this reply did not work. "
                                    "Put it right, or write cannot with the reason.")
+                    break
+                if action.verb == "done" and any(GUI_UNSURE.search(r.split("\n", 1)[-1]) for r in results
+                                                 if r.split("] ", 1)[-1].startswith("gui")):
+                    results.append(f"[{i}] done was not said: the screen step above did not plainly finish. Read what "
+                                   "it says, then write done or cannot.")
                     break
                 if action.verb == "done" and any(PRINTED in r for r in results):
                     results.append(f"[{i}] done was not said yet: the user should hear what it printed. Write done again "

@@ -211,6 +211,7 @@ class Config:
     english_brain: bool = False  # live session option for monolingual task models
     action_speed: str = "auto"
     stream_input: bool = False
+    pause_ms: int = 0  # how long a pause ends what you said, in ms; 0 = 750 (700 with speed fast), 1000 was the old wait
     controls_only: bool = False  # use accessibility labels without screen images in live sessions
     talker_voice: bool = True  # flitli live: Gemini Live / OpenAI Realtime talkers speak in their own voice, no second text-to-speech call (#168)
     talker: str = ""  # flitli live's talker: gemini-live, openai-live or sarvam; "" = by language (#126)
@@ -452,7 +453,7 @@ class Config:
 FIELDS = (
     "provider", "task_fast", "route", "route_max", "route_small", "route_medium", "route_strong", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
     "private_apps", "screen_debug", "screenshot_format", "barge_in", "stay_connected", "session_idle_s", "lanes", "talker", "talker_voice", "speed", "prompt_cache",
-    "show_in_recordings", "always_listen", "camera", "drag_pause_ms", "instructions", "instructions_file", "status_pill", "audit_log", "voice_layer", "language", "data_dir", "max_turns", "reasoning", "translate",
+    "show_in_recordings", "always_listen", "camera", "drag_pause_ms", "pause_ms", "instructions", "instructions_file", "status_pill", "audit_log", "voice_layer", "language", "data_dir", "max_turns", "reasoning", "translate",
 )
 
 REASONING_LEVELS = ("off", "low", "medium", "high", "default")
@@ -702,6 +703,12 @@ def load(path: str | Path | None = None, **overrides) -> Config:
         raise ConfigError("drag_pause_ms must be a whole number of milliseconds") from None
     if not 0 <= cfg.drag_pause_ms <= 500:
         raise ConfigError("drag_pause_ms must be between 0 and 500")
+    try:
+        cfg.pause_ms = int(cfg.pause_ms or 0)
+    except (TypeError, ValueError):
+        raise ConfigError("pause_ms must be a whole number of milliseconds (0 for the default)") from None
+    if cfg.pause_ms and not 300 <= cfg.pause_ms <= 5000:
+        raise ConfigError("pause_ms must be 0 (the default) or between 300 and 5000")
     try:
         cfg.max_turns = int(cfg.max_turns)
     except (TypeError, ValueError):

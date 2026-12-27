@@ -105,7 +105,10 @@ def test_clicks_are_scaled_to_the_screen_and_shown_first():
     assert control.calls == [("click", 210, 100, "left", 1), ("type", "मैं फ्लितली हूँ"), ("key", "ctrl+s")]
     first = model.seen[0]
     assert first[1].images == [b"\x89PNG fake"]  # the model saw the screenshot
-    assert "Hindi" in first[0].content and "Never do these" in first[0].content
+    assert "Never do these" in first[0].content
+    # the goal and language ride in the first user turn, so the system prompt is the same for every task
+    assert "Hindi" in first[1].content and "Notepad में लिखो" in first[1].content
+    assert "Notepad में लिखो" not in first[0].content and "Hindi" not in first[0].content
 
 
 def test_risky_step_waits_for_yes():
@@ -875,3 +878,99 @@ def test_redact_image_keeps_the_format():
         assert count == 1 and image_format(out) == fmt
         with Image.open(io.BytesIO(out)) as back:
             assert max(back.getpixel((20, 20))) < 12
+
+
+# ------------------------------------------------------------ expected results: plan a screen, check each step locally
+def _press_changes(reader, after):
+    class Control(FakeControl):
+        def press(self, keys):
+            super().press(keys)
+            reader.snap = after
+    return Control()
+
+
+def test_a_step_whose_expected_words_show_lets_the_batch_go_on():
+    editor = Snapshot("notes - Notepad", pick([raw("Edit", "Text editor", (10, 40, 800, 400))]))
+    save_as = Snapshot("Save As", pick([raw("Edit", "File name", (10, 40, 300, 30)), raw("Button", "Save", (320, 40, 80, 30))]))
+    reader = FakeReader(editor)
+    c = _press_changes(reader, save_as)
+    a, model, _, _ = agent([
+        {"actions": [{"action": "key", "keys": "ctrl+s", "expect": "Save As", "why": "save"},
+                     {"action": "type", "text": "notes", "why": "name it"}]},
+        {"action": "done", "summary": "saved"},
+    ], c)
+    a.reader_factory = lambda: reader
+    assert a.run("save it") == "saved"
+    assert ("key", "ctrl+s") in c.calls and ("type", "notes") in c.calls  # both steps ran from one answer
+    assert len(model.seen) == 2
+
+
+def test_a_missing_expected_result_skips_the_rest_and_shows_the_screen():
+    editor = Snapshot("notes - Notepad", pick([raw("Edit", "Text editor", (10, 40, 800, 400))]))
+    popup = Snapshot("notes - Notepad", pick([raw("Text", "You don't have permission to save here", (10, 40, 300, 30)),
+                                               raw("Button", "OK", (320, 40, 80, 30))]))
+    reader = FakeReader(editor)
+    c = _press_changes(reader, popup)
+    a, model, _, _ = agent([
+        {"actions": [{"action": "key", "keys": "ctrl+s", "expect": "Save As", "why": "save"},
+                     {"action": "type", "text": "notes", "target": 1, "why": "name it"},
+                     {"action": "key", "keys": "enter", "why": "confirm"}]},
+        {"action": "fail", "summary": "no permission"},
+    ], c)
+    a.reader_factory = lambda: reader
+    assert "no permission" in a.run("save it")
+    assert c.calls == [("key", "ctrl+s")]  # the typing and enter never ran
+    second = model.seen[1][-1].content
+    assert 'expected "Save As" to show' in second and "permission" in second
+
+
+def test_expect_is_read_from_the_step():
+    act = parse_action('{"action": "key", "keys": "ctrl+s", "expect": "  Save As  ", "why": "save"}')
+    assert act.expect == "Save As"
+    assert parse_action('{"action": "key", "keys": "enter"}').expect == ""
+
+
+# ------------------------------------------------------------ done in the same answer once every step was seen to work (#205)
+def test_done_in_the_same_answer_when_every_step_showed_its_new_words():
+    editor = Snapshot("notes - Notepad", pick([raw("Edit", "Text editor", (10, 40, 800, 400))]))
+    save_as = Snapshot("Save As", pick([raw("Edit", "File name", (10, 40, 300, 30)), raw("Button", "Save", (320, 40, 80, 30))]))
+    reader = FakeReader(editor)
+    c = _press_changes(reader, save_as)
+    a, model, _, _ = agent([
+        {"actions": [{"action": "key", "keys": "ctrl+s", "expect": "Save As", "why": "open save"},
+                     {"action": "done", "summary": "the Save As box is open"}]},
+    ], c)
+    a.reader_factory = lambda: reader
+    assert a.run("open save as") == "the Save As box is open"
+    assert len(model.seen) == 1  # no second look before finishing
+
+
+def test_a_step_without_expect_still_needs_a_look_before_done():
+    editor = Snapshot("notes - Notepad", pick([raw("Edit", "Text editor", (10, 40, 800, 400))]))
+    save_as = Snapshot("Save As", pick([raw("Edit", "File name", (10, 40, 300, 30))]))
+    reader = FakeReader(editor)
+    c = _press_changes(reader, save_as)
+    a, model, _, _ = agent([
+        {"actions": [{"action": "key", "keys": "ctrl+s", "expect": "Save As", "why": "open save"},
+                     {"action": "type", "text": "notes", "why": "name it"},
+                     {"action": "done", "summary": "early"}]},
+        {"action": "done", "summary": "named"},
+    ], c)
+    a.reader_factory = lambda: reader
+    assert a.run("save as notes") == "named"
+    assert len(model.seen) == 2
+
+
+def test_words_already_on_screen_prove_nothing():
+    menu = Snapshot("notes - Notepad", pick([raw("MenuItem", "Save As", (10, 10, 80, 20)),
+                                             raw("Edit", "Text editor", (10, 40, 800, 400))]))
+    reader = FakeReader(menu)
+    c = _press_changes(reader, menu)  # the key changes nothing: "Save As" was there all along
+    a, model, _, _ = agent([
+        {"actions": [{"action": "key", "keys": "ctrl+s", "expect": "Save As", "why": "open save"},
+                     {"action": "done", "summary": "early"}]},
+        {"action": "fail", "summary": "it did not open"},
+    ], c)
+    a.reader_factory = lambda: reader
+    assert "did not open" in a.run("open save as")
+    assert len(model.seen) == 2

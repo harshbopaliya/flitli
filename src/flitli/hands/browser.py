@@ -125,6 +125,7 @@ def run(
     *,
     auto_connect: bool = False,
     cdp: str = "",
+    stopped=None,
 ) -> ShellResult:
     line = "browser " + " ".join(args)
     binary = find_binary()
@@ -137,16 +138,17 @@ def run(
     if start is None:
         return ShellResult(line, 127, f"This agent-browser can't be started safely. Install it again: {INSTALL_HINT}")
     argv[:1] = start
-    try:
-        proc = subprocess.run(
-            argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=timeout_s, stdin=subprocess.DEVNULL,
-        )
-    except subprocess.TimeoutExpired:
-        return ShellResult(line, 124, f"[agent-browser stopped after {timeout_s:.0f} s]")
+    from .shell import STOPPED, run_argv
+
+    try:  # a stop ends the command at once (#192); the browser it drives stays open
+        code, stdout, stderr, why = run_argv(argv, None, timeout_s, stopped, tree=False)
     except OSError as exc:
         return ShellResult(line, 127, f"could not start agent-browser: {exc}")
-    out = proc.stdout + (("\n" + proc.stderr) if proc.stderr.strip() else "")
-    if proc.returncode and ("engine_not_installed" in out or "Chrome not found" in out):
+    if why == "timeout":
+        return ShellResult(line, 124, f"[agent-browser stopped after {timeout_s:.0f} s]")
+    out = stdout + (("\n" + stderr) if stderr.strip() else "")
+    if why == "stopped":
+        return ShellResult(line, 130, clip((out.strip() + "\n" + STOPPED).strip()))
+    if code and ("engine_not_installed" in out or "Chrome not found" in out):
         out = f"Browser control has no Chrome to use, so run `{_browser_step(binary)}` to download it."
-    return ShellResult(line, proc.returncode, clip(out.strip()))
+    return ShellResult(line, code, clip(out.strip()))
