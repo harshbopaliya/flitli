@@ -75,6 +75,9 @@ _SMALL_TALK = frozenset(languages.YES_WORDS) | frozenset(
     "accha acha achha अच्छा hai है છે good great nice cool fine".split())
 
 
+EARLY_S = 6.0  # the final text of a command done early comes well within this
+
+
 def _small_talk(said: str) -> bool:
     from .voice.session import _words
 
@@ -283,6 +286,8 @@ class Live:
         self._cut: tuple[str, str] | None = None  # (earlier task, what they heard of its reply)
         self._heard_over: tuple | None = None  # (audio, transcript): speech over a reply, already recognised
         self._over_hold = None  # the task's lock, held since they began to talk over a line
+        self._early_done = None  # (the reflex done on the live text, when): the final text must not do it again
+        self._early_lock = threading.Lock()
         self._discarded: threading.Event | None = None  # the hush of the lines thrown away last
         self._unsaid: tuple | None = None  # (rest, language, whole line) of the doer's line that was cut
         self._recognising = False  # checking that a sound over a reply held words
@@ -329,6 +334,8 @@ class Live:
 
         if not self.cfg.stream_input or not self.lanes_on or self.busy:
             return None
+
+        self._early_done = None  # one from a recording that was let go
 
         def receive(blocks):
             self.prepare()
@@ -717,18 +724,50 @@ class Live:
         from .screen.reflex import format_plan, match
 
         r = match(task)
+        with self._early_lock:  # an early one still running is waited for
+            done_early, self._early_done = self._early_done, None
         if r is None:
             return False
+        if done_early is not None and done_early[0] == r and self.clock() - done_early[1] < EARLY_S:
+            self.post(("state", "done", r.why or r.action.replace("_", " "), "instant"))
+            return True
         if self.dry_run:
             plan_line = format_plan(r, 1)
             print(f"Dry-run plan (no clicks or keys ran):\n{plan_line}", flush=True)
             self.post(("show", {"kind": "plan", "steps": [plan_line]}))
             self.post(("state", "done", f"Dry run: {r.why}", "dry-run"))
             return True
+        return self._run_reflex(r)
+
+    def _early_reflex(self, text: str) -> None:
+        """The live text, once the person is quiet, is a plain and harmless
+        command: done now, about half a second before the final text says so."""
+        if not self.screen or self.dry_run or self._task is not None or self._asking:
+            return
+        from .screen.reflex import early
+
+        r = early(text)
+        if r is None:
+            return
+
+        def run() -> None:
+            with self._early_lock:
+                if self._early_done is not None and self.clock() - self._early_done[1] < EARLY_S:
+                    return  # once for each time they speak
+                self._early_done = (r, self.clock())
+                if not self._run_reflex(r, quiet=True):
+                    self._early_done = None  # the final text tries again, and says what went wrong
+
+        threading.Thread(target=self._quietly, args=(run,), daemon=True).start()
+
+    def _run_reflex(self, r, quiet: bool = False) -> bool:
+        """Do it. quiet: nothing is said or shown as finished yet."""
         if r.kind == "instant":
             from .screen import instant
 
             done = instant.do(r.action, r.target)
+            if quiet:
+                return done.ok
             if not done.ok and (r.action in ("switch_to", "open_app", "new_window", "web_search") or sys.platform != "win32"):
                 return False  # not open yet: the agent can open it
             if done.ok:
@@ -760,6 +799,8 @@ class Live:
         else:
             self.post(("show", {"kind": "key", "keys": r.keys}))
             c.press(r.keys.replace("ctrl+", "cmd+") if sys.platform == "darwin" else r.keys)
+        if quiet:
+            return True
         self.post(("state", "done", r.why, "instant"))
         return True
 
@@ -1162,6 +1203,8 @@ class Live:
         if hasattr(talker, "on_partial"):
             talker.on_partial = lambda text: self.post(("partial", text) if self.cfg.stream_input
                                                        else ("state", "hearing", text, "partial"))
+        if hasattr(talker, "on_command"):
+            talker.on_command = self._early_reflex
         if hasattr(talker, "voice_config"):  # its line is made into speech while the rest of the answer arrives
             talker.voice_config = self.cfg if self.speak_enabled else None
         if hasattr(talker, "on_audio") and getattr(talker, "own_voice", False):

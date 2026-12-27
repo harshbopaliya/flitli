@@ -239,6 +239,20 @@ def match(text: str) -> Reflex | None:
     return _instant(text)
 
 
+# may run on the live text, before the final one: easy to take back, and no harm if more words follow
+EARLY_KEYS = frozenset({"home", "end", "pageup", "pagedown", "up", "down", "left", "right"})
+EARLY_ACTIONS = frozenset({"maximize", "restore", "minimize", "snap_left", "snap_right", "zoom_in", "zoom_out", "zoom_reset",
+                           "volume_up", "volume_down", "brightness_up", "brightness_down"})
+
+
+def early(text: str) -> Reflex | None:
+    """match(), for words that may still change: only what is safe to have done."""
+    r = match(text)
+    if r is None or r.kind == "key" and r.keys not in EARLY_KEYS or r.kind == "instant" and r.action not in EARLY_ACTIONS:
+        return None
+    return r
+
+
 def format_plan(r: Reflex, step: int = 1) -> str:
     """Format a matched reflex as a numbered dry-run plan step."""
     if r.kind == "scroll":
