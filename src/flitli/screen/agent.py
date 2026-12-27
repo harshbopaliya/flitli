@@ -88,6 +88,8 @@ or, when you are sure of the next few steps without seeing the screen in between
 Each step runs as soon as you finish writing it. A step may add "expect": a few words that will be on screen
 once it worked (a window title, a button, a field's new value), e.g. {{"action": "key", "keys": "ctrl+s",
 "expect": "Save As"}}. When they don't show, the rest of your steps are skipped and you see the screen.
+When every step has an "expect" that will be new on screen, you may end the same answer with done: it counts
+only if each step's words showed and were not there before; otherwise you see the screen first.
 A step marked "(the screen did not change)"
 has an uncertain outcome: check the result before doing any further input, especially risky steps.
 Actions:
@@ -453,6 +455,7 @@ class ScreenAgent:
         self._left_at = None  # where the agent last put the pointer
         self._want_look = False  # True: send a screenshot next turn (asked for, or steps keep missing)
         self._misses = 0  # steps in a row that changed nothing
+        self._checked = 0  # steps in the current answer seen to work by their "expect" (#205)
         self._asked_open: set[str] = set()  # apps the person was already asked about
         self._gen = 0  # steps done; any step means the controls must be read again
         self._numbers = Numbering()  # #numbers that stay the same while the window does
@@ -523,6 +526,7 @@ class ScreenAgent:
                 extras=extras, hidden=hidden, where=where,
             )
             ran, error, looked, taken, stale, paused = 0, "", False, [], False, False
+            self._checked = 0  # steps in this answer seen to work by their "expect" (#205)
             parser = ActionStream()
             t_first = None
             su = getattr(self.model, "usage", None)
@@ -542,6 +546,12 @@ class ScreenAgent:
                                 return "Guidance requires a separate guide request."
                             if self.guide_only and act.action not in ("guide", "look", "fail"):
                                 return "Guidance only: no input was sent."
+                            if act.action == "done" and ran and ran == self._checked and not self.dry_run:
+                                # every step that ran showed the words it promised, which were not there before:
+                                # no need to look again before finishing (#205)
+                                end_snap, _ = self._read()
+                                self._learn(goal, act.summary or "done", end_snap or snap)
+                                return act.summary or "done"
                             if act.action in ("done", "fail") and ran:
                                 break  # finish only after seeing the screen again
                             if act.action == "done":
@@ -920,6 +930,7 @@ class ScreenAgent:
             return "stopped by the user"
         if self._taken_over():
             return MOUSE_PAUSE
+        shown_before = await asyncio.to_thread(self._expect_shows, act) if act.expect else None
         before = self._signature()
         t_do = time.monotonic()
         self._gen += 1  # whatever the step does, the controls read before it are old now
@@ -942,9 +953,12 @@ class ScreenAgent:
             self._want_look = self._want_look or self._misses >= 2  # the JSON is not enough here
         else:
             self._misses = 0
-        missed = await asyncio.to_thread(self._expect_missed, act) if act.expect else False
+        shows = await asyncio.to_thread(self._expect_shows, act) if act.expect else None
+        missed = shows is False
         if missed:
             note += f' (expected "{act.expect}" to show, but it is not on screen)'
+        elif shows and shown_before is False and not note:
+            self._checked += 1  # its words were not on screen before and are now: this step is seen to have worked (#205)
         self._record(act, verdict.decision, note)
         self.done_steps.append(_describe(act) + note)
         self.steps += 1
@@ -1038,12 +1052,17 @@ class ScreenAgent:
     def _expect_missed(self, act: Action) -> bool:
         """True when the controls read after the step don't hold the words the
         step said would show. Without a control list it can't be checked: False."""
+        return self._expect_shows(act) is False
+
+    def _expect_shows(self, act: Action) -> bool | None:
+        """Whether the front window's controls hold the words the step said
+        would show; None when there is no control list to check."""
         snap, _ = self._read()
         if snap is None:
-            return False
+            return None
         want = act.expect.casefold()
         texts = [snap.title, *snap.windows] + [t for e in snap.items for t in (e.name, e.value)]
-        return not any(want in (t or "").casefold() for t in texts)
+        return any(want in (t or "").casefold() for t in texts)
 
     def _taken_over(self) -> bool:
         """True when the pointer is no longer where the agent left it."""

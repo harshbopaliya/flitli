@@ -928,3 +928,49 @@ def test_expect_is_read_from_the_step():
     act = parse_action('{"action": "key", "keys": "ctrl+s", "expect": "  Save As  ", "why": "save"}')
     assert act.expect == "Save As"
     assert parse_action('{"action": "key", "keys": "enter"}').expect == ""
+
+
+# ------------------------------------------------------------ done in the same answer once every step was seen to work (#205)
+def test_done_in_the_same_answer_when_every_step_showed_its_new_words():
+    editor = Snapshot("notes - Notepad", pick([raw("Edit", "Text editor", (10, 40, 800, 400))]))
+    save_as = Snapshot("Save As", pick([raw("Edit", "File name", (10, 40, 300, 30)), raw("Button", "Save", (320, 40, 80, 30))]))
+    reader = FakeReader(editor)
+    c = _press_changes(reader, save_as)
+    a, model, _, _ = agent([
+        {"actions": [{"action": "key", "keys": "ctrl+s", "expect": "Save As", "why": "open save"},
+                     {"action": "done", "summary": "the Save As box is open"}]},
+    ], c)
+    a.reader_factory = lambda: reader
+    assert a.run("open save as") == "the Save As box is open"
+    assert len(model.seen) == 1  # no second look before finishing
+
+
+def test_a_step_without_expect_still_needs_a_look_before_done():
+    editor = Snapshot("notes - Notepad", pick([raw("Edit", "Text editor", (10, 40, 800, 400))]))
+    save_as = Snapshot("Save As", pick([raw("Edit", "File name", (10, 40, 300, 30))]))
+    reader = FakeReader(editor)
+    c = _press_changes(reader, save_as)
+    a, model, _, _ = agent([
+        {"actions": [{"action": "key", "keys": "ctrl+s", "expect": "Save As", "why": "open save"},
+                     {"action": "type", "text": "notes", "why": "name it"},
+                     {"action": "done", "summary": "early"}]},
+        {"action": "done", "summary": "named"},
+    ], c)
+    a.reader_factory = lambda: reader
+    assert a.run("save as notes") == "named"
+    assert len(model.seen) == 2
+
+
+def test_words_already_on_screen_prove_nothing():
+    menu = Snapshot("notes - Notepad", pick([raw("MenuItem", "Save As", (10, 10, 80, 20)),
+                                             raw("Edit", "Text editor", (10, 40, 800, 400))]))
+    reader = FakeReader(menu)
+    c = _press_changes(reader, menu)  # the key changes nothing: "Save As" was there all along
+    a, model, _, _ = agent([
+        {"actions": [{"action": "key", "keys": "ctrl+s", "expect": "Save As", "why": "open save"},
+                     {"action": "done", "summary": "early"}]},
+        {"action": "fail", "summary": "it did not open"},
+    ], c)
+    a.reader_factory = lambda: reader
+    assert "did not open" in a.run("open save as")
+    assert len(model.seen) == 2
