@@ -40,12 +40,15 @@ Tried with recorded speech through the whole of Flitli Live (GPT-6 Luna, Sarvam)
 Tried on a real Windows screen (a small test window, a scripted model): a moving hand pauses the work until it has
 rested 2 s, and clicks land where they were meant; circle, arrow with a label, and underline are drawn in place.
 
-Offline tests only: the installer's browser step, the longer wait on slow internet, reusing spoken lines, and the
-five-word opening line (its saving is not measured).
+Tried with recorded speech on very slow internet (27 December): scroll, page and arrow keys, volume, brightness, zoom
+and window size run on the live text. In 5 of 5 understood recordings (English, Hindi, Gujarati) that was 0.3 to 3.5 s
+before the final text. All 5 finals came after 7 to 12 s, so the old 6 s limit would have lost them; 1 more timed out.
 
-Left (branch feat/skydive-score, not pushed):
-1. Needs good internet (on 25 December upload was about 5 KB/s, live speech needs about 32): measure the shorter
-   opening line, two windows side by side by voice, and score all 27 points by trying them.
+Offline tests only: the installer's browser step, reusing spoken lines, and the five-word opening line (its saving is
+not measured).
+
+Left (branch feat/instant-commands, not pushed):
+1. Needs good internet (live speech needs about 32 KB/s of upload): the same times on a good line, the shorter opening
+   line, two windows side by side by voice, and all 27 points tried one by one.
 2. A real microphone with speakers on.
-3. Plain commands on partial speech.
-4. The new phrases need a check by native speakers. No phrases yet: as, brx, doi, kok, ks, mai, mni, sa, sat, sd.
+3. The new phrases need a check by native speakers. No phrases yet: as, brx, doi, kok, ks, mai, mni, sa, sat, sd.
