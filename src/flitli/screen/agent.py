@@ -66,6 +66,7 @@ MARK_SHAPES = ("circle", "arrow", "underline")
 MAX_MARKS = 5
 LABEL_CHARS = 30
 STALE_TARGET = "the numbered control changed before input was sent; the proposed step did not run"
+EXPECT_MISSED = "a step's expected result did not show, so the rest of that answer was skipped"
 
 PROMPT = """You operate a Windows computer for a person who is not technical, using the mouse and
 keyboard like a person. The person's goal and their language come with the first screen.
@@ -83,7 +84,10 @@ Answer with JSON and nothing else: one step,
 or, when you are sure of the next few steps without seeing the screen in between
 (click a field, type, press enter), up to {batch} steps in order:
   {{"actions": [{{"action": "click", ...}}, {{"action": "type", ...}}, {{"action": "key", ...}}]}}
-Each step runs as soon as you finish writing it. A step marked "(the screen did not change)"
+Each step runs as soon as you finish writing it. A step may add "expect": a few words that will be on screen
+once it worked (a window title, a button, a field's new value), e.g. {{"action": "key", "keys": "ctrl+s",
+"expect": "Save As"}}. When they don't show, the rest of your steps are skipped and you see the screen.
+A step marked "(the screen did not change)"
 has an uncertain outcome: check the result before doing any further input, especially risky steps.
 Actions:
   click / double_click / right_click   "target": N, or x, y in screenshot pixels
@@ -145,6 +149,7 @@ class Action:
     to_box: tuple[int, int, int, int] | None = None
     to_label: str = ""
     marks: list = field(default_factory=list)  # guide: a few drawings on controls, by number
+    expect: str = ""  # words that show on screen once the step worked; checked before the next step runs
 
 
 class ActionStream:
@@ -233,7 +238,7 @@ def action_from(data: dict) -> Action:
         raise ValueError(f"unknown action {kind!r}")
     act = Action(kind, why=str(data.get("why", "")), risky=bool(data.get("risky", False)),
                  text=str(data.get("text", "")), keys=str(data.get("keys", "")),
-                 summary=str(data.get("summary", "")))
+                 summary=str(data.get("summary", "")), expect=str(data.get("expect") or "").strip()[:80])
     if data.get("target") not in (None, ""):
         try:
             act.target = int(str(data["target"]).lstrip("#"))
@@ -565,6 +570,10 @@ class ScreenAgent:
                                 break
                             if end == MOUSE_PAUSE:
                                 paused = True
+                                break
+                            if end == EXPECT_MISSED:  # it ran, but not as planned: look before the next step
+                                taken.append(data)
+                                ran += 1
                                 break
                             if end:
                                 return end
@@ -922,11 +931,24 @@ class ScreenAgent:
             self._want_look = self._want_look or self._misses >= 2  # the JSON is not enough here
         else:
             self._misses = 0
+        missed = await asyncio.to_thread(self._expect_missed, act) if act.expect else False
+        if missed:
+            note += f' (expected "{act.expect}" to show, but it is not on screen)'
         self.done_steps.append(_describe(act) + note)
         self.steps += 1
         if note and verdict.decision == "ask":
             return "The confirmed screen action was sent, but its outcome could not be verified. Check the screen before continuing."
-        return ""
+        return EXPECT_MISSED if missed else ""
+
+    def _expect_missed(self, act: Action) -> bool:
+        """True when the controls read after the step don't hold the words the
+        step said would show. Without a control list it can't be checked: False."""
+        snap, _ = self._read()
+        if snap is None:
+            return False
+        want = act.expect.casefold()
+        texts = [snap.title, *snap.windows] + [t for e in snap.items for t in (e.name, e.value)]
+        return not any(want in (t or "").casefold() for t in texts)
 
     def _taken_over(self) -> bool:
         """True when the pointer is no longer where the agent left it."""
