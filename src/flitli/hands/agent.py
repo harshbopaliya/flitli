@@ -523,6 +523,7 @@ class DoAgent:
         self._spoke = self._acted = self._looked = self._unsaid = False
         self._nudged = self._pushed = False  # told to write actions; told that nothing was done yet
         self._respoken = False  # asked once to write the last line in the person's language
+        self._written: dict[Path, bool] = {}  # files a write step created -> had content; checked before done (#84)
         # what the task has done so far, kept when it is stopped or fails, for its report
         self.outcome = Outcome()
 
@@ -682,9 +683,11 @@ class DoAgent:
         if self.journal is None:
             self.journal = Journal(self.data_dir)
         try:
-            return self.journal.trash(target)
+            result = self.journal.trash(target)
         except OSError as exc:
             return f"could not move {target} to the bin: {exc}"
+        self._written.pop(target, None)  # don't later miss a file it binned on purpose
+        return result
 
     def _resolve_new(self, path: str) -> Path:
         target = Path(path).expanduser()
@@ -732,7 +735,28 @@ class DoAgent:
             target.write_text(content, encoding="utf-8", newline="")
         except OSError as exc:
             return f"could not write {target}: {exc}"
+        self._written[target] = bool(content.strip())  # remember whether it had real content (#84)
         return f"wrote {target} ({content.count(chr(10))} lines)"
+
+    def _check_written(self) -> str | None:
+        """Before done, confirm each file a write step named is really on disk.
+        A file written with content must still be there and not empty; a file
+        the model wrote empty on purpose only has to exist. Offline, no model
+        call. Returns a problem for the model to fix, or None when all are good."""
+        bad: list[str] = []
+        for path, had_content in self._written.items():
+            try:
+                if not path.exists():
+                    bad.append(f"{path} was never created")
+                elif had_content:  # had content at write time, so now-empty means it was lost
+                    size = path.stat().st_size  # read a small file to catch whitespace-only, skip big ones
+                    if size == 0 or (size <= 4096 and not path.read_text(encoding="utf-8", errors="ignore").strip()):
+                        bad.append(f"{path} is empty")
+            except OSError as exc:
+                bad.append(f"{path}: {exc}")
+        if not bad:
+            return None
+        return "nothing was written properly: " + "; ".join(bad) + ". Write these files, then write done again."
 
     def _finalize(self, out: Outcome) -> None:
         """Fold the screen model's tokens into the cost, then recompute the total.
@@ -788,6 +812,7 @@ class DoAgent:
         self._task_text = task
         self.outcome = Outcome()
         self._spoke = self._acted = self._looked = self._unsaid = self._nudged = self._pushed = self._respoken = False
+        self._written = {}
         if self.journal is not None:
             self.journal.begin(task, self.cwd)  # lists the folders while the model plans the first step
         try:
@@ -963,6 +988,11 @@ class DoAgent:
                     results.append(f"[{i}] done was not said: an action before it in this reply did not work. "
                                    "Put it right, or write cannot with the reason.")
                     break
+                if action.verb == "done":
+                    bad = self._check_written()  # a file a write step named must really be there (#84)
+                    if bad:
+                        results.append(f"[{i}] done was not said: {bad}")
+                        break
                 if action.verb == "done" and any(GUI_UNSURE.search(r.split("\n", 1)[-1]) for r in results
                                                  if r.split("] ", 1)[-1].startswith("gui")):
                     results.append(f"[{i}] done was not said: the screen step above did not plainly finish. Read what "
