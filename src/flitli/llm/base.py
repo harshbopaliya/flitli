@@ -11,7 +11,7 @@ import os
 import re
 import weakref
 from dataclasses import dataclass, field
-from typing import AsyncIterator, Protocol
+from typing import AsyncIterator, Callable, Protocol
 
 import httpx
 
@@ -182,6 +182,32 @@ async def _sse_once(client: httpx.AsyncClient, url: str, headers: dict, payload:
                     continue
                 if isinstance(event, dict):
                     yield event
+
+
+SLOW_S = 6.0  # no word of the reply after this long: tell the person the model is slow, not stuck
+
+
+async def noticing_slow(stream: AsyncIterator[str], notice: Callable[[float], None],
+                        after: float | None = None) -> AsyncIterator[str]:
+    """`stream`'s chunks, unchanged. When the first has not come after `after`
+    seconds, notice(after) is called once, so the person sees the model is
+    slow to answer and Flitli is not stuck (idea from BUA Dive). `after`
+    defaults to SLOW_S."""
+    after = SLOW_S if after is None else after
+    def tell() -> None:
+        try:
+            notice(after)
+        except Exception:  # only a notice
+            pass
+
+    timer = asyncio.get_running_loop().call_later(after, tell)
+    try:
+        async with contextlib.aclosing(stream) as chunks:
+            async for chunk in chunks:
+                timer.cancel()
+                yield chunk
+    finally:
+        timer.cancel()
 
 
 DRAIN_S = 1.0  # after [DONE], wait at most this long for the end of the body

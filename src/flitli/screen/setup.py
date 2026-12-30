@@ -38,7 +38,7 @@ def make_gui(cfg: Config, language: str, confirm: Callable[[str], bool],
              dry_run: bool = False, hold: Callable[[], bool] = lambda: False,
              hide_overlay: Callable[[bool], None] | None = None,
              gate: Callable[[], bool] = lambda: True, guide_only: bool = False,
-             live_screen=None) -> Callable[[str], str]:
+             live_screen=None, slow: Callable[[float], None] = lambda s: None) -> Callable[[str], str]:
     """A function goal -> result text, for Hooks.gui. It never raises: when
     the screen agent can't run, the result says why, so the main agent can
     tell the person (in their language) or find another way."""
@@ -75,7 +75,7 @@ def make_gui(cfg: Config, language: str, confirm: Callable[[str], bool],
     pace = cfg.speed_settings()
     agent = ScreenAgent(model, partial(capture.take, fmt=cfg.screenshot_format), control,
                         ScreenHooks(point=point, confirm=confirm, log=log, stopped=stopped, show=show, hold=hold,
-                                    gate=gate),
+                                    gate=gate, slow=slow),
                         language=languages.name(language) if language else "English",
                         watcher=None if controls_only else Watcher(fmt=cfg.screenshot_format, quiet_s=pace.quiet_s),
                         reader_factory=reader, live_screen=live_screen, dry_run=dry_run, guard=guard,

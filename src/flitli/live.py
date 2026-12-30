@@ -803,6 +803,11 @@ class Live:
 
         threading.Thread(target=self._quietly, args=(run,), daemon=True).start()
 
+    def _slow(self, seconds: float) -> None:
+        """No word from the model yet after `seconds`: say so, so a slow
+        model or connection does not look like Flitli being stuck."""
+        self.post(("state", "thinking", f"Waiting for the model: no answer after {seconds:.0f} s", ""))
+
     def _point_at(self, r) -> bool:
         """"where is Save?": circle the one control of that name in the front
         window, with no model call. False when none or several fit, so the
@@ -1051,11 +1056,13 @@ class Live:
                            dry_run=self.dry_run,
                            hold=self._hold if not background else (lambda: lanes.has_correction(task_id)),
                            hide_overlay=self._hide_overlay if self.cfg.show_in_recordings else None,
-                           gate=lambda: self.run_state.gate(stopped), live_screen=self._screen_json)
+                           gate=lambda: self.run_state.gate(stopped), live_screen=self._screen_json,
+                           slow=self._slow if not background else (lambda s: None))
             if lanes is not None:  # one mouse and keyboard: one task's screen step at a time (#131)
                 gui = self._screen.wrap(task_id or "1", gui, stopped)
         hooks = Hooks(confirm=confirm, say=say, log=log, gui=gui, stopped=stopped,
-                      gate=lambda: self.run_state.gate(stopped), language=lambda: replies_now().model_language)
+                      gate=lambda: self.run_state.gate(stopped), language=lambda: replies_now().model_language,
+                      slow=self._slow if not background else (lambda s: None))
         windows = self._windows()
         if windows is not None:
             hooks.window = windows.run
