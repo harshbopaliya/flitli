@@ -68,6 +68,10 @@ MAX_MARKS = 5
 LABEL_CHARS = 30
 STALE_TARGET = "the numbered control changed before input was sent; the proposed step did not run"
 EXPECT_MISSED = "a step's expected result did not show, so the rest of that answer was skipped"
+# This many steps in a row that changed nothing on screen, even after a picture: stop and say so,
+# instead of spending model turns until the step limit (idea from BUA Dive). FLITLI_STUCK_STEPS=0: never.
+STUCK_STEPS = int(os.environ.get("FLITLI_STUCK_STEPS", "5") or 0)
+STUCK = "stopped: the last {n} steps changed nothing on screen, so this way is not working"
 WAIT_DEFAULT_S = 15.0  # a wait for words: the longest it waits unless the step says "seconds"
 WAIT_MAX_S = 60.0
 WAIT_POLL_S = 0.3  # how often a wait for words reads the controls: no model call
@@ -997,6 +1001,8 @@ class ScreenAgent:
         self.steps += 1
         if note and verdict.decision == "ask":
             return "The confirmed screen action was sent, but its outcome could not be verified. Check the screen before continuing."
+        if STUCK_STEPS and self._misses >= STUCK_STEPS:
+            return STUCK.format(n=self._misses)
         return EXPECT_MISSED if missed else ""
 
     def _record(self, act: Action, decision: str, note: str) -> None:
