@@ -512,8 +512,39 @@ class Live:
             elif callable(warm):
                 warm()
             self._model = model
+            self._warm_stt()
         except Exception:  # without a warm model the task makes its own
             self._model = None
+
+    def _warm_stt(self) -> None:
+        """With the kept-open connection (llm/warm.py): open one to the
+        speech-to-text service and the screen model too, so the first thing
+        said and the first screen step skip their set-up."""
+        from .llm import warm as kept
+
+        if not kept.active():
+            return
+        from .llm.base import origin
+
+        urls = []
+        try:
+            from .voice.stt import make_stt
+
+            urls.append(getattr(make_stt(self.cfg.stt_spec(), self.cfg), "base_url", ""))
+        except Exception:  # only a head start
+            pass
+        if self.screen:
+            try:
+                from .llm import get_model
+
+                urls.append(getattr(get_model(self.cfg.screen_spec(), self.cfg), "base_url", "") or "")
+            except Exception:
+                pass
+        for url in dict.fromkeys(origin(u) for u in urls if u and u.startswith("https://")):
+            try:
+                asyncio.run(kept.prime(url))
+            except Exception:
+                pass
 
     @staticmethod
     def _quietly(fn: Callable[[], None]) -> None:

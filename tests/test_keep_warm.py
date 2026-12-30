@@ -217,7 +217,7 @@ def test_flitli_live_starts_it_at_start(tmp_path, monkeypatch):
     from flitli.hands import apps
 
     monkeypatch.setattr(apps, "installed", lambda fresh=False: {})
-    cfg = config.load(provider="fake")
+    cfg = config.load(provider="fake", stt="fake:")
     _live(cfg, tmp_path).warm_start().join(10)
     assert warm.active()
 
@@ -227,6 +227,104 @@ def test_flitli_live_leaves_it_off_when_turned_off(tmp_path, monkeypatch):
 
     monkeypatch.setattr(apps, "installed", lambda fresh=False: {})
     monkeypatch.setenv("FLITLI_KEEP_WARM", "false")
-    cfg = config.load(provider="fake")
+    cfg = config.load(provider="fake", stt="fake:")
     _live(cfg, tmp_path).warm_start().join(10)
     assert not warm.active()
+
+
+# ------------------------------------------------------------ speech-to-text goes through it too
+def _stt_server(status=200):
+    class STT(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def setup(self):
+            super().setup()
+            self.server.connections += 1
+
+        def log_message(self, *args):
+            pass
+
+        def do_HEAD(self):
+            self.send_response(404)
+            self.send_header("content-length", "0")
+            self.end_headers()
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("content-length") or 0))
+            body = json.dumps({"transcript": "hello", "language_code": "en-IN", "text": "hello"}).encode()
+            self.send_response(status)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), STT)
+    srv.connections = 0
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def test_speech_to_text_reuses_the_open_connection():
+    from flitli.voice.stt import OpenAISTT, SarvamSTT
+
+    srv = _stt_server()
+    try:
+        url = f"http://127.0.0.1:{srv.server_address[1]}"
+        warm.start()
+        sarvam = SarvamSTT("k", url, "saarika:v3", "en", "transcribe")
+        sarvam.hints = False
+        other = OpenAISTT("groq", "whisper", "k", url + "/v1", "en")
+        pcm = b"\0\0" * 1600
+        for _ in range(2):
+            assert asyncio.run(sarvam.transcribe(pcm)).text == "hello"
+            assert asyncio.run(other.transcribe(pcm)).text == "hello"
+        assert srv.connections == 1
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_speech_to_text_without_it_opens_one_each_time():
+    from flitli.voice.stt import SarvamSTT
+
+    srv = _stt_server()
+    try:
+        sarvam = SarvamSTT("k", f"http://127.0.0.1:{srv.server_address[1]}", "saarika:v3", "en", "transcribe")
+        sarvam.hints = False
+        for _ in range(2):
+            assert asyncio.run(sarvam.transcribe(b"\0\0" * 1600)).text == "hello"
+        assert srv.connections == 2
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_flitli_live_opens_the_speech_to_text_connection_too(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import flitli.voice.stt as stt_mod
+
+    heads = []
+    warm.start(transport=httpx.MockTransport(lambda r: heads.append(str(r.url)) or httpx.Response(404)))
+    monkeypatch.setattr(stt_mod, "make_stt", lambda spec, cfg: SimpleNamespace(base_url="https://api.sarvam.ai"))
+    _live(config.load(provider="fake", stt="fake:"), tmp_path)._warm_stt()
+    assert heads == ["https://api.sarvam.ai/"]
+
+
+def test_flitli_live_opens_the_screen_models_connection_too(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import flitli.llm as llm_mod
+    import flitli.voice.stt as stt_mod
+    from flitli.live import Live
+
+    heads = []
+    warm.start(transport=httpx.MockTransport(lambda r: heads.append(str(r.url)) or httpx.Response(404)))
+    monkeypatch.setattr(stt_mod, "make_stt", lambda spec, cfg: SimpleNamespace(base_url="https://api.sarvam.ai"))
+    monkeypatch.setattr(llm_mod, "get_model", lambda spec, cfg: SimpleNamespace(
+        base_url="https://generativelanguage.googleapis.com/v1beta"))
+    cfg = config.load(provider="fake", stt="fake:")
+    monkeypatch.setattr(type(cfg), "screen_spec", lambda self: "gemini:x")
+    Live(cfg, lambda e: None, speak=False, cwd=str(tmp_path), screen=True)._warm_stt()
+    assert heads == ["https://api.sarvam.ai/", "https://generativelanguage.googleapis.com/"]
