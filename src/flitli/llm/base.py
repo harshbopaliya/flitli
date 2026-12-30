@@ -325,6 +325,7 @@ class HTTPModel:
     usage: Usage = field(default_factory=Usage)
     reasoning: str = "off"  # one of config.REASONING_LEVELS
     prompt_cache: bool = True  # ask the provider to reuse the repeated start of the prompt (config prompt_cache)
+    fast_mode: bool = False  # OpenAI's Fast mode (service_tier "fast"): quicker, about twice the price (config fast_mode)
 
     def __post_init__(self) -> None:
         """Hook for adapters that adjust their URL or model after creation."""
