@@ -518,20 +518,33 @@ class Live:
 
     def _warm_stt(self) -> None:
         """With the kept-open connection (llm/warm.py): open one to the
-        speech-to-text service too, so the first thing said skips its set-up."""
+        speech-to-text service and the screen model too, so the first thing
+        said and the first screen step skip their set-up."""
         from .llm import warm as kept
 
         if not kept.active():
             return
+        from .llm.base import origin
+
+        urls = []
         try:
-            from .llm.base import origin
             from .voice.stt import make_stt
 
-            url = getattr(make_stt(self.cfg.stt_spec(), self.cfg), "base_url", "")
-            if url.startswith("https://"):
-                asyncio.run(kept.prime(origin(url)))
+            urls.append(getattr(make_stt(self.cfg.stt_spec(), self.cfg), "base_url", ""))
         except Exception:  # only a head start
             pass
+        if self.screen:
+            try:
+                from .llm import get_model
+
+                urls.append(getattr(get_model(self.cfg.screen_spec(), self.cfg), "base_url", "") or "")
+            except Exception:
+                pass
+        for url in dict.fromkeys(origin(u) for u in urls if u and u.startswith("https://")):
+            try:
+                asyncio.run(kept.prime(url))
+            except Exception:
+                pass
 
     @staticmethod
     def _quietly(fn: Callable[[], None]) -> None:

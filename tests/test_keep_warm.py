@@ -310,3 +310,21 @@ def test_flitli_live_opens_the_speech_to_text_connection_too(tmp_path, monkeypat
     monkeypatch.setattr(stt_mod, "make_stt", lambda spec, cfg: SimpleNamespace(base_url="https://api.sarvam.ai"))
     _live(config.load(provider="fake", stt="fake:"), tmp_path)._warm_stt()
     assert heads == ["https://api.sarvam.ai/"]
+
+
+def test_flitli_live_opens_the_screen_models_connection_too(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import flitli.llm as llm_mod
+    import flitli.voice.stt as stt_mod
+    from flitli.live import Live
+
+    heads = []
+    warm.start(transport=httpx.MockTransport(lambda r: heads.append(str(r.url)) or httpx.Response(404)))
+    monkeypatch.setattr(stt_mod, "make_stt", lambda spec, cfg: SimpleNamespace(base_url="https://api.sarvam.ai"))
+    monkeypatch.setattr(llm_mod, "get_model", lambda spec, cfg: SimpleNamespace(
+        base_url="https://generativelanguage.googleapis.com/v1beta"))
+    cfg = config.load(provider="fake", stt="fake:")
+    monkeypatch.setattr(type(cfg), "screen_spec", lambda self: "gemini:x")
+    Live(cfg, lambda e: None, speak=False, cwd=str(tmp_path), screen=True)._warm_stt()
+    assert heads == ["https://api.sarvam.ai/", "https://generativelanguage.googleapis.com/"]
