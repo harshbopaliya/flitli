@@ -458,6 +458,10 @@ class Live:
                 self._quietly(lambda: __import__("flitli.screen.setup"))
             self._warm()
 
+        if getattr(self.cfg, "keep_warm", False):  # the model's connection stays open between tasks
+            from .llm import warm as kept
+
+            self._quietly(kept.start)
         if self.screen:  # "open Excel" with no model call: the apps on this computer, on its own thread
             from .screen import open_app
 

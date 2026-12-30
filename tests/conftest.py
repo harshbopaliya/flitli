@@ -57,6 +57,11 @@ def clean_env(monkeypatch, tmp_path):
     from flitli.voice.gemini_live import forget_handles
 
     forget_handles()  # and Gemini Live's resumption handles (#180)
+    monkeypatch.delenv("FLITLI_KEEP_WARM", raising=False)
+    yield
+    from flitli.llm import warm
+
+    warm.stop()  # a test's kept-open connection never reaches the next test
 
 
 def last_state(events):
