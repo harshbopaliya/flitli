@@ -519,6 +519,10 @@ def cmd_doctor(args) -> int:
         from .voice import live_check
 
         return live_check.hear_main(load(args.config))
+    if getattr(args, "net", False):  # what a kept-open connection saves on this network (#211)
+        from . import netcheck
+
+        return netcheck.main(load(args.config))
     if getattr(args, "live", False):  # the live voice services, for real (#174)
         from .voice import live_check
 
@@ -839,6 +843,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="with --speed: how much the model thinks (default off); repeat it to compare, "
                           "e.g. --reasoning off --reasoning default")
     doc.add_argument("--runs", type=int, default=1, help="with --speed: calls per model; times are the median (default 1)")
+    doc.add_argument("--net", action="store_true",
+                     help="time a new connection to each service against a kept-open one (a HEAD, no key, nothing charged)")
     doc.add_argument("--live", action="store_true",
                      help="try each live voice service (Gemini Live, OpenAI Realtime, Sarvam) with one short turn")
     doc.add_argument("--hear", action="store_true",
