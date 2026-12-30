@@ -886,14 +886,14 @@ class Live:
             done = instant.do(r.action, r.target)
             if quiet:
                 return done.ok
-            if not done.ok and (r.action in ("switch_to", "open_app", "new_window", "web_search", "open_site")
+            if not done.ok and (r.action in ("switch_to", "open_app", "new_window", "web_search", "open_site", "youtube_search")
                                 or sys.platform != "win32"):
                 return False  # not open yet: the agent can open it
             if done.ok:
                 said = done.said
-                if r.action in ("open_app", "new_window", "web_search", "open_site"):  # said aloud too, for people who don't see the screen
+                if r.action in ("open_app", "new_window", "web_search", "open_site", "youtube_search"):  # said aloud too
                     language = self.language or self._conv_language
-                    said = (languages.searching(r.target, language) if r.action == "web_search" else
+                    said = (languages.searching(r.target, language) if r.action in ("web_search", "youtube_search") else
                             languages.opening(done.said.removeprefix("Opened a new ").removeprefix("Opened ").split(" in ")[0],
                                               language))
                     self._say_line(said, language or "en")

@@ -131,6 +131,14 @@ def open_site(key: str, in_window=_site_window, opener=_open) -> str:
     return "a new tab"
 
 
+def youtube(query: str, opener=_open) -> str:
+    """YouTube's results for `query`, in a new tab of the person's browser."""
+    if not query.strip():
+        raise ValueError("nothing to search for")
+    opener("https://www.youtube.com/results?search_query=" + quote_plus(" ".join(query.split())[:MAX_QUERY]))
+    return "in a new tab"
+
+
 def search(query: str, in_tab=_in_tab, opener=_open) -> str:
     """Search Google for `query`; returns where it went."""
     if not query.strip():
