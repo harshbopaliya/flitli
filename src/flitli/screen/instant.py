@@ -30,6 +30,8 @@ ACTIONS: dict[str, str] = {
     "open_app": "open an installed app alone or focus its existing window (required target: app name)",
     "new_window": "open one more window of an app, also when it is already open (required target: app name)",
     "web_search": "search Google in the user's browser and show the results (required target: the words to search)",
+    "open_site": "open a well-known website (YouTube, Gmail, GitHub, LinkedIn, WhatsApp Web, ...) in the browser, "
+                 "or bring the window showing it to the front (required target: the site's name)",
     "maximize": "make the front window fill its screen",
     "minimize": "minimize the front window",
     "restore": "bring the front window back to its normal size",
@@ -51,7 +53,7 @@ ACTIONS: dict[str, str] = {
     "dark_mode_on": "turn on dark mode for Windows and apps",
     "dark_mode_off": "turn on light mode for Windows and apps",
 }
-NEEDS_TARGET = {"open_app", "new_window", "web_search", "tile", "move_to_screen", "switch_to"}
+NEEDS_TARGET = {"open_app", "new_window", "web_search", "open_site", "tile", "move_to_screen", "switch_to"}
 
 # the only kinds of step an instant action takes; nothing closes, deletes or sends, and the only typing is a
 # search in the address bar of a Google tab (web.py)
@@ -272,6 +274,18 @@ def do(action: str, target: str | None = None, desk: Desktop | None = None) -> R
             return Result(False, f"Could not search: {exc}")
         return Result(True, f"Searched Google for {target}, {where}", [Step("web_search", value=target or "")],
                       (time.perf_counter() - t0) * 1000)
+    if action == "open_site":
+        from . import web
+
+        key = web.site(target or "")
+        if not key:
+            return Result(False, "Not a site I know")
+        try:
+            where = web.open_site(key)
+        except (OSError, RuntimeError) as exc:
+            return Result(False, f"Could not open {web.SITES[key][1]}: {exc}")
+        return Result(True, f"Opened {web.SITES[key][1]} in {where}", [Step("open_site", value=key)],
+                      (time.perf_counter() - t0) * 1000)
     if action in ("open_app", "new_window"):
         from . import open_app
 
@@ -334,6 +348,7 @@ TOOL = {
             "target": {"type": "string", "description": "tile: 2, 3 or 4, or window names; move_to_screen: next, other, left, "
                                                          "right, centre, top, bottom, primary or a number; "
                                                          "switch_to, open_app or new_window: the app's name; "
+                                                         "open_site: the site's name; "
                                                          "web_search: the words to search, as the user said them"},
         },
         "required": ["action"],

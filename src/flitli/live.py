@@ -770,7 +770,7 @@ class Live:
         if r is None:
             return False
         opened = self._opened_early
-        if (opened is not None and r.kind == "instant" and r.action == "open_app" and opened[1].target == r.target
+        if (opened is not None and r.kind == "instant" and r.action in ("open_app", "open_site") and opened[1].target == r.target
                 and self.clock() - opened[2] < OPENED_EARLY_S):  # opened while they talked; the rest was not heard
             self._opened_early = None
             self.post(("state", "done", r.why, "instant"))
@@ -827,7 +827,8 @@ class Live:
                 from .screen import instant
 
                 if instant.do(r.action, r.target).ok:
-                    self._opened_early = (r.why.removeprefix("open app ").strip() or r.target, r, self.clock())
+                    self._opened_early = (r.why.removeprefix("open app ").removeprefix("open ").strip() or r.target, r,
+                                          self.clock())
                     self.post(("show", {"kind": "plan", "steps": [f"1. {r.why} (while you speak)"]}))
             finally:
                 self._opening_early = False
@@ -885,14 +886,16 @@ class Live:
             done = instant.do(r.action, r.target)
             if quiet:
                 return done.ok
-            if not done.ok and (r.action in ("switch_to", "open_app", "new_window", "web_search") or sys.platform != "win32"):
+            if not done.ok and (r.action in ("switch_to", "open_app", "new_window", "web_search", "open_site")
+                                or sys.platform != "win32"):
                 return False  # not open yet: the agent can open it
             if done.ok:
                 said = done.said
-                if r.action in ("open_app", "new_window", "web_search"):  # said aloud too, for people who don't see the screen
+                if r.action in ("open_app", "new_window", "web_search", "open_site"):  # said aloud too, for people who don't see the screen
                     language = self.language or self._conv_language
                     said = (languages.searching(r.target, language) if r.action == "web_search" else
-                            languages.opening(done.said.removeprefix("Opened a new ").removeprefix("Opened "), language))
+                            languages.opening(done.said.removeprefix("Opened a new ").removeprefix("Opened ").split(" in ")[0],
+                                              language))
                     self._say_line(said, language or "en")
                 self.post(("state", "done", said, f"instant, {done.ms:.0f} ms"))
             else:
