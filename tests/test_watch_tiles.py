@@ -71,11 +71,16 @@ def test_a_change_elsewhere_still_counts():
     with _watcher(screen) as w:
         _played(w)
         moving = w.busy()
+        before = time.monotonic()
         screen.popup = True  # the step's own result, outside the video
-        time.sleep(0.05)
-        changed_at = time.monotonic()
+        popup = 39  # the bottom-right tile, where the popup is
+        end = before + 2.0
+        while w._tile_at[popup] < before and time.monotonic() < end:  # the watcher has seen it
+            time.sleep(0.005)
+        seen = w._tile_at[popup]
+        assert seen >= before
         assert w.settle(timeout=2.0, ignore=moving)
-        assert time.monotonic() - changed_at >= 0.1  # it waited for the popup to rest
+        assert time.monotonic() - seen >= w.quiet_s - 0.01  # it waited for the popup to rest
 
 
 def test_nothing_is_busy_on_a_still_screen_or_when_most_of_it_moves(monkeypatch):
