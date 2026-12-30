@@ -68,6 +68,9 @@ MAX_MARKS = 5
 LABEL_CHARS = 30
 STALE_TARGET = "the numbered control changed before input was sent; the proposed step did not run"
 EXPECT_MISSED = "a step's expected result did not show, so the rest of that answer was skipped"
+WAIT_DEFAULT_S = 15.0  # a wait for words: the longest it waits unless the step says "seconds"
+WAIT_MAX_S = 60.0
+WAIT_POLL_S = 0.3  # how often a wait for words reads the controls: no model call
 
 PROMPT = """You operate a Windows computer for a person who is not technical, using the mouse and
 keyboard like a person. The person's goal and their language come with the first screen.
@@ -111,7 +114,11 @@ Be careful with the person's things, like a thoughtful helper:
     mark that step "risky": true so the person is asked.
   key      "keys": a key or combination, e.g. "enter", "ctrl+s", "alt+f4", "win"
   scroll   "target": N or x, y, and "amount": negative scrolls down, positive up
-  wait     the app is still loading
+  wait     the app is still loading. Add "until": words that will show once it is ready ("Save|Retry": either),
+           or "gone": words shown while it is busy ("Uploading"), and "seconds": the most to wait (default 15,
+           at most 60). They are checked on the controls several times a second with no model call, and the
+           next step runs the moment they show or go, e.g. {{"action": "wait", "gone": "Uploading", "seconds": 30}}.
+           Without them it waits one second.
   done     "summary": one short sentence, the goal is reached (only on its own, after checking the screen)
   fail     "summary": why it cannot be done
 Always add "why": a few plain words a person can follow, written in the person's language.
@@ -153,6 +160,9 @@ class Action:
     to_label: str = ""
     marks: list = field(default_factory=list)  # guide: a few drawings on controls, by number
     expect: str = ""  # words that show on screen once the step worked; checked before the next step runs
+    until: str = ""  # wait: words, "|" between choices, that show once the app is ready
+    gone: str = ""  # wait: words that show while it is busy
+    seconds: float = 0.0  # wait: the longest to wait for them
     control_kind: str = ""  # the target control's kind and name, kept apart for learned skills
     control_name: str = ""
 
@@ -283,6 +293,14 @@ def action_from(data: dict) -> Action:
         act.window = str(data.get("window", "")).strip()
         if not act.window:
             raise ValueError("focus needs a window title")
+    if kind == "wait":
+        act.until = str(data.get("until") or data.get("for") or "").strip()[:80]
+        act.gone = str(data.get("gone") or "").strip()[:80]
+        try:
+            seconds = float(data.get("seconds") or WAIT_DEFAULT_S)
+        except (TypeError, ValueError):
+            seconds = WAIT_DEFAULT_S
+        act.seconds = min(max(seconds, 0.5), WAIT_MAX_S)
     return act
 
 
@@ -934,7 +952,12 @@ class ScreenAgent:
         before = self._signature()
         t_do = time.monotonic()
         self._gen += 1  # whatever the step does, the controls read before it are old now
-        self._do(act, shot)
+        waited = ""
+        if act.action == "wait" and (act.until or act.gone):
+            self._show({"kind": "wait"})
+            waited = await asyncio.to_thread(self._wait_for_words, act)
+        else:
+            self._do(act, shot)
         self._audit(act, "done", risky=verdict.decision == "ask")
         if act.action == "drag" and act.ex is not None:
             self._left_at = (act.ex, act.ey)  # the pointer ends where it was dropped
@@ -955,6 +978,9 @@ class ScreenAgent:
             self._misses = 0
         shows = await asyncio.to_thread(self._expect_shows, act) if act.expect else None
         missed = shows is False
+        if waited:
+            note += waited
+            missed = missed or waited.startswith(" (waited the whole")
         if missed:
             note += f' (expected "{act.expect}" to show, but it is not on screen)'
         elif shows and shown_before is False and not note:
@@ -1063,6 +1089,54 @@ class ScreenAgent:
         want = act.expect.casefold()
         texts = [snap.title, *snap.windows] + [t for e in snap.items for t in (e.name, e.value)]
         return any(want in (t or "").casefold() for t in texts)
+
+    def _words_show(self, words: str, typed_too: bool = True) -> bool | None:
+        """Whether any of `words` ("Save|Retry") is in the front window's
+        controls now; None without a control list. With typed_too False the
+        focused box's own text does not count: after typing "Siam" in a search
+        box, a wait for "Siam" waits for results, not for the box."""
+        self._gen += 1  # read the controls again, even when the picture has not changed
+        snap, _ = self._read()
+        if snap is None:
+            return None
+        texts = [snap.title, *snap.windows]
+        for e in snap.items:
+            texts.append(e.name)
+            if typed_too or not e.focused:
+                texts.append(e.value)
+        texts = [(t or "").casefold() for t in texts]
+        choices = [w.strip().casefold() for w in words.split("|") if w.strip()]
+        return any(w in t for w in choices for t in texts)
+
+    def _wait_for_words(self, act: Action) -> str:
+        """A wait step with "until" or "gone": look at the controls every
+        WAIT_POLL_S, with no model call, until the words show (or go), the
+        time is up, the person stops or takes the mouse. Returns a note."""
+        began = time.monotonic()
+        end = began + (act.seconds or WAIT_DEFAULT_S)
+
+        def ready() -> bool | None:
+            shown = self._words_show(act.until, typed_too=False) if act.until else True
+            if shown is None:
+                return None
+            hidden = self._words_show(act.gone) if act.gone else False
+            return None if hidden is None else bool(shown and not hidden)
+
+        what = " and ".join(part for part in (f'"{act.until}" to show' if act.until else "",
+                                              f'"{act.gone}" to go' if act.gone else "") if part)
+        while True:
+            state = ready()
+            took = time.monotonic() - began
+            if state is None:  # no control list: wait as before
+                time.sleep(1.0)
+                return f" (could not check for {what}: no control list, waited 1 s)"
+            if state:
+                return f" (waited {took:.1f} s for {what})"
+            if self.hooks.stopped() or self._taken_over():
+                return f" (stopped waiting for {what} after {took:.1f} s)"
+            if time.monotonic() >= end:
+                return f" (waited the whole {act.seconds:g} s, but {what} did not happen)"
+            time.sleep(min(WAIT_POLL_S, max(0.0, end - time.monotonic())))
 
     def _taken_over(self) -> bool:
         """True when the pointer is no longer where the agent left it."""
@@ -1219,5 +1293,7 @@ def _describe(act: Action) -> str:
         return f"drag from {_place(act.target, act.x, act.y)} to {_place(act.to_target, act.tx, act.ty)}: {act.why}"
     where = f" #{act.target}" if act.target is not None else (f" at ({act.x:.0f}, {act.y:.0f})" if act.x is not None else "")
     what = {"type": f' "{act.text[:60]}"', "key": f" {act.keys}", "scroll": f" {act.amount}",
-            "focus": f' "{act.window}"', "open": f" {act.app}"}.get(act.action, "")
+            "focus": f' "{act.window}"', "open": f" {act.app}",
+            "wait": (f' until "{act.until}"' if act.until else "") + (f' until "{act.gone}" is gone' if act.gone else "")
+            }.get(act.action, "")
     return f"{act.action}{where}{what}: {act.why}"
