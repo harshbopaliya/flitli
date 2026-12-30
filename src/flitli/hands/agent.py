@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Callable
 
 from .. import languages
-from ..llm.base import CONTEXT_MARK, Message
+from ..llm.base import CONTEXT_MARK, Message, noticing_slow
 from ..llm.pricing import cost_inr, reported_cost_inr, stt_cost_inr, translate_cost_inr, tts_cost_inr
 from . import apps, browser, shell
 from .filetree import FileTree, user_folders
@@ -201,6 +201,7 @@ class Hooks:
     language: Callable[[], str] = lambda: ""
     # the task's last line is about to be said: a change said from now on needs a new task
     closing: Callable[[], None] = lambda: None
+    slow: Callable[[float], None] = lambda s: None  # no word from the model after s seconds: tell the person
 
 
 @dataclass
@@ -886,7 +887,7 @@ class DoAgent:
                                        images=last.images)
             asked = time.perf_counter()
             try:
-                async for chunk in self.provider.stream(compact(messages), max_tokens=MAX_REPLY_TOKENS):
+                async for chunk in noticing_slow(self.provider.stream(compact(messages), max_tokens=MAX_REPLY_TOKENS), self.hooks.slow):
                     reply += chunk
             finally:  # a call cut short by a stop or a failure still took time and tokens
                 took = (time.perf_counter() - asked) * 1000

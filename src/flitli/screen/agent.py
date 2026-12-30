@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from ..llm.base import Message
+from ..llm.base import Message, noticing_slow
 from . import control as control_mod
 from .capture import Shot
 from .elements import Numbering, Perception
@@ -316,6 +316,7 @@ class ScreenHooks:
     # the main agent hears it.
     hold: Callable[[], bool] = lambda: False
     gate: Callable[[], bool] = lambda: True  # the status pill (#42): waits while paused, False when stopping
+    slow: Callable[[float], None] = lambda s: None  # no word from the model after s seconds
 
 
 @dataclass
@@ -555,7 +556,7 @@ class ScreenAgent:
             if su is not None:  # count this turn's screen-model request only
                 su.input_tokens = su.output_tokens = 0
             try:
-                async with contextlib.aclosing(self.model.stream(messages, max_tokens=700)) as chunks:
+                async with contextlib.aclosing(noticing_slow(self.model.stream(messages, max_tokens=700), self.hooks.slow)) as chunks:
                     async for chunk in chunks:
                         t_first = t_first or time.monotonic()
                         for data in parser.feed(chunk):
