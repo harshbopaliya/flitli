@@ -571,3 +571,33 @@ def bring_to_front(name: str) -> str | None:  # pragma: no cover - needs Windows
             front_window(hwnd)
             return title
     return None
+
+
+def find_named(snap: Snapshot | None, name: str) -> Element | None:
+    """The one control whose name is `name` ("where is Save?"), or that holds
+    it; None when no control or more than one fits, so the agent decides. A
+    name in Devanagari or Gujarati script is also tried in Latin letters."""
+    if snap is None or not name.strip():
+        return None
+    from .open_app import _latin
+
+    wanted = [name.casefold().strip()]
+    latin = _latin(wanted[0])
+    if latin and latin != wanted[0] and len(latin) >= 3:
+        wanted.append(latin)
+    for word in (" button", " option", " menu", " icon", " tab", " box"):
+        if wanted[0].endswith(word):
+            wanted.append(wanted[0][: -len(word)].strip())
+    items = [e for e in snap.items if e.name and not e.password and not e.frame]
+    for want in wanted:
+        exact = [e for e in items if e.name.casefold().strip() == want]
+        if len(exact) == 1:
+            return exact[0]
+        if exact:
+            return None
+        holding = [e for e in items if want in e.name.casefold()]
+        if len(holding) == 1:
+            return holding[0]
+        if holding:
+            return None
+    return None

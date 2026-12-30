@@ -27,6 +27,7 @@ marks a file no native speaker has checked yet.
 from __future__ import annotations
 
 import json
+import os
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -71,7 +72,7 @@ MAX_WORDS = 8  # longer than this is a real task, not a reflex
 
 @dataclass
 class Reflex:
-    kind: str  # "scroll", "key" or "instant"
+    kind: str  # "scroll", "key", "instant" or "where" (target: a control's name to point at)
     amount: int = 0  # scroll: negative is down
     keys: str = ""
     why: str = ""
@@ -211,8 +212,40 @@ def _instant(text: str) -> Reflex | None:
     return None
 
 
+# "where is Save?": point at the control with no model call (idea from BUA Dive's "show me where")
+WHERE = [re.compile(p) for p in (
+    r"^(?:(?:can you |please )?show me )?where(?:'s| is| are) (?:the |my )?(?P<name>.+?)$",
+    r"^(?:(?:can you |please )?show me )?where (?:the |my )?(?P<name>.+?) (?:is|are)$",
+    r"^where (?:can|do) i (?:find|see|click) (?:the |my )?(?P<name>.+?)$",
+    r"^(?:point (?:to|at)|show me) (?:the |my )?(?P<name>.+?) (?:button|option|menu|icon|tab|box)$",
+    r"^(?P<name>.+?) (?:kahan|kahaan|kaha|kidhar) (?:hai|he|h)$",
+    r"^(?P<name>.+?) (?:कहाँ|कहां|कहा|किधर) (?:है|हैं)$",
+    r"^(?P<name>.+?) (?:kya|kyan|kyaa|kyaan) (?:che|chhe|6e)$",
+    r"^(?P<name>.+?) (?:ક્યાં|કયાં|ક્યા) છે$",
+)]
+WHERE_WORDS = 4  # longer than this is a question for the agent
+LOCAL_WHERE = os.environ.get("FLITLI_LOCAL_WHERE", "1") != "0"
+
+
+def where(text: str) -> str:
+    """The name in "where is the Save button?" ("save button"), or ""."""
+    if not LOCAL_WHERE:
+        return ""
+    raw = " ".join(unicodedata.normalize("NFC", text or "").casefold().strip().rstrip(".!?,\u0964\u0965\u061f ").split())
+    for pattern in WHERE:
+        m = pattern.match(raw)
+        if m:
+            name = m["name"].strip(" \"'“”‘’")
+            if name and len(name.split()) <= WHERE_WORDS and not re.search(r"\b(?:i|you|we|it|this|that)\b", name):
+                return name
+    return ""
+
+
 def match(text: str) -> Reflex | None:
     """A reflex for `text`, or None when it needs the agent."""
+    name = where(text)
+    if name:
+        return Reflex("where", why=f"show where {name} is", target=name)
     t = _clean(text)
     words = t.split()
     if not words:
@@ -248,7 +281,7 @@ EARLY_ACTIONS = frozenset({"maximize", "restore", "minimize", "snap_left", "snap
 def early(text: str) -> Reflex | None:
     """match(), for words that may still change: only what is safe to have done."""
     r = match(text)
-    if r is None or r.kind == "key" and r.keys not in EARLY_KEYS or r.kind == "instant" and r.action not in EARLY_ACTIONS:
+    if r is None or r.kind == "where" or r.kind == "key" and r.keys not in EARLY_KEYS or r.kind == "instant" and r.action not in EARLY_ACTIONS:
         return None
     return r
 
@@ -280,4 +313,6 @@ def format_plan(r: Reflex, step: int = 1) -> str:
         return f"{step}. scroll {direction} ({r.amount:+d})"
     if r.kind == "instant":
         return f"{step}. instant {r.why}"
+    if r.kind == "where":
+        return f"{step}. point at {r.target}"
     return f"{step}. key {r.keys} ({r.why})"
