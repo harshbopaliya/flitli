@@ -95,7 +95,7 @@ def cmd_do(args) -> int:
     cfg = load(args.config, provider=args.provider, task_fast=getattr(args, "task_fast", None), stt=args.stt, voice_layer=args.voice_layer, language=args.language, max_turns=args.max_turns,
                screen=args.screen, reasoning=args.reasoning, translate=_translate(args), speed=args.speed,
                camera=getattr(args, "camera", None), instructions_file=getattr(args, "instructions_file", None),
-               **_route_args(args))
+               fast_mode=getattr(args, "fast_mode", None), **_route_args(args))
     task = " ".join(args.task).strip()
     if not task and not (args.voice or args.voice_file) and sys.stdin.isatty():
         return interactive(args, cfg)
@@ -269,7 +269,7 @@ def cmd_live(args) -> int:
                show_in_recordings=args.show_in_recordings, reasoning=args.reasoning, speed=args.speed,
                translate=_translate(args), camera=getattr(args, "camera", None),
                always_listen=getattr(args, "always_listen", None), pause_ms=getattr(args, "pause_ms", None),
-               early_open=getattr(args, "early_open", None),
+               early_open=getattr(args, "early_open", None), fast_mode=getattr(args, "fast_mode", None),
                instructions_file=getattr(args, "instructions_file", None), **_route_args(args))
     from .ui.setup import configure, configure_local_input, validate_bridge
 
@@ -569,6 +569,7 @@ def cmd_doctor(args) -> int:
           f"small screen model {fast or 'off'}, settle {pace.settle_s:g} s, quiet {pace.quiet_s:g} s, "
           f"pointer x{pace.flight:g}; change it with --speed fast|balanced|smart)")
     print(f"Prompt cache: {'on' if cfg.prompt_cache else 'off'}")
+    print(f"OpenAI Fast mode: {'on (about twice the price)' if cfg.fast_mode else 'off'}")
     print(f"First-turn task model: {cfg.task_fast_spec() or 'off'}" + (" (not used: routing is on)" if cfg.route else ""))
     _print_routing(cfg)
     try:
@@ -719,6 +720,8 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--screen", help="model that looks at the screen for gui steps, e.g. anthropic:claude-haiku-5-5")
     d.add_argument("--reasoning", choices=REASONING_LEVELS, help=REASONING_HELP)
     d.add_argument("--speed", choices=SPEEDS, help=SPEED_HELP)
+    d.add_argument("--fast-mode", action="store_true", default=None,
+                   help="OpenAI models only: ask for OpenAI's Fast mode, quicker answers at about twice the price")
     d_tr = d.add_mutually_exclusive_group()
     d_tr.add_argument("--translate", help=TRANSLATE_HELP)
     d_tr.add_argument("--no-translate", action="store_true", help=NO_TRANSLATE_HELP)
@@ -777,6 +780,8 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--pause-ms", type=int, default=None, metavar="MS",
                     help="how long a pause ends what you said, in ms (default 750, 700 with --speed fast; "
                          "1000 was the old wait; 300 to 5000)")
+    lv.add_argument("--fast-mode", action="store_true", default=None,
+                    help="OpenAI models only: ask for OpenAI's Fast mode, quicker answers at about twice the price")
     lv.add_argument("--early-open", action="store_true", default=None,
                     help='"open Notepad and type ..." opens Notepad while you are still saying the rest (off by default)')
     lv.add_argument("--stream-input", action="store_true",

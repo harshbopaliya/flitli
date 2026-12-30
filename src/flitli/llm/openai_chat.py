@@ -31,9 +31,12 @@ def learn(key: tuple, error: str) -> bool:
     if not error.startswith(("HTTP 400", "HTTP 422")):
         return False
     low = error.lower()
+    fix = _learned.setdefault(key, {})
+    if "service_tier" in low and fix.get("service_tier", True):  # this model has no Fast mode: send without it
+        fix["service_tier"] = False
+        return True
     if not any(word in low for word in _REFUSED):
         return False  # a value too large, say: sending another name won't help
-    fix = _learned.setdefault(key, {})
     if "stream_options" in low and fix.get("stream_options", True):
         fix["stream_options"] = False
         return True
@@ -168,6 +171,9 @@ class OpenAIChat(HTTPModel):
             system = split_system("".join(m.content for m in messages if m.role == "system"))[0]
             if system:
                 body["prompt_cache_key"] = "flitli-" + hashlib.sha256(system.encode("utf-8")).hexdigest()[:16]
+        if (self.fast_mode and self.vendor == "openai" and self.base_url.startswith("https://api.openai.com/")
+                and fix.get("service_tier", True)):
+            body["service_tier"] = "fast"  # OpenAI's Fast mode (formerly priority processing): billed at a higher rate
         steps = self.reasoning_steps()
         return self.apply_reasoning(body, steps[self.reasoning_step() if step is None else step])
 
