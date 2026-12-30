@@ -174,6 +174,7 @@ async def _sse_once(client: httpx.AsyncClient, url: str, headers: dict, payload:
                 if not data:
                     continue
                 if data == "[DONE]":
+                    await _drain(lines)  # so the connection can be used again
                     return
                 try:
                     event = json.loads(data)
@@ -181,6 +182,22 @@ async def _sse_once(client: httpx.AsyncClient, url: str, headers: dict, payload:
                     continue
                 if isinstance(event, dict):
                     yield event
+
+
+DRAIN_S = 1.0  # after [DONE], wait at most this long for the end of the body
+
+
+async def _drain(lines) -> None:
+    """Read what is left of a reply's body after [DONE] (normally nothing but
+    its end). A body left unread closes its connection, and the next request
+    then opens a new one: DNS, TCP and TLS again. A server that keeps sending
+    is left alone after DRAIN_S."""
+    async def rest() -> None:
+        async for _ in lines:
+            pass
+
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(rest(), DRAIN_S)
 
 
 @contextlib.asynccontextmanager
@@ -294,10 +311,23 @@ class HTTPModel:
         """The client given at creation (tests), else the running loop's shared one."""
         return self.client if self.client is not None else shared_client()
 
+    def pooled(self) -> bool:
+        """True when requests go through the connection kept open between
+        tasks (warm.py, flitli live); a client given at creation wins."""
+        from . import warm
+
+        return self.client is None and warm.active()
+
     async def warm(self) -> None:
         """Open the connection to the provider ahead of the first real call, so
-        that call skips DNS and the TLS handshake. Sends no key; never fails."""
+        that call skips DNS and the TLS handshake. Sends no key; never fails.
+        With the kept-open connection (warm.py) it stays open for later tasks."""
         if not self.base_url:
+            return
+        if self.pooled():
+            from . import warm
+
+            await warm.prime(origin(self.base_url))
             return
         try:
             await self.http().head(origin(self.base_url), timeout=WARM_TIMEOUT)
@@ -312,7 +342,12 @@ class HTTPModel:
     async def get_json(self, url: str, headers: dict[str, str] | None = None) -> dict:
         """GET JSON from `url`, scrubbing any error text before raising ModelError."""
         try:
-            resp = await self.http().get(url, headers=headers or {}, timeout=TIMEOUT)
+            if self.pooled():
+                from . import warm
+
+                resp = await warm.request("GET", url, headers=headers or {}, timeout=TIMEOUT)
+            else:
+                resp = await self.http().get(url, headers=headers or {}, timeout=TIMEOUT)
         except httpx.TransportError as exc:
             raise ModelError(f"network problem: {type(exc).__name__}. Check your internet connection.") from None
         if resp.status_code >= 400:
@@ -371,7 +406,13 @@ class HTTPModel:
     async def _stream_sse(self, url: str, headers: dict[str, str], payload: dict) -> AsyncIterator[dict]:
         """Stream SSE events and enrich HTTP 403 errors with closest available models."""
         try:
-            async with contextlib.aclosing(sse_events(self.http(), url, headers, payload)) as events:
+            if self.pooled():
+                from . import warm
+
+                stream = warm.sse(url, headers, payload)
+            else:
+                stream = sse_events(self.http(), url, headers, payload)
+            async with contextlib.aclosing(stream) as events:
                 async for event in events:
                     yield event
         except ModelError as exc:
