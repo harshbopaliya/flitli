@@ -167,7 +167,7 @@ def _open_patterns(action: str = "open_app") -> tuple[re.Pattern, ...]:
 
 def _instant(text: str) -> Reflex | None:
     # Opening must preserve the entire request: stripping fillers can hide a second task.
-    from . import open_app
+    from . import open_app, web
 
     raw = " ".join(unicodedata.normalize("NFC", text).casefold().strip().rstrip(".!?,\u0964\u0965\u061f\u06d4 ").split())
     for action in ("new_window", "open_app"):
@@ -178,6 +178,9 @@ def _instant(text: str) -> Reflex | None:
                 if app is not None:
                     why = f"open app {app.display_name}" if action == "open_app" else f"new {app.display_name} window"
                     return Reflex("instant", why=why, action=action, target=app.name)
+                key = web.site(m["app"]) if action == "open_app" and LOCAL_SITES else ""
+                if key:  # not an installed app, but a well-known site: "open YouTube"
+                    return Reflex("instant", why=f"open {web.SITES[key][1]}", action="open_site", target=key)
     # the phrase that explains the most words wins: "google ma X search karo", not "google" + the rest
     queries = [m["query"] for m in (p.fullmatch(raw) for p in _open_patterns("web_search")) if m]
     if queries:
@@ -225,6 +228,7 @@ WHERE = [re.compile(p) for p in (
 )]
 WHERE_WORDS = 4  # longer than this is a question for the agent
 LOCAL_WHERE = os.environ.get("FLITLI_LOCAL_WHERE", "1") != "0"
+LOCAL_SITES = os.environ.get("FLITLI_LOCAL_SITES", "1") != "0"  # "open YouTube" with no model call
 
 
 def where(text: str) -> str:
@@ -303,7 +307,7 @@ def early_open(text: str) -> Reflex | None:
     if not first:
         return None
     r = _instant(first)
-    return r if r is not None and r.kind == "instant" and r.action == "open_app" else None
+    return r if r is not None and r.kind == "instant" and r.action in ("open_app", "open_site") else None
 
 
 def format_plan(r: Reflex, step: int = 1) -> str:
