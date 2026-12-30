@@ -269,6 +269,7 @@ def cmd_live(args) -> int:
                show_in_recordings=args.show_in_recordings, reasoning=args.reasoning, speed=args.speed,
                translate=_translate(args), camera=getattr(args, "camera", None),
                always_listen=getattr(args, "always_listen", None), pause_ms=getattr(args, "pause_ms", None),
+               early_open=getattr(args, "early_open", None),
                instructions_file=getattr(args, "instructions_file", None), **_route_args(args))
     from .ui.setup import configure, configure_local_input, validate_bridge
 
@@ -776,6 +777,8 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--pause-ms", type=int, default=None, metavar="MS",
                     help="how long a pause ends what you said, in ms (default 750, 700 with --speed fast; "
                          "1000 was the old wait; 300 to 5000)")
+    lv.add_argument("--early-open", action="store_true", default=None,
+                    help='"open Notepad and type ..." opens Notepad while you are still saying the rest (off by default)')
     lv.add_argument("--stream-input", action="store_true",
                     help="send microphone audio to the talker during speech, before the end of a request")
     lv.add_argument("--instructions-file", help=INSTRUCTIONS_HELP)

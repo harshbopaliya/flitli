@@ -218,6 +218,7 @@ class Config:
     speed: str = field(default_factory=lambda: constants.SPEED)  # fast, balanced or smart (#130): see SPEED_TABLE
     prompt_cache: bool = True  # ask providers to reuse the repeated start of each prompt; off to measure the gain
     keep_warm: bool = True  # flitli live: keep the model's connection open between tasks (llm/warm.py)
+    early_open: bool = False  # flitli live: "open <app> and ..." opens the app while the rest is still said
     hand_set: frozenset = field(default_factory=frozenset, repr=False, compare=False)  # set by hand: wins over speed
     task_fast: str = ""  # optional same-provider model for the first turn of a short task
     route: str = ""  # "auto": small, medium and strong tiers (constants.ROUTE_MODELS); "" = off
@@ -453,7 +454,7 @@ class Config:
 
 FIELDS = (
     "provider", "task_fast", "route", "route_max", "route_small", "route_medium", "route_strong", "stt", "screen", "screen_fast", "screen_guard", "screen_guard_model",
-    "private_apps", "screen_debug", "screenshot_format", "barge_in", "stay_connected", "session_idle_s", "lanes", "talker", "talker_voice", "speed", "prompt_cache", "keep_warm",
+    "private_apps", "screen_debug", "screenshot_format", "barge_in", "stay_connected", "session_idle_s", "lanes", "talker", "talker_voice", "speed", "prompt_cache", "keep_warm", "early_open",
     "show_in_recordings", "always_listen", "camera", "drag_pause_ms", "pause_ms", "instructions", "instructions_file", "status_pill", "audit_log", "voice_layer", "language", "data_dir", "max_turns", "reasoning", "translate",
 )
 
@@ -593,6 +594,13 @@ def load(path: str | Path | None = None, **overrides) -> Config:
         cfg.prompt_cache = low in {"1", "true", "yes", "on"}
     else:
         cfg.prompt_cache = bool(cfg.prompt_cache)
+    if isinstance(cfg.early_open, str):
+        low = cfg.early_open.strip().lower()
+        if low not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            raise ConfigError("early_open must be true or false")
+        cfg.early_open = low in {"1", "true", "yes", "on"}
+    else:
+        cfg.early_open = bool(cfg.early_open)
     if isinstance(cfg.keep_warm, str):
         low = cfg.keep_warm.strip().lower()
         if low not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:

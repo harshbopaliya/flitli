@@ -253,6 +253,26 @@ def early(text: str) -> Reflex | None:
     return r
 
 
+# words that join a second step to the first: "open YouTube and find ...", "notepad kholo aur ...", "notepad kholo ane ..."
+THEN = re.compile(r"(?:^|\s)(?:and then|and|then|aur phir|aur fir|aur|phir|fir|ane pachhi|ane pachi|ane|pachhi|pachi"
+                  r"|और फिर|और|फिर|અને પછી|અને|પછી)(?=\s)", re.I)
+
+
+def early_open(text: str) -> Reflex | None:
+    """While they are still talking: the first step of the live text, when it
+    is "open <app>" and they have gone on past it ("open Notepad and type
+    ..."), so the app can open while the rest is said (idea from BUA Dive's
+    steering every few words). None for anything else."""
+    m = THEN.search(text or "")
+    if m is None or not text[m.end():].split():
+        return None  # no second step begun yet: the app's name may not be over
+    first = text[:m.start()].strip()
+    if not first:
+        return None
+    r = _instant(first)
+    return r if r is not None and r.kind == "instant" and r.action == "open_app" else None
+
+
 def format_plan(r: Reflex, step: int = 1) -> str:
     """Format a matched reflex as a numbered dry-run plan step."""
     if r.kind == "scroll":

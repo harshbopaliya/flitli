@@ -76,6 +76,7 @@ _SMALL_TALK = frozenset(languages.YES_WORDS) | frozenset(
 
 
 EARLY_S = 6.0  # the final text of a command done early comes well within this
+OPENED_EARLY_S = 60.0  # an app opened while they talked counts for a task that starts within this
 
 
 def _small_talk(said: str) -> bool:
@@ -288,6 +289,8 @@ class Live:
         self._over_hold = None  # the task's lock, held since they began to talk over a line
         self._early_done = None  # (the reflex done on the live text, when): the final text must not do it again
         self._early_lock = threading.Lock()
+        self._opened_early = None  # (the app opened while they still talked, its reflex, when)
+        self._opening_early = False
         self._discarded: threading.Event | None = None  # the hush of the lines thrown away last
         self._unsaid: tuple | None = None  # (rest, language, whole line) of the doer's line that was cut
         self._recognising = False  # checking that a sound over a reply held words
@@ -420,6 +423,9 @@ class Live:
             return  # a spoken yes/no during a task
         self._early = None
         self._pointed = None
+        opened = self._opened_early
+        if opened is not None and self.clock() - opened[2] > EARLY_S:
+            self._opened_early = None  # left from earlier speech that never became a task
         if self.pointer is not None:  # at the first word, before the hand moves on (#3)
             threading.Thread(target=self._quietly, args=(self._note_pointer,), daemon=True).start()
         if self.stay:  # the session opens with the first word
@@ -732,6 +738,12 @@ class Live:
             done_early, self._early_done = self._early_done, None
         if r is None:
             return False
+        opened = self._opened_early
+        if (opened is not None and r.kind == "instant" and r.action == "open_app" and opened[1].target == r.target
+                and self.clock() - opened[2] < OPENED_EARLY_S):  # opened while they talked; the rest was not heard
+            self._opened_early = None
+            self.post(("state", "done", r.why, "instant"))
+            return True
         if done_early is not None and done_early[0] == r and self.clock() - done_early[1] < EARLY_S:
             self.post(("state", "done", r.why or r.action.replace("_", " "), "instant"))
             return True
@@ -763,6 +775,41 @@ class Live:
                     self._early_done = None  # the final text tries again, and says what went wrong
 
         threading.Thread(target=self._quietly, args=(run,), daemon=True).start()
+
+    def _early_open(self, text: str) -> None:
+        """early_open: the live text so far says "open <app> and ..." (they
+        have gone on past the app's name). Open it now, while they finish the
+        sentence; the task then hears it is already open (_with_opened)."""
+        if not self.screen or self.dry_run or self._task is not None or self._asking:
+            return
+        if self._opened_early is not None or self._opening_early:
+            return  # once for each time they speak
+        from .screen.reflex import early_open
+
+        r = early_open(text)
+        if r is None:
+            return
+        self._opening_early = True
+
+        def run() -> None:
+            try:
+                from .screen import instant
+
+                if instant.do(r.action, r.target).ok:
+                    self._opened_early = (r.why.removeprefix("open app ").strip() or r.target, r, self.clock())
+                    self.post(("show", {"kind": "plan", "steps": [f"1. {r.why} (while you speak)"]}))
+            finally:
+                self._opening_early = False
+
+        threading.Thread(target=self._quietly, args=(run,), daemon=True).start()
+
+    def _with_opened(self, task: str) -> str:
+        """The task, with a note when its app was opened while they talked."""
+        opened, self._opened_early = self._opened_early, None
+        if opened is None or self.clock() - opened[2] > OPENED_EARLY_S:
+            return task
+        return (f"{task}\n\n(While the user was still speaking, {opened[0]} was opened for this task and is in front now. "
+                f"Use that window; don't open it again.)")
 
     def _run_reflex(self, r, quiet: bool = False) -> bool:
         """Do it. quiet: nothing is said or shown as finished yet."""
@@ -1035,7 +1082,7 @@ class Live:
             turn.setup_ms = (time.perf_counter() - began) * 1000
         try:
             from .llm.base import with_client_cleanup
-            self._task = loop.create_task(with_client_cleanup(agent.run(self._said_in(self._in_front(self._with_cut(task)), replies.model_language))))
+            self._task = loop.create_task(with_client_cleanup(agent.run(self._said_in(self._in_front(self._with_opened(self._with_cut(task))), replies.model_language))))
             outcome = loop.run_until_complete(self._task)
         except CANCELLED:
             outcome = agent.outcome  # what it did and cost up to the stop
@@ -1205,8 +1252,12 @@ class Live:
         if hasattr(talker, "spoken"):
             talker.spoken = self._conv_language
         if hasattr(talker, "on_partial"):
-            talker.on_partial = lambda text: self.post(("partial", text) if self.cfg.stream_input
-                                                       else ("state", "hearing", text, "partial"))
+            def on_partial(text: str) -> None:
+                self.post(("partial", text) if self.cfg.stream_input else ("state", "hearing", text, "partial"))
+                if getattr(self.cfg, "early_open", False):
+                    self._early_open(text)
+
+            talker.on_partial = on_partial
         if hasattr(talker, "on_command"):
             talker.on_command = self._early_reflex
         if hasattr(talker, "voice_config"):  # its line is made into speech while the rest of the answer arrives
