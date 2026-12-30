@@ -420,7 +420,11 @@ class ScreenAgent:
 
     def _settle(self) -> None:
         if self.watcher:
-            self.watcher.settle()
+            moving = getattr(self, "_moving", frozenset())
+            if moving:  # a video or spinner that was moving before the step: don't wait for it to stop
+                self.watcher.settle(ignore=moving)
+            else:
+                self.watcher.settle()
         else:
             time.sleep(self.settle_s)
 
@@ -949,6 +953,8 @@ class ScreenAgent:
         if self._taken_over():
             return MOUSE_PAUSE
         shown_before = await asyncio.to_thread(self._expect_shows, act) if act.expect else None
+        busy = getattr(self.watcher, "busy", None)
+        self._moving = busy() if callable(busy) else frozenset()
         before = self._signature()
         t_do = time.monotonic()
         self._gen += 1  # whatever the step does, the controls read before it are old now
