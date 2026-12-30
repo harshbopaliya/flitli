@@ -12,8 +12,10 @@ sleeping a fixed time, and knows whether a step changed anything at all.
 
 from __future__ import annotations
 
+import os
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from typing import Callable
 
@@ -23,6 +25,15 @@ FPS = 8
 SIG_SIZE = (64, 40)  # fingerprint: 64x40 grey pixels
 PIXEL_DELTA = 12  # a fingerprint pixel this much brighter or darker counts as changed
 QUIET_S = 0.35  # no change for this long: the screen has settled
+# The fingerprint in tiles (idea from BUA Dive's tile watcher): a tile that kept
+# changing before a step (a playing video, a spinner, an animated ad) is moving
+# on its own, and the wait after the step ignores it instead of running out.
+TILE = 8  # fingerprint pixels per side of a tile: 64x40 -> 8x5 tiles
+TILES_X, TILES_Y = SIG_SIZE[0] // TILE, SIG_SIZE[1] // TILE
+BUSY_FRAMES = 8  # look back this many frames (about 1 s at 8 a second)
+BUSY_SHARE = 0.75  # a tile that changed in this share of them is moving on its own
+BUSY_MAX = 0.5  # more of the screen than this moving: nothing is ignored
+IGNORE_MOVING = os.environ.get("FLITLI_IGNORE_MOVING", "1") != "0"
 
 
 def fingerprint(img) -> bytes:
@@ -35,6 +46,21 @@ def changed(a: bytes | None, b: bytes | None) -> float:
     if not a or not b or len(a) != len(b):
         return 1.0
     return sum(1 for p, q in zip(a, b) if abs(p - q) > PIXEL_DELTA) / len(a)
+
+
+def changed_tiles(a: bytes | None, b: bytes | None) -> frozenset[int]:
+    """The tiles (row * TILES_X + column) where two fingerprints differ."""
+    if a is not None and a == b:
+        return frozenset()
+    if not a or not b or len(a) != len(b) or len(a) != SIG_SIZE[0] * SIG_SIZE[1]:
+        return frozenset(range(TILES_X * TILES_Y)) if changed(a, b) > 0 else frozenset()
+    width = SIG_SIZE[0]
+    out = set()
+    for i, (p, q) in enumerate(zip(a, b)):
+        if abs(p - q) > PIXEL_DELTA:
+            y, x = divmod(i, width)
+            out.add((y // TILE) * TILES_X + x // TILE)
+    return frozenset(out)
 
 
 @dataclass
@@ -70,6 +96,8 @@ class Watcher:
         self.quiet_s = quiet_s  # settle() waits for this long without change (the speed setting)
         self._frame: Frame | None = None
         self._changed_at = 0.0
+        self._tile_at = [0.0] * (TILES_X * TILES_Y)  # when each tile last changed
+        self._recent: deque = deque(maxlen=BUSY_FRAMES)  # each frame's changed tiles
         self._lock = threading.Lock()
         self._new = threading.Condition(self._lock)
         self._stop = threading.Event()
@@ -105,8 +133,13 @@ class Watcher:
         img, left, top = self.grab()
         frame = Frame(img, left, top, fingerprint(img), time.monotonic())
         with self._new:
-            if self._frame is None or changed(self._frame.sig, frame.sig) > 0:
+            tiles = changed_tiles(self._frame.sig if self._frame else None, frame.sig)
+            if tiles:
                 self._changed_at = frame.at
+                for t in tiles:
+                    self._tile_at[t] = frame.at
+            if self._frame is not None:
+                self._recent.append(tiles)
             self._frame = frame
             self._new.notify_all()
         return frame
@@ -115,14 +148,36 @@ class Watcher:
         with self._lock:
             return self._frame.sig if self._frame else b""
 
-    def settle(self, timeout: float = 3.0, quiet: float | None = None) -> bool:
+    def busy(self) -> frozenset[int]:
+        """The tiles that are moving on their own now (a video, a spinner):
+        changed in most of the last BUSY_FRAMES frames. Empty when too few
+        frames were seen or most of the screen is moving."""
+        if not IGNORE_MOVING:
+            return frozenset()
+        with self._lock:
+            frames = list(self._recent)
+        if len(frames) < BUSY_FRAMES:
+            return frozenset()
+        counts: dict[int, int] = {}
+        for tiles in frames:
+            for t in tiles:
+                counts[t] = counts.get(t, 0) + 1
+        moving = frozenset(t for t, n in counts.items() if n >= BUSY_SHARE * len(frames))
+        return moving if len(moving) <= BUSY_MAX * TILES_X * TILES_Y else frozenset()
+
+    def settle(self, timeout: float = 3.0, quiet: float | None = None, ignore: frozenset[int] = frozenset()) -> bool:
         """Wait until the screen has not changed for `quiet` seconds (the
-        watcher's quiet_s by default), or `timeout` passes. True when it settled."""
+        watcher's quiet_s by default), or `timeout` passes. True when it settled.
+        Tiles in `ignore` (busy() before the step) don't count as change."""
         quiet = self.quiet_s if quiet is None else quiet
         end = time.monotonic() + timeout
         while True:
             with self._lock:
-                ready, changed_at = self._frame is not None, self._changed_at
+                ready = self._frame is not None
+                if ignore:
+                    changed_at = max((at for t, at in enumerate(self._tile_at) if t not in ignore), default=0.0)
+                else:
+                    changed_at = self._changed_at
             now = time.monotonic()
             if ready and now - changed_at >= quiet:
                 return True
