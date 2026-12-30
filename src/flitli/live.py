@@ -803,6 +803,34 @@ class Live:
 
         threading.Thread(target=self._quietly, args=(run,), daemon=True).start()
 
+    def _point_at(self, r) -> bool:
+        """"where is Save?": circle the one control of that name in the front
+        window, with no model call. False when none or several fit, so the
+        agent looks instead."""
+        from .screen.elements import find_named
+
+        el = find_named(self._front_controls(), r.target)
+        if el is None:
+            return False
+        line = f"Here: {el.name}"
+        self.post(("show", {"kind": "guide", "box": el.box, "why": line}))
+        self.post(("state", "done", line, "instant"))
+        return True
+
+    def _front_controls(self):
+        """The front window's controls now, or None where they can't be read."""
+        try:
+            live = self._screen_json
+            if live is not None and live.alive:
+                return live.view().get((0, b""))[0]
+            if sys.platform == "win32":  # pragma: no cover - needs Windows
+                from .screen.elements import Reader
+
+                return Reader().snapshot()
+        except Exception:  # no control list: the agent looks instead
+            return None
+        return None
+
     def _with_opened(self, task: str) -> str:
         """The task, with a note when its app was opened while they talked."""
         opened, self._opened_early = self._opened_early, None
@@ -813,6 +841,8 @@ class Live:
 
     def _run_reflex(self, r, quiet: bool = False) -> bool:
         """Do it. quiet: nothing is said or shown as finished yet."""
+        if r.kind == "where":
+            return self._point_at(r)
         if r.kind == "instant":
             from .screen import instant
 
