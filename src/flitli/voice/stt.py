@@ -21,6 +21,7 @@ import httpx
 from .. import languages
 from ..config import Config, ConfigError, split_spec
 from ..constants import SARVAM_STT_MODE, SARVAM_STT_MODEL, SARVAM_STT_MODES
+from ..llm import warm
 from ..llm.base import USER_AGENT, error_message
 from . import usage
 from .audio import RATE, seconds, to_wav
@@ -110,12 +111,14 @@ class SarvamSTT:
         if terms:
             form["keyterms"] = json.dumps(terms, ensure_ascii=False)  # one field holding a JSON array
         self.last_form = form
-        client = self.client or httpx.AsyncClient(headers={"user-agent": USER_AGENT})
+        pooled = self.client is None and warm.active()  # flitli live: the connection kept open between turns
+        client = self.client or (None if pooled else httpx.AsyncClient(headers={"user-agent": USER_AGENT}))
         wav = to_wav(pcm, rate)
 
         async def post(data: dict) -> httpx.Response:
-            return await client.post(
-                f"{self.base_url}/speech-to-text",
+            send = warm.request if pooled else client.request
+            return await send(
+                "POST", f"{self.base_url}/speech-to-text",
                 headers={"api-subscription-key": self.api_key},
                 data=data,
                 files={"file": ("speech.wav", wav, "audio/wav")},
@@ -131,7 +134,7 @@ class SarvamSTT:
                     self.hints, self.last_form = False, retry
                 resp = again
         finally:
-            if self.client is None:
+            if client is not None and self.client is None:
                 await client.aclose()
         if resp.status_code >= 400:
             raise STTError(error_message(resp.status_code, resp.content))
@@ -167,10 +170,11 @@ class OpenAISTT:
         terms = keyterms()
         if terms:  # the same words as Sarvam's keyterms, as the prompt these services take for spelling (#203)
             form["prompt"] = ", ".join(terms) + "."
-        client = self.client or httpx.AsyncClient(headers={"user-agent": USER_AGENT}, trust_env=not local)
+        pooled = self.client is None and not local and warm.active()
+        client = self.client or (None if pooled else httpx.AsyncClient(headers={"user-agent": USER_AGENT}, trust_env=not local))
         try:
-            resp = await client.post(
-                f"{self.base_url}/audio/transcriptions",
+            resp = await (warm.request if pooled else client.request)(
+                "POST", f"{self.base_url}/audio/transcriptions",
                 headers={} if local else {"authorization": f"Bearer {self.api_key}"},
                 follow_redirects=False,
                 data=form,
@@ -178,7 +182,7 @@ class OpenAISTT:
                 timeout=60.0,
             )
         finally:
-            if self.client is None:
+            if client is not None and self.client is None:
                 await client.aclose()
         if not resp.is_success:
             raise STTError(error_message(resp.status_code, resp.content))
