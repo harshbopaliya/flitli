@@ -144,6 +144,11 @@ def _patterns() -> list[tuple[re.Pattern, str, str]]:
     return found
 
 
+# the Google search phrases, said of YouTube: "search X on youtube", "youtube pe X search karo"
+YOUTUBE = (("google", "youtube"), ("गूगल", "यूट्यूब"), ("ગૂગલ", "યુટ્યુબ"))
+YOUTUBE_MORE = ("search youtube for {query}", "find {query} on youtube", "look up {query} on youtube")  # not "play": that needs a click
+
+
 @lru_cache(maxsize=4)
 def _open_patterns(action: str = "open_app") -> tuple[re.Pattern, ...]:
     """Only boundary politeness is optional; never strip words inside a target."""
@@ -158,11 +163,20 @@ def _open_patterns(action: str = "open_app") -> tuple[re.Pattern, ...]:
         endings = "|".join(re.escape(w) for w in sorted(polite.get("trailing", []), key=len, reverse=True))
         trailing = rf"(?: (?:{endings}))*" if endings else ""
         article = optional(polite.get("article", []))
-        for phrase in data.get("actions", {}).get(action, []):
+        phrases = data.get("actions", {}).get("web_search" if action == "youtube_search" else action, [])
+        if action == "youtube_search":
+            phrases = [_on_youtube(p) for p in phrases if _on_youtube(p) != p] + list(YOUTUBE_MORE)
+        for phrase in phrases:
             body = re.escape(phrase).replace(re.escape("{app}"), article + "(?P<app>.+?)")
             body = body.replace(re.escape("{query}"), "(?P<query>.+?)")
             found.append(re.compile(prefix + body + trailing))
     return tuple(found)
+
+
+def _on_youtube(phrase: str) -> str:
+    for google, youtube in YOUTUBE:
+        phrase = phrase.replace(google, youtube)
+    return phrase
 
 
 def _instant(text: str) -> Reflex | None:
@@ -187,6 +201,11 @@ def _instant(text: str) -> Reflex | None:
         query = re.sub(r"^(?:about|for) ", "", min(queries, key=len))
         if query and len(query.split()) <= MAX_QUERY_WORDS and not SECOND_STEP.search(query):
             return Reflex("instant", why=f"search Google for {query}", action="web_search", target=query)
+    found = [m["query"] for m in (p.fullmatch(raw) for p in _open_patterns("youtube_search")) if m] if LOCAL_SITES else []
+    if found:  # "search X on youtube": its results page, with no model call
+        query = re.sub(r"^(?:about|for) ", "", min(found, key=len))
+        if query and len(query.split()) <= MAX_QUERY_WORDS and not SECOND_STEP.search(query):
+            return Reflex("instant", why=f"search YouTube for {query}", action="youtube_search", target=query)
     t = _strip(text)
     if not t or len(t.split()) > MAX_WORDS:
         return None
