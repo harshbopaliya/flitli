@@ -60,6 +60,9 @@ ACTIONS: dict[str, str] = {
     "volume_up": "turn the volume up",
     "volume_down": "turn the volume down",
     "mute": "mute or unmute the sound",
+    "play_pause": "play or pause the music or video that is playing (the media key)",
+    "next_track": "skip to the next song or video (the media key)",
+    "previous_track": "go back to the previous song or video (the media key)",
     "brightness_up": "make the screen brighter (laptop screens)",
     "brightness_down": "make the screen dimmer (laptop screens)",
     "dark_mode_on": "turn on dark mode for Windows and apps",
@@ -71,7 +74,11 @@ NEEDS_TARGET = {"open_app", "new_window", "web_search", "youtube_search", "open_
 # search in the address bar of a Google tab (web.py)
 STEP_KINDS = {"open_app", "new_window", "web_search", "place", "show", "key", "media", "brightness", "theme", "focus"}
 SHOW = {"maximize", "minimize", "restore"}
-MEDIA = {"volume_up", "volume_down", "mute"}
+MEDIA = {"volume_up", "volume_down", "mute", "play_pause", "next_track", "previous_track"}
+MEDIA_SAID = {"volume_up": "Volume up", "volume_down": "Volume down", "mute": "Sound muted or unmuted",
+              "play_pause": "Played or paused", "next_track": "Next track", "previous_track": "Previous track"}
+# play, pause and skip on macOS and Linux: pynput's media keys
+PORTABLE_MEDIA = {"play_pause": "media_play_pause", "next_track": "media_next", "previous_track": "media_previous"}
 ZOOM_KEYS = {"zoom_in": "ctrl+plus", "zoom_out": "ctrl+minus", "zoom_reset": "ctrl+0"}
 # browser and desktop keys said in words ("go back", "new tab"): one key press, nothing closed or sent
 NAV_KEYS = {"go_back": "alt+left", "go_forward": "alt+right", "reload": "f5", "new_tab": "ctrl+t",
@@ -202,9 +209,8 @@ def plan(action: str, target: str | None, desk: Desktop) -> tuple[list[Step], st
     if action in NAV_KEYS:
         return [Step("key", value=NAV_KEYS[action])], NAV_SAID[action]
     if action in MEDIA:
-        presses = 1 if action == "mute" else VOLUME_PRESSES
-        return [Step("media", value=action, amount=presses)], {"volume_up": "Volume up", "volume_down": "Volume down",
-                                                                "mute": "Sound muted or unmuted"}[action]
+        presses = VOLUME_PRESSES if action in ("volume_up", "volume_down") else 1
+        return [Step("media", value=action, amount=presses)], MEDIA_SAID[action]
     if action in ("brightness_up", "brightness_down"):
         step = BRIGHTNESS_STEP if action == "brightness_up" else -BRIGHTNESS_STEP
         return [Step("brightness", amount=step)], "Brighter" if step > 0 else "Dimmer"
@@ -354,13 +360,14 @@ def do(action: str, target: str | None = None, desk: Desktop | None = None) -> R
         else:  # Linux desktops differ on showing the desktop, so that one is left to the agent
             keys.update({name: key for name, key in NAV_KEYS.items() if name != "show_desktop"})
             keys.update(LINUX_NAV_KEYS)
+        keys.update(PORTABLE_MEDIA)
         if action not in keys:
             return Result(False, "No native shortcut here. Use do_task instead.")
         try:
             Input().press(keys[action])
         except (ImportError, RuntimeError, ValueError) as exc:
             return Result(False, str(exc))
-        return Result(True, NAV_SAID.get(action) or f"Sent {keys[action]}", ms=(time.perf_counter() - t0) * 1000)
+        return Result(True, NAV_SAID.get(action) or MEDIA_SAID.get(action) or f"Sent {keys[action]}", ms=(time.perf_counter() - t0) * 1000)
     if desk is None:
         try:
             desk = WindowsDesktop()
@@ -406,7 +413,8 @@ def call_tool(args: dict, desk: Desktop | None = None) -> str:
 
 
 # ------------------------------------------------------------ Windows
-VK_VOLUME = {"mute": 0xAD, "volume_down": 0xAE, "volume_up": 0xAF}
+VK_VOLUME = {"mute": 0xAD, "volume_down": 0xAE, "volume_up": 0xAF,
+             "next_track": 0xB0, "previous_track": 0xB1, "play_pause": 0xB3}
 SW = {"maximize": 3, "minimize": 6, "restore": 9}
 
 
