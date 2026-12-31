@@ -33,6 +33,7 @@
     "volume_up": ["avaj vadharo", "awaaz vadharo", "અવાજ વધારો"],
     "volume_down": ["avaj ocho karo", "avaj ochho karo", "અવાજ ઓછો કરો"],
     "mute": ["avaj bandh karo", "અવાજ બંધ કરો"],
+    "screenshot": ["screenshot lo", "screenshot lai lo", "સ્ક્રીનશોટ લો", "સ્ક્રીનશૉટ લો", "સ્ક્રીનશોટ લઈ લો"],
     "play_pause": ["geet chalavo", "video chalavo", "ગીત ચલાવો", "વિડિયો ચલાવો", "ગીત પોઝ કરો", "વિડિયો પોઝ કરો"],
     "next_track": ["aagalnu geet", "આગળનું ગીત"],
     "previous_track": ["pachhalnu geet", "પાછલું ગીત"],

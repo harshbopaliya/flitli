@@ -60,6 +60,7 @@ ACTIONS: dict[str, str] = {
     "volume_up": "turn the volume up",
     "volume_down": "turn the volume down",
     "mute": "mute or unmute the sound",
+    "screenshot": "save a picture of the whole screen (Windows: Pictures, Screenshots; Mac: the desktop)",
     "play_pause": "play or pause the music or video that is playing (the media key)",
     "next_track": "skip to the next song or video (the media key)",
     "previous_track": "go back to the previous song or video (the media key)",
@@ -84,14 +85,17 @@ ZOOM_KEYS = {"zoom_in": "ctrl+plus", "zoom_out": "ctrl+minus", "zoom_reset": "ct
 NAV_KEYS = {"go_back": "alt+left", "go_forward": "alt+right", "reload": "f5", "new_tab": "ctrl+t",
             "next_tab": "ctrl+tab", "previous_tab": "ctrl+shift+tab", "show_desktop": "win+d",
             # everyday editing keys said in words ("undo", "save"); not copy or paste, whose "it" may mean a file
-            "undo": "ctrl+z", "redo": "ctrl+y", "save": "ctrl+s", "find": "ctrl+f"}
+            "undo": "ctrl+z", "redo": "ctrl+y", "save": "ctrl+s", "find": "ctrl+f",
+            "screenshot": "win+printscreen"}  # Windows saves it in Pictures\Screenshots, the screen dims once
 MAC_NAV_KEYS = {"go_back": "cmd+[", "go_forward": "cmd+]", "reload": "cmd+r", "new_tab": "cmd+t",
                 "next_tab": "ctrl+tab", "previous_tab": "ctrl+shift+tab",  # no one shortcut shows the desktop
-                "undo": "cmd+z", "redo": "cmd+shift+z", "save": "cmd+s", "find": "cmd+f"}
+                "undo": "cmd+z", "redo": "cmd+shift+z", "save": "cmd+s", "find": "cmd+f",
+                "screenshot": "cmd+shift+3"}  # saved on the desktop
 LINUX_NAV_KEYS = {"redo": "ctrl+shift+z"}  # GNOME and KDE apps; Ctrl+Y is not redo everywhere there
 NAV_SAID = {"go_back": "Went back", "go_forward": "Went forward", "reload": "Reloaded", "new_tab": "Opened a new tab",
             "next_tab": "Next tab", "previous_tab": "Previous tab", "show_desktop": "Showing the desktop",
-            "undo": "Undone", "redo": "Redone", "save": "Saved", "find": "Find box open"}
+            "undo": "Undone", "redo": "Redone", "save": "Saved", "find": "Find box open",
+            "screenshot": "Screenshot saved"}
 VOLUME_PRESSES = 5  # each media key press is 2% on Windows
 BRIGHTNESS_STEP = 10
 
@@ -358,7 +362,8 @@ def do(action: str, target: str | None = None, desk: Desktop | None = None) -> R
             keys["minimize"] = "cmd+m"
             keys.update(MAC_NAV_KEYS)
         else:  # Linux desktops differ on showing the desktop, so that one is left to the agent
-            keys.update({name: key for name, key in NAV_KEYS.items() if name != "show_desktop"})
+            # Linux desktops differ on showing the desktop and on Print Screen, so those are left to the agent
+            keys.update({name: key for name, key in NAV_KEYS.items() if name not in ("show_desktop", "screenshot")})
             keys.update(LINUX_NAV_KEYS)
         keys.update(PORTABLE_MEDIA)
         if action not in keys:

@@ -60,7 +60,8 @@ POLITE = r"(please|plz|karo|kar do|kardo|kijiye|करो|कर दो|की�
 SAFE_KEYS = {"ctrl+s", "ctrl+c", "ctrl+z", "ctrl+y", "ctrl+a", "ctrl+f", "ctrl+t", "ctrl+plus", "ctrl+minus", "ctrl+0",
              "enter", "tab", "esc", "escape", "space", "home", "end", "pageup", "pagedown", "up", "down",
              "left", "right", "backspace", "f5",
-             "alt+left", "alt+right", "ctrl+tab", "ctrl+shift+tab", "win+d"}  # back, forward, tabs, desktop
+             "alt+left", "alt+right", "ctrl+tab", "ctrl+shift+tab", "win+d",  # back, forward, tabs, desktop
+             "win+printscreen"}  # a screenshot saved in Pictures
 
 
 PHRASES = Path(__file__).with_name("reflex_phrases")

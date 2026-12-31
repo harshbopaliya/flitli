@@ -43,6 +43,8 @@
     "volume_down": ["volume down", "quieter", "softer", "turn down volume", "turn volume down", "lower volume",
                     "decrease volume", "reduce volume", "reduce sound", "decrease sound", "lower sound"],
     "mute": ["mute", "unmute", "mute sound", "mute volume", "unmute sound", "turn off sound", "stop sound"],
+    "screenshot": ["take a screenshot", "take screenshot", "screenshot", "take a screen shot", "capture the screen",
+                   "save a screenshot"],
     "play_pause": ["play", "pause", "resume", "play music", "pause music", "pause the music", "resume the music",
                    "play the video", "pause the video", "pause video", "resume the video", "play the song", "pause the song"],
     "next_track": ["next song", "next track", "skip", "skip song", "skip this song", "skip the song", "next video"],
