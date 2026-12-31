@@ -16,6 +16,7 @@ action closes, deletes, types or sends anything: every step is one of
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 import time
@@ -68,12 +69,19 @@ ACTIONS: dict[str, str] = {
     "brightness_down": "make the screen dimmer (laptop screens)",
     "dark_mode_on": "turn on dark mode for Windows and apps",
     "dark_mode_off": "turn on light mode for Windows and apps",
+    "open_settings": "open one page of Windows Settings (required target: wifi, bluetooth, display, sound, battery, "
+                     "notifications, apps, updates, night light, mouse or storage)",
 }
-NEEDS_TARGET = {"open_app", "new_window", "web_search", "youtube_search", "open_site", "tile", "move_to_screen", "switch_to"}
+NEEDS_TARGET = {"open_settings", "open_app", "new_window", "web_search", "youtube_search", "open_site", "tile", "move_to_screen", "switch_to"}
 
 # the only kinds of step an instant action takes; nothing closes, deletes or sends, and the only typing is a
 # search in the address bar of a Google tab (web.py)
-STEP_KINDS = {"open_app", "new_window", "web_search", "place", "show", "key", "media", "brightness", "theme", "focus"}
+STEP_KINDS = {"open_app", "new_window", "web_search", "place", "show", "key", "media", "brightness", "theme", "focus", "settings"}
+# Windows Settings pages "open wifi settings" goes to: one page opens, nothing in it is changed
+SETTINGS_PAGES = {"wifi": "network-wifi", "bluetooth": "bluetooth", "display": "display", "sound": "sound",
+                  "battery": "batterysaver", "notifications": "notifications", "apps": "appsfeatures",
+                  "updates": "windowsupdate", "night light": "nightlight", "mouse": "mousetouchpad", "storage": "storagesense"}
+SETTINGS_NAMES = {"wifi": "Wi-Fi", "night light": "Night light"}
 SHOW = {"maximize", "minimize", "restore"}
 MEDIA = {"volume_up", "volume_down", "mute", "play_pause", "next_track", "previous_track"}
 MEDIA_SAID = {"volume_up": "Volume up", "volume_down": "Volume down", "mute": "Sound muted or unmuted",
@@ -218,6 +226,11 @@ def plan(action: str, target: str | None, desk: Desktop) -> tuple[list[Step], st
     if action in ("brightness_up", "brightness_down"):
         step = BRIGHTNESS_STEP if action == "brightness_up" else -BRIGHTNESS_STEP
         return [Step("brightness", amount=step)], "Brighter" if step > 0 else "Dimmer"
+    if action == "open_settings":
+        page = SETTINGS_PAGES.get(target.lower())
+        if page is None:
+            raise NotNow("Which settings?")
+        return [Step("settings", value=page)], f"Opened {SETTINGS_NAMES.get(target.lower(), target.capitalize())} settings"
     if action in ("dark_mode_on", "dark_mode_off"):
         dark = action == "dark_mode_on"
         return [Step("theme", value="dark" if dark else "light")], "Dark mode on" if dark else "Light mode on"
@@ -400,6 +413,8 @@ TOOL = {
                                                          "right, centre, top, bottom, primary or a number; "
                                                          "switch_to, open_app or new_window: the app's name; "
                                                          "open_site: the site's name; "
+                                                         "open_settings: wifi, bluetooth, display, sound, battery, "
+                                                         "notifications, apps, updates, night light, mouse or storage; "
                                                          "youtube_search: the words to search; "
                                                          "web_search: the words to search, as the user said them"},
         },
@@ -542,6 +557,10 @@ class WindowsDesktop:  # pragma: no cover - reads and moves real windows
             u.SetForegroundWindow(step.hwnd)
         elif step.kind == "brightness":
             _set_brightness(step.amount)
+        elif step.kind == "settings":
+            if step.value not in SETTINGS_PAGES.values():
+                raise NotNow("Unknown settings page")
+            os.startfile(f"ms-settings:{step.value}")  # noqa: S606 - a fixed Settings page, never a path
         elif step.kind == "theme":
             _set_theme(step.value == "dark")
 

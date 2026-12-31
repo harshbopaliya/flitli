@@ -34,6 +34,7 @@
     "volume_down": ["avaj ocho karo", "avaj ochho karo", "અવાજ ઓછો કરો"],
     "mute": ["avaj bandh karo", "અવાજ બંધ કરો"],
     "screenshot": ["screenshot lo", "screenshot lai lo", "સ્ક્રીનશોટ લો", "સ્ક્રીનશૉટ લો", "સ્ક્રીનશોટ લઈ લો"],
+    "open_settings": [["wifi settings kholo", "wifi"], ["વાઇફાઇ સેટિંગ્સ ખોલો", "wifi"], ["bluetooth settings kholo", "bluetooth"], ["બ્લૂટૂથ સેટિંગ્સ ખોલો", "bluetooth"], ["display settings kholo", "display"], ["ડિસ્પ્લે સેટિંગ્સ ખોલો", "display"], ["sound settings kholo", "sound"], ["સાઉન્ડ સેટિંગ્સ ખોલો", "sound"], ["battery settings kholo", "battery"], ["બેટરી સેટિંગ્સ ખોલો", "battery"]],
     "play_pause": ["geet chalavo", "video chalavo", "ગીત ચલાવો", "વિડિયો ચલાવો", "ગીત પોઝ કરો", "વિડિયો પોઝ કરો"],
     "next_track": ["aagalnu geet", "આગળનું ગીત"],
     "previous_track": ["pachhalnu geet", "પાછલું ગીત"],
