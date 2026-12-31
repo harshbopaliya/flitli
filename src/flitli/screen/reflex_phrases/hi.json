@@ -42,6 +42,7 @@
     "volume_down": ["awaaz kam karo", "awaz kam karo", "aawaz kam karo", "awaaz ghatao", "volume kam karo",
                     "आवाज़ कम करो", "वॉल्यूम कम करो"],
     "mute": ["awaaz band karo", "awaz band karo", "mute karo", "आवाज़ बंद करो", "म्यूट करो"],
+    "screenshot": ["screenshot lo", "screenshot le lo", "screenshot leke rakho", "स्क्रीनशॉट लो", "स्क्रीनशॉट ले लो"],
     "play_pause": ["gaana roko", "gana roko", "gaana chalao", "gana chalao", "video roko", "video chalao",
                    "pause karo", "play karo", "गाना रोको", "गाना चलाओ", "वीडियो रोको", "वीडियो चलाओ"],
     "next_track": ["agla gaana", "agla gana", "next gaana", "agla video", "अगला गाना", "अगला वीडियो"],
