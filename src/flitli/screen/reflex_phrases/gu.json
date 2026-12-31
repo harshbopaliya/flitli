@@ -36,6 +36,13 @@
     "brightness_up": ["brightness vadharo", "બ્રાઇટનેસ વધારો"],
     "brightness_down": ["brightness ochhi karo", "brightness ochi karo", "બ્રાઇટનેસ ઓછી કરો"],
     "dark_mode_on": ["dark mode chalu karo", "ડાર્ક મોડ ચાલુ કરો"],
-    "dark_mode_off": ["dark mode bandh karo", "ડાર્ક મોડ બંધ કરો", "લાઇટ મોડ ચાલુ કરો"]
+    "dark_mode_off": ["dark mode bandh karo", "ડાર્ક મોડ બંધ કરો", "લાઇટ મોડ ચાલુ કરો"],
+    "go_back": ["pachal jao", "pachhal jao", "પાછળ જાઓ", "પાછલા પેજ પર જાઓ"],
+    "go_forward": ["aagal jao", "આગળ જાઓ", "આગળના પેજ પર જાઓ"],
+    "reload": ["refresh karo", "રિફ્રેશ કરો", "પેજ રિફ્રેશ કરો"],
+    "new_tab": ["navu tab kholo", "નવું ટેબ ખોલો", "નવું ટેબ"],
+    "next_tab": ["aagalnu tab", "આગળનું ટેબ", "આગળના ટેબ પર જાઓ"],
+    "previous_tab": ["pachhalnu tab", "પાછલું ટેબ", "પાછલા ટેબ પર જાઓ"],
+    "show_desktop": ["desktop batavo", "ડેસ્કટોપ બતાવો", "ડેસ્કટોપ પર જાઓ"]
   }
 }
