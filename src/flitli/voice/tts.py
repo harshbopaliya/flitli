@@ -23,7 +23,7 @@ import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, Iterator
 
 import httpx
 
@@ -69,8 +69,10 @@ def can_speak(language: str) -> bool:
 
 
 def request(text: str, language: str) -> dict:
+    if len(text) > MAX_CHARS:
+        raise TTSError(f"A Sarvam speech request cannot exceed {MAX_CHARS} characters")
     body = {
-        "text": text[:MAX_CHARS],
+        "text": text,
         "language_code": languages.to_sarvam(language or "en"),
         "model": os.environ.get("FLITLI_SARVAM_TTS_MODEL", SARVAM_TTS_MODEL),
         "output_audio_codec": "wav",
@@ -143,6 +145,26 @@ def sentences(text: str) -> list[str]:
     return out
 
 
+def _pieces(sentence: str, language: str, config) -> Iterator[str]:
+    """Keep sentences intact except when Sarvam needs more than one request."""
+    if len(sentence) <= MAX_CHARS or _uses_indic(language, config) or config.voice() != "sarvam":
+        yield sentence
+        return
+    start = 0
+    while start < len(sentence):
+        end = min(start + MAX_CHARS, len(sentence))
+        if end < len(sentence) and not sentence[end].isspace():
+            # Keep the separator with the word. Only split a word if it cannot fit.
+            for i in range(end, start, -1):
+                if sentence[i - 1].isspace():
+                    end = i
+                    break
+        piece = sentence[start:end]
+        if piece.strip():
+            yield piece
+        start = end
+
+
 def heard_part(text: str, share: float) -> str:
     """The start of `text` that `share` (0..1) of its audio covers, cut back to a whole word."""
     if share >= 1.0:
@@ -162,26 +184,34 @@ class Spoken:
     heard: str
     cut: bool = False
     samples: int = 0  # how much of a talker's own reply (say_audio) played
+    _remaining: str | None = None
 
     def rest(self) -> str:
-        """What was not said, from the start of the sentence that was cut."""
+        """Resume at the beginning of the piece that was cut."""
         if not self.cut:
             return ""
+        if self._remaining is not None:
+            return self._remaining
         parts, done = sentences(self.text), len(self.heard.split())
         while parts and len(parts[0].split()) <= done:
             done -= len(parts.pop(0).split())
         return " ".join(parts)
 
 
+def _uses_indic(language: str, config) -> bool:
+    from . import indic
+
+    return local_input(config) or (indic.enabled(language) and (
+        not cloud_voice(language, config) or os.getenv("FLITLI_INDIC_ALL") == "1"))
+
+
 def _voice(language: str, config) -> Callable[[str], bytes]:
     """A function that turns one sentence into WAV bytes with the chosen voice layer."""
     from . import indic
 
-    if local_input(config):
+    if _uses_indic(language, config):
         if not indic.enabled(language):
             raise TTSError("Set FLITLI_INDIC_PORT for local speech output")
-        return lambda text: indic.speak(text, language)
-    if indic.enabled(language) and (not cloud_voice(language, config) or os.getenv("FLITLI_INDIC_ALL") == "1"):
         return lambda text: indic.speak(text, language)
     if config.voice() == "gemini-live":
         from . import gemini_live
@@ -197,7 +227,7 @@ def _voice(language: str, config) -> Callable[[str], bytes]:
             return openai_live.speak(text, language, config.api_key("openai"))
     else:
         def one(text: str) -> bytes:
-            usage.add_tts_chars(len(text[:MAX_CHARS]), "sarvam")
+            usage.add_tts_chars(len(text), "sarvam")
             return synthesize(text, language, config.api_key("sarvam"), config.base_url("sarvam"))
     return lambda text: _once(config.voice(), language, text, one)
 
@@ -222,6 +252,7 @@ class _Ahead:
     """Makes the next sentence's audio on a background thread while this one plays."""
 
     def __init__(self, fn: Callable[[str], bytes], text: str) -> None:
+        self.text = text
         self._done = threading.Event()
         self._value: bytes = b""
         self._error: BaseException | None = None
@@ -294,7 +325,8 @@ def prepare(text: str, language: str, config) -> None:
             for key in [k for k, (_, at) in _prepared.items() if now - at > PREPARED_S]:
                 del _prepared[key]
             if _key(language, part) not in _prepared:
-                _prepared[_key(language, part)] = (_Ahead(_voice(language, config), part), now)
+                first = next(_pieces(part, language, config))
+                _prepared[_key(language, part)] = (_Ahead(_voice(language, config), first), now)
     except Exception:  # say() makes it itself, and reports what is wrong
         pass
 
@@ -321,16 +353,23 @@ def say(text: str, language: str, config, stop: threading.Event | None = None, e
     from .spoken_paths import speakable
 
     text = speakable(text)
-    parts = sentences(text)
-    heard: list[str] = []
-    if not parts:
+    lines = sentences(text)
+    if not lines:
         return Spoken(text, "")
     if stop is not None and stop.is_set():
         return Spoken(text, "", cut=True)
     one = _voice(language, config)
-    made = _take(language, parts[0])  # already on its way (prepare): not made or counted twice
+    parts = [part for line in lines for part in _pieces(line, language, config)]
+    made = _take(language, lines[0])  # prepare() is keyed by the original sentence
+    if made is not None and made.text != parts[0]:
+        made = None  # voice layer changed since prepare()
     ahead = made or _Ahead(one, parts[0])
+    script = " ".join(lines)
+    end = 0
     for i, part in enumerate(parts):
+        # Track exact boundaries even when a single word spans multiple requests.
+        start = script.index(part, end)
+        end = start + len(part)
         try:
             wav = ahead.result(stop)
         except Exception:
@@ -338,7 +377,7 @@ def say(text: str, language: str, config, stop: threading.Event | None = None, e
                 raise
             wav = _Ahead(one, part).result(stop)  # making it ahead failed: once more
         if wav is None or stop is not None and stop.is_set():
-            return Spoken(text, " ".join(heard), cut=True)
+            return Spoken(text, script[:start].rstrip(), cut=True, _remaining=script[start:].lstrip())
         if i + 1 < len(parts):
             ahead = _Ahead(one, parts[i + 1])  # made while this sentence plays
         if stop is None and echo is None:
@@ -347,9 +386,9 @@ def say(text: str, language: str, config, stop: threading.Event | None = None, e
         else:
             share = play_stoppable(wav, stop, echo)
         if share < 1.0 or (stop is not None and stop.is_set()):
-            heard.append(heard_part(part, share))
-            return Spoken(text, " ".join(h for h in heard if h), cut=True)
-        heard.append(part)
+            heard = script[:start] + heard_part(part, share)
+            resume = end if share >= 1.0 else start
+            return Spoken(text, heard.rstrip(), cut=True, _remaining=script[resume:].lstrip())
     return Spoken(text, text)
 
 
