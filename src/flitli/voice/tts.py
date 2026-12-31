@@ -202,6 +202,13 @@ def _voice(language: str, config) -> Callable[[str], bytes]:
     return lambda text: _once(config.voice(), language, text, one)
 
 
+def make(text: str, language: str, config) -> bytes:
+    """One sentence as WAV bytes, in the voice say() uses, without playing it."""
+    from .spoken_paths import speakable
+
+    return _voice(language, config)(speakable(text))
+
+
 def _once(voice: str, language: str, text: str, one: Callable[[str], bytes]) -> bytes:
     """The line's audio: made and paid for the first time it is said only."""
     key = (voice, language, text.strip())

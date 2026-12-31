@@ -156,8 +156,17 @@ SEARCHING = {"en": "Searching Google for {app}", "hi": "गूगल पर {app
 }
 
 
-def searching(query: str, code: str | None = "") -> str:
-    return SEARCHING.get(normalize(code) or "en", "Google: {app}").format(app=query)
+# "Google" as written in SEARCHING -> the same for YouTube
+YOUTUBE = (("Google", "YouTube"), ("गूगल", "यूट्यूब"), ("गुगल", "युट्युब"), ("ગૂગલ", "યુટ્યુબ"), ("গুগল", "ইউটিউব"),
+           ("கூகுளில்", "யூடியூபில்"), ("గూగుల్", "యూట్యూబ్"), ("ಗೂಗಲ್", "ಯೂಟ್ಯೂಬ್"), ("ഗൂഗിളിൽ", "യൂട്യൂബിൽ"),
+           ("ਗੂਗਲ", "ਯੂਟਿਊਬ"), ("ଗୁଗୁଲ", "ୟୁଟ୍ୟୁବ"), ("گوگل", "یوٹیوب"))
+
+
+def searching(query: str, code: str | None = "", youtube: bool = False) -> str:
+    line = SEARCHING.get(normalize(code) or "en", "Google: {app}")
+    for google, tube in YOUTUBE if youtube else ():
+        line = line.replace(google, tube)
+    return line.format(app=query)
 
 
 def opening(app: str, code: str | None = "") -> str:
