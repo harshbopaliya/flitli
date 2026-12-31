@@ -46,6 +46,13 @@ ACTIONS: dict[str, str] = {
     "zoom_in": "make the page or text in the front window bigger",
     "zoom_out": "make the page or text in the front window smaller",
     "zoom_reset": "put the front window's zoom back to normal",
+    "go_back": "go back a page in the browser or folder in front",
+    "go_forward": "go forward a page in the browser or folder in front",
+    "reload": "reload the page in the browser in front",
+    "new_tab": "open a new tab in the browser or app in front",
+    "next_tab": "switch to the next tab in the front window",
+    "previous_tab": "switch to the previous tab in the front window",
+    "show_desktop": "show the desktop (all windows out of the way; say it again to bring them back)",
     "volume_up": "turn the volume up",
     "volume_down": "turn the volume down",
     "mute": "mute or unmute the sound",
@@ -62,6 +69,13 @@ STEP_KINDS = {"open_app", "new_window", "web_search", "place", "show", "key", "m
 SHOW = {"maximize", "minimize", "restore"}
 MEDIA = {"volume_up", "volume_down", "mute"}
 ZOOM_KEYS = {"zoom_in": "ctrl+plus", "zoom_out": "ctrl+minus", "zoom_reset": "ctrl+0"}
+# browser and desktop keys said in words ("go back", "new tab"): one key press, nothing closed or sent
+NAV_KEYS = {"go_back": "alt+left", "go_forward": "alt+right", "reload": "f5", "new_tab": "ctrl+t",
+            "next_tab": "ctrl+tab", "previous_tab": "ctrl+shift+tab", "show_desktop": "win+d"}
+MAC_NAV_KEYS = {"go_back": "cmd+[", "go_forward": "cmd+]", "reload": "cmd+r", "new_tab": "cmd+t",
+                "next_tab": "ctrl+tab", "previous_tab": "ctrl+shift+tab"}  # no one shortcut shows the desktop
+NAV_SAID = {"go_back": "Went back", "go_forward": "Went forward", "reload": "Reloaded", "new_tab": "Opened a new tab",
+            "next_tab": "Next tab", "previous_tab": "Previous tab", "show_desktop": "Showing the desktop"}
 VOLUME_PRESSES = 5  # each media key press is 2% on Windows
 BRIGHTNESS_STEP = 10
 
@@ -176,6 +190,8 @@ def plan(action: str, target: str | None, desk: Desktop) -> tuple[list[Step], st
     if action in ZOOM_KEYS:
         return [Step("key", value=ZOOM_KEYS[action])], {"zoom_in": "Zoomed in", "zoom_out": "Zoomed out",
                                                          "zoom_reset": "Zoom back to normal"}[action]
+    if action in NAV_KEYS:
+        return [Step("key", value=NAV_KEYS[action])], NAV_SAID[action]
     if action in MEDIA:
         presses = 1 if action == "mute" else VOLUME_PRESSES
         return [Step("media", value=action, amount=presses)], {"volume_up": "Volume up", "volume_down": "Volume down",
@@ -325,13 +341,16 @@ def do(action: str, target: str | None = None, desk: Desktop | None = None) -> R
         if sys.platform == "darwin":
             keys = {name: key.replace("ctrl+", "cmd+") for name, key in keys.items()}
             keys["minimize"] = "cmd+m"
+            keys.update(MAC_NAV_KEYS)
+        else:  # Linux desktops differ on showing the desktop, so that one is left to the agent
+            keys.update({name: key for name, key in NAV_KEYS.items() if name != "show_desktop"})
         if action not in keys:
             return Result(False, "No native shortcut here. Use do_task instead.")
         try:
             Input().press(keys[action])
         except (ImportError, RuntimeError, ValueError) as exc:
             return Result(False, str(exc))
-        return Result(True, f"Sent {keys[action]}", ms=(time.perf_counter() - t0) * 1000)
+        return Result(True, NAV_SAID.get(action) or f"Sent {keys[action]}", ms=(time.perf_counter() - t0) * 1000)
     if desk is None:
         try:
             desk = WindowsDesktop()

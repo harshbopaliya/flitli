@@ -59,7 +59,8 @@ POLITE = r"(please|plz|karo|kar do|kardo|kijiye|करो|कर दो|की�
 # key combinations a reflex may press; nothing that closes, deletes or sends
 SAFE_KEYS = {"ctrl+s", "ctrl+c", "ctrl+z", "ctrl+y", "ctrl+a", "ctrl+f", "ctrl+t", "ctrl+plus", "ctrl+minus", "ctrl+0",
              "enter", "tab", "esc", "escape", "space", "home", "end", "pageup", "pagedown", "up", "down",
-             "left", "right", "backspace", "f5"}
+             "left", "right", "backspace", "f5",
+             "alt+left", "alt+right", "ctrl+tab", "ctrl+shift+tab", "win+d"}  # back, forward, tabs, desktop
 
 
 PHRASES = Path(__file__).with_name("reflex_phrases")
@@ -67,6 +68,7 @@ RAW = {"open_app", "new_window", "web_search"}  # matched on the exact words, so
 MAX_QUERY_WORDS = 12
 SECOND_STEP = re.compile(r"\b(?:and|then|aur|ane|phir|pachi) (?:open|write|send|save|copy|click|tell|read|play|make|download)"
                          r"|\b(?:my|mari|mara|mera|meri) (?:file|folder|computer|desktop|downloads)|\bit$|\bthis$", re.I)
+TAB = re.compile(r"(?<!\S)(?:tabs?|टैब|ટેબ)(?!\S)")
 MAX_WORDS = 8  # longer than this is a real task, not a reflex
 
 
@@ -187,6 +189,8 @@ def _instant(text: str) -> Reflex | None:
     for action in ("new_window", "open_app"):
         for pattern in _open_patterns(action):
             m = pattern.fullmatch(raw)
+            if m and TAB.search(m["app"]):
+                continue  # "open a new tab" is a key press, not an app
             if m:
                 app = open_app.resolve(m["app"])
                 if app is not None:

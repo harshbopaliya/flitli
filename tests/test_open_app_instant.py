@@ -127,12 +127,17 @@ def test_polite_open(index, said, target):
     'Gas Code', 'open report.xlsx in Excel', 'open Excel and write hello',
     'Downloads folder kholo', 'open the file', 'open it', 'open my resume',
     'open google.com', 'open settings and turn on wifi', 'excel file kholo',
-    'open the door', 'open a new tab', 'open bank statement', 'open gas bill',
+    'open the door', 'open bank statement', 'open gas bill',
     'open good code', 'notepad kholo aur likho namaste',
     'please open Excel and please write hello',
 ])
 def test_open_rejects_tasks(index, said):
     assert reflex.match(said) is None
+
+
+def test_open_a_new_tab_is_the_new_tab_key_not_an_app(index):
+    result = reflex.match('open a new tab')
+    assert result and result.action == 'new_tab' and not result.target
 
 
 def test_display_names(index, monkeypatch):

@@ -48,6 +48,13 @@
                         "reduce brightness", "make screen dimmer", "turn down brightness"],
     "dark_mode_on": ["dark mode", "dark mode on", "turn on dark mode", "switch to dark mode", "enable dark mode"],
     "dark_mode_off": ["light mode", "light mode on", "dark mode off", "turn off dark mode", "turn on light mode",
-                      "switch to light mode", "disable dark mode"]
+                      "switch to light mode", "disable dark mode"],
+    "go_back": ["go back", "go back a page", "previous page", "page back", "back to the previous page"],
+    "go_forward": ["go forward", "go forward a page", "page forward"],
+    "reload": ["reload", "refresh", "reload the page", "refresh the page", "reload page", "refresh page"],
+    "new_tab": ["new tab", "open a new tab", "open new tab", "add a new tab"],
+    "next_tab": ["next tab", "go to the next tab", "switch to the next tab"],
+    "previous_tab": ["previous tab", "go to the previous tab", "switch to the previous tab"],
+    "show_desktop": ["show desktop", "show the desktop", "show me the desktop", "go to the desktop", "hide all windows"]
   }
 }
