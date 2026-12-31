@@ -53,6 +53,9 @@
     "new_tab": ["naya tab kholo", "nayi tab kholo", "naya tab", "नया टैब खोलो", "नया टैब"],
     "next_tab": ["agla tab", "agle tab pe jao", "अगला टैब", "अगले टैब पर जाओ"],
     "previous_tab": ["pichla tab", "pichle tab pe jao", "पिछला टैब", "पिछले टैब पर जाओ"],
-    "show_desktop": ["desktop dikhao", "desktop pe jao", "डेस्कटॉप दिखाओ", "डेस्कटॉप पर जाओ"]
+    "show_desktop": ["desktop dikhao", "desktop pe jao", "डेस्कटॉप दिखाओ", "डेस्कटॉप पर जाओ"],
+    "undo": ["undo karo", "अंडू करो", "अनडू करो"],
+    "redo": ["redo karo", "रीडू करो"],
+    "save": ["save karo", "file save karo", "सेव करो", "फाइल सेव करो"]
   }
 }

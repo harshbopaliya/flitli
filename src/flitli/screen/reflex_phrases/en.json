@@ -55,6 +55,10 @@
     "new_tab": ["new tab", "open a new tab", "open new tab", "add a new tab"],
     "next_tab": ["next tab", "go to the next tab", "switch to the next tab"],
     "previous_tab": ["previous tab", "go to the previous tab", "switch to the previous tab"],
-    "show_desktop": ["show desktop", "show the desktop", "show me the desktop", "go to the desktop", "hide all windows"]
+    "show_desktop": ["show desktop", "show the desktop", "show me the desktop", "go to the desktop", "hide all windows"],
+    "undo": ["undo", "undo that", "undo the last change"],
+    "redo": ["redo", "redo that"],
+    "save": ["save", "save the file", "save changes", "save my changes"],
+    "find": ["find on this page", "find on page", "open find", "open the find box"]
   }
 }

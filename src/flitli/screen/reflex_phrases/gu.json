@@ -43,6 +43,9 @@
     "new_tab": ["navu tab kholo", "નવું ટેબ ખોલો", "નવું ટેબ"],
     "next_tab": ["aagalnu tab", "આગળનું ટેબ", "આગળના ટેબ પર જાઓ"],
     "previous_tab": ["pachhalnu tab", "પાછલું ટેબ", "પાછલા ટેબ પર જાઓ"],
-    "show_desktop": ["desktop batavo", "ડેસ્કટોપ બતાવો", "ડેસ્કટોપ પર જાઓ"]
+    "show_desktop": ["desktop batavo", "ડેસ્કટોપ બતાવો", "ડેસ્કટોપ પર જાઓ"],
+    "undo": ["undo karo", "અનડૂ કરો"],
+    "redo": ["redo karo", "રીડૂ કરો"],
+    "save": ["save karo", "સેવ કરો", "ફાઇલ સેવ કરો"]
   }
 }
