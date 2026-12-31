@@ -13,6 +13,13 @@ connection. While the session is in use, a small HEAD request every KEEP_S
 seconds stops the server from closing the connection for being idle; after
 IDLE_S without a request it is left to close by itself.
 
+A connection left open while the computer sleeps is dead when it wakes, but
+nothing says so: the next request is written into it and waits for an answer
+that never comes, up to the two-minute read timeout. So the pool watches the
+wall clock: when its keep-open timer, due every KEEP_S seconds, has not run for
+SLEPT_S seconds more than that, the computer was asleep (or the process was
+stopped), and the next request gets fresh connections instead.
+
 Only `flitli live` turns it on (start()); one-off commands and tests use the
 loop's own client as before. keep_warm = false (or FLITLI_KEEP_WARM=off) turns
 it off.
@@ -33,6 +40,7 @@ KEEP_S = 25.0  # a small HEAD this often keeps an idle connection open
 IDLE_S = 600.0  # no model request for this long: stop keeping it open
 HEAD_TIMEOUT = httpx.Timeout(5.0)
 START_TIMEOUT_S = 5.0
+SLEPT_S = 30.0  # the keep-open timer this late: the computer slept, so its open connections are dead
 
 _EVENT, _END, _ERROR = "event", "end", "error"
 
@@ -51,6 +59,11 @@ class Pool:
         self._ready = threading.Event()
         self._thread: threading.Thread | None = None
         self._keeper: asyncio.Task | None = None
+        self.clock = time.time  # the wall clock, which runs on while the computer sleeps (tests replace it)
+        self._ticked = self.clock()  # when the keep-open timer last ran, by the wall clock
+        self.renewed = 0  # times the connections were dropped after a sleep
+        self._busy = 0  # requests running now
+        self._retired: list[httpx.AsyncClient] = []  # clients to close once no request runs
 
     @property
     def alive(self) -> bool:
@@ -65,12 +78,9 @@ class Pool:
         return self
 
     def _run(self) -> None:
-        from .base import HTTP2, LIMITS, USER_AGENT
-
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
-        kwargs = {"transport": self._transport} if self._transport is not None else {"http2": HTTP2}
-        self.client = httpx.AsyncClient(headers={"user-agent": USER_AGENT}, limits=LIMITS, **kwargs)
+        self.client = self._new_client()
         self.loop = loop
         self._keeper = loop.create_task(self._keep_open())
         self._ready.set()
@@ -83,11 +93,54 @@ class Pool:
                     task.cancel()
                 if pending:
                     loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
-                with contextlib.suppress(Exception):
-                    loop.run_until_complete(self.client.aclose())
+                for client in [self.client, *self._retired]:
+                    with contextlib.suppress(Exception):
+                        loop.run_until_complete(client.aclose())
                 loop.run_until_complete(loop.shutdown_asyncgens())
             finally:
                 loop.close()
+
+    def _new_client(self) -> httpx.AsyncClient:
+        from .base import HTTP2, LIMITS, USER_AGENT
+
+        kwargs = {"transport": self._transport} if self._transport is not None else {"http2": HTTP2}
+        return httpx.AsyncClient(headers={"user-agent": USER_AGENT}, limits=LIMITS, **kwargs)
+
+    def slept(self) -> bool:
+        """True when the keep-open timer is overdue by more than SLEPT_S: the
+        computer was asleep since it last ran."""
+        return self.clock() - self._ticked > self.keep_s + SLEPT_S
+
+    def _renew_if_slept(self) -> None:
+        """On the pool's loop: after a sleep, new requests get a new client, so
+        fresh connections, and the old one is closed once nothing uses it."""
+        now = self.clock()
+        if now - self._ticked > self.keep_s + SLEPT_S:
+            self._retired.append(self.client)
+            self.client = self._new_client()
+            self.renewed += 1
+        self._ticked = now
+        self._close_retired()
+
+    def _close_retired(self) -> None:
+        if self._busy or not self._retired:
+            return
+        old, self._retired = self._retired, []
+        for client in old:
+            self.loop.create_task(_quietly_close(client))
+
+    @contextlib.asynccontextmanager
+    async def _using(self):
+        """Around a request on the pool's loop: fresh connections after a sleep,
+        and old ones closed only when no request still runs on them."""
+        if self.slept():
+            self._renew_if_slept()
+        self._busy += 1
+        try:
+            yield self.client
+        finally:
+            self._busy -= 1
+            self._close_retired()
 
     def close(self) -> None:
         loop, thread = self.loop, self._thread
@@ -104,16 +157,23 @@ class Pool:
         """While requests keep coming, touch each known server every keep_s."""
         while True:
             await asyncio.sleep(self.keep_s)
+            self._renew_if_slept()  # woken from sleep: the pings below already open fresh connections
             if not self.origins or time.monotonic() - self.last_used > self.idle_s:
                 continue
             for url in list(self.origins):
                 with contextlib.suppress(Exception):
-                    await self.client.head(url, timeout=HEAD_TIMEOUT)
+                    async with self._using() as client:
+                        await client.head(url, timeout=HEAD_TIMEOUT)
                     self.pings += 1
 
     def submit(self, coro):
         """Run `coro` on the pool's loop: a concurrent.futures.Future."""
         return asyncio.run_coroutine_threadsafe(coro, self.loop)
+
+
+async def _quietly_close(client: httpx.AsyncClient) -> None:
+    with contextlib.suppress(Exception):
+        await client.aclose()
 
 
 _pool: Pool | None = None
@@ -163,7 +223,8 @@ async def prime(url: str) -> None:
 
     async def head() -> None:
         with contextlib.suppress(Exception):
-            await pool.client.head(url, timeout=HEAD_TIMEOUT)
+            async with pool._using() as client:
+                await client.head(url, timeout=HEAD_TIMEOUT)
 
     with contextlib.suppress(Exception):
         await asyncio.wrap_future(pool.submit(head()))
@@ -175,7 +236,8 @@ async def request(method: str, url: str, **kwargs) -> httpx.Response:
     pool.used()
 
     async def call() -> httpx.Response:
-        return await pool.client.request(method, url, **kwargs)  # the body is read in full
+        async with pool._using() as client:
+            return await client.request(method, url, **kwargs)  # the body is read in full
 
     return await asyncio.wrap_future(pool.submit(call()))
 
@@ -196,7 +258,7 @@ async def sse(url: str, headers: dict, payload: dict) -> AsyncIterator[dict]:
 
     async def produce() -> None:
         try:
-            async with contextlib.aclosing(sse_events(pool.client, url, headers, payload)) as events:
+            async with pool._using() as client, contextlib.aclosing(sse_events(client, url, headers, payload)) as events:
                 async for event in events:
                     put(_EVENT, event)
             put(_END, None)
