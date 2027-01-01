@@ -310,6 +310,7 @@ def own_voice_live(monkeypatch, tmp_path, ws, said: list):
     talker = GeminiLiveTalker("key", language="hi", connect=lambda key: ws)
     live, events, made = live_with(monkeypatch, tmp_path, {"gemini-live": talker, "sarvam": FakeTalker([])},
                                    speak=True)
+    live.cfg.voice_layer = "gemini-live"  # every line is read in the talker's own voice (see test_one_voice.py)
     monkeypatch.setattr(tts, "say", lambda text, *a, **k: said.append(text))
     return live, events, talker
 

@@ -13,6 +13,7 @@ within one chunk and `echo` is told what was played. No audio device here."""
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from typing import Callable, Iterator
@@ -21,6 +22,7 @@ from .barge import CHUNK_MS
 
 RATE = 24000  # both live talkers send 16-bit mono PCM at 24 kHz
 PREBUFFER_MS = 120  # play once this much has come (or all of it), so a slow network doesn't stutter at the start
+_SENTENCE = re.compile(r"(?<=[!?।॥؟۔])\s*|(?<=[^\W\d]\.)\s+")  # not after "3." or "e.g" mid-word
 STALL_S = 20.0  # no new audio for this long and the reply is not finished: give up on the rest
 
 
@@ -122,6 +124,66 @@ class ReplyAudio:
             last = self.clock()
             for chunk in batch:
                 yield chunk
+
+
+class Revoiced(ReplyAudio):
+    """The talker's words in Flitli's own voice, sentence by sentence as they
+    are written, so a talker with a voice of its own and the text-to-speech
+    that reads every other line don't sound like two people. `make(text)`
+    returns one sentence as (pcm, rate); it runs on this reply's own thread."""
+
+    def __init__(self, make: Callable[[str], tuple[bytes, int]]) -> None:
+        super().__init__(RATE)
+        self._make = make
+        self._words, self._text_done, self._thread = "", False, None
+        self._queue: list[str] = []
+
+    def write(self, text: str) -> None:
+        """More of its words: each finished sentence is made into speech now."""
+        self._words += text
+        parts = _SENTENCE.split(self._words)
+        self._words = parts.pop()
+        if self._words.rstrip().endswith(".") and not self._words.rstrip()[:-1].endswith(tuple("0123456789")):
+            parts.append(self._words)  # a full stop at the end of what has come: don't wait for the next word
+            self._words = ""
+        self._say(" ".join(p.strip() for p in parts if p.strip()))
+
+    def _say(self, sentence: str) -> None:
+        if not sentence.strip():
+            return
+        with self._cond:
+            self._queue.append(sentence.strip())
+            self._cond.notify_all()
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._run, daemon=True)
+            self._thread.start()
+
+    def finish(self) -> None:
+        """No more words; it is done once the last of them has been made."""
+        self._say(self._words)
+        self._words = ""
+        with self._cond:
+            self._text_done = True
+            self._cond.notify_all()
+        if self._thread is None:
+            super().finish()
+
+    def _run(self) -> None:
+        from .audio import resample
+
+        try:
+            while True:
+                with self._cond:
+                    self._cond.wait_for(lambda: self._queue or self._text_done or self.cancelled)
+                    if self.cancelled or not self._queue:
+                        return
+                    sentence = self._queue.pop(0)
+                pcm, rate = self._make(sentence)
+                self.add(resample(pcm, rate, self.rate))
+        except Exception:  # the words are on screen
+            pass
+        finally:
+            super().finish()
 
 
 def play_stream(reply: ReplyAudio, write: Callable[[bytes], object], stop: threading.Event | None = None,

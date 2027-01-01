@@ -288,6 +288,7 @@ class Live:
         self._heard_over: tuple | None = None  # (audio, transcript): speech over a reply, already recognised
         self._over_hold = None  # the task's lock, held since they began to talk over a line
         self._early_done = None  # (the reflex done on the live text, when): the final text must not do it again
+        self._talker_said = False  # the talker's own line is playing for what a reflex does now
         self._early_lock = threading.Lock()
         self._opened_early = None  # (the app opened while they still talked, its reflex, when)
         self._opening_early = False
@@ -893,10 +894,12 @@ class Live:
                 said = done.said
                 if r.action in ("open_app", "new_window", "web_search", "open_site", "youtube_search"):  # said aloud too
                     language = self.language or self._conv_language
-                    said = (languages.searching(r.target, language) if r.action in ("web_search", "youtube_search") else
+                    said = (languages.searching(r.target, language, youtube=r.action == "youtube_search")
+                            if r.action in ("web_search", "youtube_search") else
                             languages.opening(done.said.removeprefix("Opened a new ").removeprefix("Opened ").split(" in ")[0],
                                               language))
-                    self._say_line(said, language or "en")
+                    if not self._talker_said:  # the talker is saying it already: one line, not two
+                        self._say_line(said, language or "en")
                 self.post(("state", "done", said, f"instant, {done.ms:.0f} ms"))
             else:
                 self.post(("state", "error", done.said, "instant"))
@@ -929,7 +932,11 @@ class Live:
         if task.startswith("/guide "):
             self._guide(task[7:], language)
             return
+        audio = getattr(heard, "audio", None)
+        self._talker_said = audio is not None and audio.claimed and not audio.cancelled
         if self._reflex(task):
+            if audio is not None and not self._talker_said:
+                audio.cancel()
             if self.turn is not None:
                 self.turn.what = "reflex"
             return
@@ -1338,6 +1345,8 @@ class Live:
             if os.getenv("FLITLI_INDIC_ALL") == "1" and indic.enabled(self.language):
                 talker.own_voice = False
             talker.on_audio = self._reply_started  # its own voice plays from the first chunk (#168)
+            if self._other_voice():
+                talker.revoice = self._in_our_voice
         return talker
 
     @property
@@ -1347,6 +1356,26 @@ class Live:
         microphone stays shut, so it doesn't hear flitli's own voice (#176)."""
         with self._lines_lock:
             return self._lines > 0
+
+    def _other_voice(self) -> bool:
+        """The talker's own voice is not the one that reads every other line
+        (Gemini Live talks, Sarvam reads the results): that sounds like two
+        people, so the talker's words are said in the one voice too."""
+        from .voice import tts
+
+        try:
+            return bool(self.speak_enabled and self.cfg.voice() != self._lane and tts.can_say(self.language or "en", self.cfg))
+        except Exception:
+            return False
+
+    def _in_our_voice(self, text: str) -> tuple[bytes, int]:
+        from .voice import tts
+        from .voice.audio import read_wav
+
+        lanes = self._lanes
+        language = (languages.guess(text) or self.language or (lanes.language if lanes is not None else "")
+                    or self._conv_language or "en")
+        return read_wav(tts.make(text, language, self.cfg))
 
     def _discard_lines(self) -> None:
         """Cut the current talker line and prevent its queued lines from playing."""
@@ -1381,10 +1410,12 @@ class Live:
     def _reply_started(self, reply) -> None:
         """The talker began to speak (its first audio chunk, on its network
         thread): play it as it streams in, after any line still playing."""
+        from .voice.reply_audio import Revoiced
+
         lanes = self._lanes
         lang = (lanes.language if lanes is not None else "") or self._task_language or self.language
         if (not self.speak_enabled or self._stopped.is_set() or self._recognising
-                or not self._own_voice_for(lang) or not reply.claim()):
+                or not (isinstance(reply, Revoiced) or self._own_voice_for(lang)) or not reply.claim()):
             return  # not spoken now: _say_line still gets it with the words, and decides then
 
         self._play_line(lambda hush: self._speak_own(reply, "", hush), reply.cancel)
@@ -1509,10 +1540,12 @@ class Live:
         `audio` is the talker's own voice for it (#168): it is played (or is
         already playing) instead of a second text-to-speech call; with no
         audio the line is read out as before."""
+        from .voice.reply_audio import Revoiced
+
         if audio is not None:
             if audio.claimed:  # already playing as it streamed in
                 return
-            if not self._own_voice_for(language or self._task_language or self.language):
+            if isinstance(audio, Revoiced) or not self._own_voice_for(language or self._task_language or self.language):
                 audio.cancel()  # a language its voice doesn't cover: shown, and read out where flitli can
             elif audio.has_audio and audio.claim():
                 self._play_line(lambda hush: self._speak_own(audio, text, hush), audio.cancel)

@@ -149,6 +149,8 @@ def _patterns() -> list[tuple[re.Pattern, str, str]]:
 
 # the Google search phrases, said of YouTube: "search X on youtube", "youtube pe X search karo"
 YOUTUBE = (("google", "youtube"), ("गूगल", "यूट्यूब"), ("ગૂગલ", "યુટ્યુબ"))
+# "YouTube par hi sab": what follows the site's name is grammar ("on", "in"), so these are not words to search for
+NOT_A_QUERY = re.compile(r"(?:par|pe|per|mein|me|ma|पर|पे|में|मे|પર|માં|ko|को|ને)(?!\S)")
 YOUTUBE_MORE = ("search youtube for {query}", "find {query} on youtube", "look up {query} on youtube")  # not "play": that needs a click
 
 
@@ -204,12 +206,12 @@ def _instant(text: str) -> Reflex | None:
     queries = [m["query"] for m in (p.fullmatch(raw) for p in _open_patterns("web_search")) if m]
     if queries:
         query = re.sub(r"^(?:about|for) ", "", min(queries, key=len))
-        if query and len(query.split()) <= MAX_QUERY_WORDS and not SECOND_STEP.search(query):
+        if query and not NOT_A_QUERY.match(query) and len(query.split()) <= MAX_QUERY_WORDS and not SECOND_STEP.search(query):
             return Reflex("instant", why=f"search Google for {query}", action="web_search", target=query)
     found = [m["query"] for m in (p.fullmatch(raw) for p in _open_patterns("youtube_search")) if m] if LOCAL_SITES else []
     if found:  # "search X on youtube": its results page, with no model call
         query = re.sub(r"^(?:about|for) ", "", min(found, key=len))
-        if query and len(query.split()) <= MAX_QUERY_WORDS and not SECOND_STEP.search(query):
+        if query and not NOT_A_QUERY.match(query) and len(query.split()) <= MAX_QUERY_WORDS and not SECOND_STEP.search(query):
             return Reflex("instant", why=f"search YouTube for {query}", action="youtube_search", target=query)
     t = _strip(text)
     if not t or len(t.split()) > MAX_WORDS:

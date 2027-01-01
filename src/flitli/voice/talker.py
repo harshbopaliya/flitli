@@ -36,13 +36,17 @@ from .openai_live import CHUNK as OPENAI_CHUNK
 from .openai_live import LIVE_RATE, VOICE
 from .openai_live import WAIT_S as OPENAI_WAIT_S
 from .openai_realtime import NOT_TRANSCRIBED, TEXT_DELTAS, TRANSCRIBED, OpenAIRealtimeSession
-from .reply_audio import ReplyAudio, rate_of
+from .reply_audio import ReplyAudio, Revoiced, rate_of
 from .stt import STTError
 from .turn_language import answered_in, turn_language
 
 # OpenAI Realtime's spoken reply and its transcript (GA names first, then the beta's)
 AUDIO_DELTAS = ("response.output_audio.delta", "response.audio.delta")
 AUDIO_TRANSCRIPT_DELTAS = ("response.output_audio_transcript.delta", "response.audio_transcript.delta")
+
+REST_S = 1.5  # Gemini Live calls a tool while it is still talking: at most this long for the rest of its line
+REST_GAP_S = 0.35  # and no longer than this with nothing new
+SENTENCE_ENDS = (".", "!", "?", "।", "॥", "؟", "۔")
 
 
 def _note(text: str) -> str:
@@ -69,6 +73,7 @@ class _OwnVoice:
 
     own_voice = True
     on_audio = None
+    revoice = None  # (text) -> (pcm, rate): say its words in this voice instead of its own (one voice for every line)
     _mute = False
 
     async def acknowledge(self, pairs, said: bool = False):
@@ -86,17 +91,30 @@ class _OwnVoice:
     def _new_reply(self) -> None:
         self._reply = None
 
+    def _start_reply(self, reply) -> None:
+        self._reply = reply
+        if self.on_audio is not None:
+            try:
+                self.on_audio(reply)
+            except Exception:  # a player that can't start leaves the reply to be played later
+                pass
+
     def _audio(self, pcm: bytes, rate: int) -> None:
-        if not self.own_voice or not pcm or self._mute:
+        if not self.own_voice or not pcm or self._mute or self.revoice is not None:
             return
         if self._reply is None:
-            self._reply = ReplyAudio(rate)
-            if self.on_audio is not None:
-                try:
-                    self.on_audio(self._reply)
-                except Exception:  # a player that can't start leaves the reply to be played later
-                    pass
+            self._start_reply(ReplyAudio(rate))
         self._reply.add(pcm)
+
+    def _written(self, text: str) -> None:
+        """Some of the reply's words, as they arrive."""
+        if self.revoice is None or not self.own_voice or self._mute or not text:
+            return
+        if self._reply is None:
+            if not text.strip():
+                return
+            self._start_reply(Revoiced(self.revoice))
+        self._reply.write(text)
 
     def _end_reply(self, cut: bool = False):
         reply, self._reply = getattr(self, "_reply", None), None
@@ -132,11 +150,14 @@ class GeminiLiveTalker(_OwnVoice, GeminiLiveSession):
         ws = self._socket()
         heard_text, reply, calls, code = [], [], [], ""
         self._new_reply()
-        cut = False
+        cut, rest_until = False, 0.0
         try:
             while True:
                 try:
-                    msg = json.loads(await asyncio.wait_for(ws.recv(), GEMINI_WAIT_S))
+                    wait = GEMINI_WAIT_S if not calls else min(REST_GAP_S, rest_until - time.monotonic())
+                    if wait <= 0:
+                        break
+                    msg = json.loads(await asyncio.wait_for(ws.recv(), wait))
                 except asyncio.TimeoutError:
                     break
                 if "goAway" in msg:
@@ -145,20 +166,25 @@ class GeminiLiveTalker(_OwnVoice, GeminiLiveSession):
                 if "toolCall" in msg:
                     for fc in msg["toolCall"].get("functionCalls", []):
                         calls.append(Call.parse(fc.get("name"), fc.get("args") or {}, fc.get("id", "")))
-                    break
+                    if self._all_said(reply):
+                        break
+                    rest_until = time.monotonic() + REST_S  # it calls the tool in the middle of its line: hear the rest
+                    continue
                 content = msg.get("serverContent") or {}
                 part = content.get("inputTranscription") or {}
                 if part.get("text"):
                     heard_text.append(part["text"])
                     code = part.get("languageCode") or code
-                reply.extend(reply_text(content))  # the transcript of its spoken reply (#157)
+                words = reply_text(content)  # the transcript of its spoken reply (#157)
+                reply.extend(words)
+                self._written("".join(words))
                 for p in (content.get("modelTurn") or {}).get("parts", []):  # its own voice (#168)
                     blob = p.get("inlineData") or {}
                     if blob.get("data") and str(blob.get("mimeType", "audio/pcm")).startswith("audio/"):
                         self._audio(base64.b64decode(blob["data"]), rate_of(blob.get("mimeType", "")))
                 if content.get("interrupted"):  # the server dropped the rest of this answer
                     cut = True
-                if content.get("turnComplete"):
+                if content.get("turnComplete") or calls and self._all_said(reply):
                     break
         except BaseException:
             cut = True
@@ -171,6 +197,12 @@ class GeminiLiveTalker(_OwnVoice, GeminiLiveSession):
         said = text if text is not None else "".join(heard_text).strip()
         language = languages.normalize(code) or languages.normalize(self.language) or languages.guess(said)
         return Heard(said, language, "".join(reply).strip(), calls, audio)
+
+    def _all_said(self, reply: list) -> bool:
+        """At a tool call: nothing was being said, or the line is complete. Its
+        own voice still arrives after its words, so then it waits for a gap."""
+        words = "".join(reply).strip()
+        return not words or words.endswith(SENTENCE_ENDS) and (self.revoice is not None or not self.own_voice)
 
     async def hear(self, pcm: bytes, rate: int = RATE):
         if rate != RATE:
@@ -256,6 +288,7 @@ class OpenAIRealtimeTalker(_OwnVoice, OpenAIRealtimeSession):
                     self._audio(base64.b64decode(event["delta"]), LIVE_RATE)
                 elif (kind in TEXT_DELTAS or kind in AUDIO_TRANSCRIPT_DELTAS) and event.get("delta"):
                     reply.append(event["delta"])
+                    self._written(event["delta"])
                 elif kind == "response.function_call_arguments.done":
                     cid = event.get("call_id", "")
                     if cid not in seen:
